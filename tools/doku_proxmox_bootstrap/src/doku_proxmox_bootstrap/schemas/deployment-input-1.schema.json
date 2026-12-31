@@ -124,7 +124,7 @@
           "kind": {"enum": ["nvme", "sata", "sas", "virtio", "scsi", "usb", "mmc"]},
           "model": {"type": "string", "pattern": "^[A-Za-z0-9 ._()/-]{1,64}$"},
           "size_bytes": {"type": "integer", "minimum": 1},
-          "removable": {"type": "boolean"},
+          "removable": {"type": ["boolean", "null"], "description": "null: not readable on the machine; such a disk is never a target"},
           "udev": {
             "type": "object",
             "additionalProperties": false,

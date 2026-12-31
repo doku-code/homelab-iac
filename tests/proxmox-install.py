@@ -25,7 +25,7 @@ import scratch  # noqa: E402
 
 scratch.install()
 
-from doku_proxmox_bootstrap import Refused, cli, iso  # noqa: E402
+from doku_proxmox_bootstrap import Refused, cli, collector, iso  # noqa: E402
 
 SETTINGS = ROOT / "services/proxmox-install/settings.yaml"
 REFERENCE = ROOT / "docs/reference/external/proxmox-ve-9-3-automated-installation.md"
@@ -143,7 +143,123 @@ def wrapper():
             raise AssertionError(f"{command} accepted another device's input")
         except SystemExit as stop:
             assert "is the input of 'syn-pve-01', not of 'syn-pve-09'" in str(stop.code), stop.code
+    observe(wrap, work)
     assert subprocess.run(["git", "check-ignore", "-q", ".local/proxmox-install/x/answer.toml"], cwd=ROOT).returncode == 0
+
+
+def observe(wrap, work):
+    """observe (#1105 review round 1, findings 8 and 9): the collector's bytes piped to `python3 -I -B -` over root SSH
+    with this script's own ssh options (a fake here); the result checked and kept 0600 with the digest of the bytes
+    sent, whatever the host claims; kept even with a disk it could not read (planning refuses it); never over another
+    machine's observation; the identity shown as an end to compare with the label; bounded in time and size; free text
+    printed without control characters; a failed run, an unchecked result and a bad host refused, nothing kept."""
+    import stat
+    sys.path.insert(0, str(PACKAGE / "tests"))
+    import test_collector
+    machine = Path(tempfile.mkdtemp(prefix="pi.m."))
+    test_collector.synthetic_machine(machine)
+    seen = collector.Collector(str(machine), test_collector.FakeTools()).collect(session="syn-session-0001")
+    seen["collector"]["sha256"] = "0" * 64  # the host's claim: replaced by the digest of what was sent
+    seen["identity"]["system"]["product"] = "SYN Box \x1b[31mred\x07"
+    sent = []
+
+    def answering(document, code=0):
+        def ssh(argv, input, timeout):
+            sent.append((argv, input, timeout))
+            return subprocess.CompletedProcess(argv, code, json.dumps(document).encode(), b"")
+        return ssh
+
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        wrap.observe(work / "syn-pve-02", "192.0.2.20", "syn-pve-02", run=answering(seen))
+    argv, script, timeout = sent[0]
+    assert argv == ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ForwardAgent=no",
+                    "-o", "ClearAllForwardings=yes", "-o", "ConnectTimeout=8", "root@192.0.2.20",
+                    "python3", "-I", "-B", "-"], argv
+    assert script == Path(collector.__file__).read_bytes() and timeout == collector.DEADLINE + 120
+    kept = work / "syn-pve-02/observation.json"
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o600
+    assert json.loads(kept.read_text())["collector"]["sha256"] == hashlib.sha256(script).hexdigest()
+    printed = out.getvalue()
+    assert "system serial …0001, UUID …0000000000ab: not proven to be syn-pve-02: compare with the label" in printed, printed
+    assert "SYN-SYS-0001" not in printed and "\x1b" not in printed and "\x07" not in printed and "SYN Box ?[31mred?" in printed
+    with contextlib.redirect_stdout(out):
+        assert wrap.main(["check-observation", "syn-pve-02"]) == 0
+    assert "nvme0n1: nvme" in out.getvalue()
+    # The same machine again: replaced. Another machine (or one without an identity) at the same name: refused.
+    with contextlib.redirect_stdout(io.StringIO()):
+        wrap.observe(work / "syn-pve-02", "192.0.2.20", "syn-pve-02", run=answering(seen))
+    other = json.loads(json.dumps(seen))
+    other["identity"]["system"]["serial"] = "SYN-SYS-0002"
+    nameless = json.loads(json.dumps(seen))
+    nameless["identity"]["system"]["serial"] = nameless["identity"]["system"]["uuid"] = None
+    for document in (other, nameless):
+        before = kept.read_bytes()
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                wrap.observe(work / "syn-pve-02", "192.0.2.99", "syn-pve-02", run=answering(document))
+            raise AssertionError("overwrote another machine's observation")
+        except SystemExit as stop:
+            assert f"{kept} is the observation of a machine with another (or no) system serial" in str(stop.code), stop
+        assert kept.read_bytes() == before
+    # A disk that could not be read: kept and reported, refused only for planning (check-observation exits 1).
+    failed = json.loads(json.dumps(seen))
+    failed["storage"][0]["signatures"], failed["storage"][0]["signatures_status"] = None, "failed"
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        wrap.observe(work / "syn-pve-04", "192.0.2.40", "syn-pve-04", run=answering(failed))
+    assert (work / "syn-pve-04/observation.json").exists() and "usable for planning: NO" in out.getvalue()
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        assert wrap.main(["check-observation", "syn-pve-04"]) == 1
+    # Round 2, N3: the identity ends and remote stderr are cleaned before they are printed.
+    hostile = json.loads(json.dumps(seen))
+    hostile["identity"]["system"]["serial"] = "SYN-SYS-05\x1b[2J"
+    hostile["identity"]["system"]["uuid"] = None
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        wrap.observe(work / "syn-pve-05", "192.0.2.50", "syn-pve-05", run=answering(hostile))
+    assert "system serial …?[2J, UUID NOT READ: not proven" in out.getvalue() and "\x1b" not in out.getvalue(), out.getvalue()
+    try:
+        wrap.observe(work / "syn-pve-06", "192.0.2.60", "syn-pve-06",
+                     run=lambda a, input, timeout: subprocess.CompletedProcess(a, 1, b"", b"bad\x1b[2J\nforged line"))
+        raise AssertionError("accepted")
+    except SystemExit as stop:
+        assert "bad?[2J?forged line" in str(stop.code) and "\x1b" not in str(stop.code), stop.code
+    broken = dict(seen, schema="doku.hardware-observation/0")
+
+    def late(argv, input, timeout):
+        raise subprocess.TimeoutExpired(argv, timeout)
+
+    for run, words in ((answering({}, 255), "exit 255"), (answering(broken), "observation refused"),
+                       (answering([1, 2]), "not an observation"), (late, "did not finish"),
+                       (lambda a, input, timeout: subprocess.CompletedProcess(a, 0, b"x" * (wrap.MAX_OUTPUT + 1), b""),
+                        "more than")):
+        try:
+            wrap.observe(work / "syn-pve-03", "192.0.2.30", "syn-pve-03", run=run)
+            raise AssertionError("accepted")
+        except (SystemExit, Refused) as stop:
+            assert words in str(stop), stop
+    assert not (work / "syn-pve-03").exists(), "nothing kept from a refused observation"
+    for argv in (["observe", "syn-pve-03"], ["observe", "syn-pve-03", "--host", "x;rm"], ["observe", "syn-pve-03", "--host", "-oProxy=x"]):
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                wrap.main(argv)
+                raise AssertionError(f"accepted {argv}")
+            except SystemExit as stop:
+                assert stop.code == 2, argv
+    # The real bound: the kernel stops a child writing past MAX_OUTPUT; a slow one is killed at the timeout.
+    saved = wrap.MAX_OUTPUT
+    wrap.MAX_OUTPUT = 4096
+    try:
+        big = wrap.bounded_run(["sh", "-c", "head -c 100000 /dev/zero"], b"", 30)
+        assert big.returncode != 0 and len(big.stdout) <= 4096, (big.returncode, len(big.stdout))
+    finally:
+        wrap.MAX_OUTPUT = saved
+    try:
+        wrap.bounded_run(["sleep", "5"], b"", 0.3)
+        raise AssertionError("not killed")
+    except subprocess.TimeoutExpired:
+        pass
 
 
 def make_and_ci():
@@ -156,10 +272,14 @@ def make_and_ci():
     assert "--download" in recipe("proxmox-install-iso") or "PROXMOX_ISO_DOWNLOAD" in recipe("proxmox-install-iso")
     assert '--authorized-digest "$(PROXMOX_PLAN_DIGEST)"' in recipe("proxmox-install-iso")
     assert 'test -n "$(PROXMOX_PLAN_DIGEST)"' in recipe("proxmox-install-iso"), "no ISO without the authorized digest"
+    body = recipe("proxmox-install-observe")
+    assert 'observe "$(PROXMOX_DEVICE)" --host "$(PROXMOX_HOST)"' in body, body
+    assert 'check-observation "$(PROXMOX_DEVICE)"' in recipe("proxmox-install-check-observation")
     workflow = (ROOT / ".forgejo/workflows/validate.yml").read_text()
     assert "make proxmox-install-check" in workflow
     guide = (ROOT / "docs/guides/proxmox-ve-automated-installation.md").read_text()
-    for words in ("What the installer checks", "what this tooling adds", "disposal", "#1107 step 3"):
+    for words in ("What the installer checks", "what this tooling adds", "disposal", "#1107 step 3", "## Discovery",
+                  "--no-act", "stock live system"):
         assert words in guide, words
 
 
@@ -175,9 +295,9 @@ def main():
         raise AssertionError("accepted empty settings")
     except Refused:
         pass
-    print(f"PASS: Proxmox VE installer generator (#1107 step 1): the package's {count} tests, the site's pins and "
-          "profiles, the seam (no site value in the package), one assistant recipe with PBS, the wrapper's paths and "
-          "refusals, the Make targets and the CI step")
+    print(f"PASS: Proxmox VE installer generator and discovery (#1107 steps 1-2, #1105): the package's {count} tests, "
+          "the site's pins and profiles, the seam (no site value in the package), one assistant recipe with PBS, the "
+          "wrapper's paths, observation and refusals, the Make targets and the CI step")
 
 
 if __name__ == "__main__":
