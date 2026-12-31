@@ -10189,6 +10189,7 @@
         "Profiles",
         "Credentials",
         "First boot",
+        "The single stick (#1236, to be proven on a VM)",
         "The ISO: validity and disposal",
         "Tests",
         "Operator procedures"
@@ -10217,6 +10218,10 @@
         },
         {
           "from": "GUIDE-provisioning-data-contracts",
+          "field": "related"
+        },
+        {
+          "from": "INV-single-provisioning-stick-feasibility-of-one-usb-medium-for",
           "field": "related"
         }
       ]
@@ -12464,6 +12469,78 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "INV-single-provisioning-stick-feasibility-of-one-usb-medium-for",
+      "title": "Single provisioning stick: feasibility of one USB medium for discovery and the Proxmox VE installation",
+      "summary": "One GPT stick for discovery and the unmodified installer: the ISO in its initial RAM disk (--pxe, GRUB newc:), the answer from a partition, a one-time GRUB flag (#1234, #1236).",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [
+        "single stick",
+        "prepare-iso",
+        "newc",
+        "answer partition",
+        "one-time boot",
+        "grubenv"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "tools/doku_proxmox_bootstrap/src/doku_proxmox_bootstrap/stick.py",
+        "scripts/proxmox-install-validate.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/single-provisioning-stick-feasibility-of-one-usb-medium-for.md",
+      "tags": [
+        "investigation",
+        "proxmox",
+        "installation",
+        "provisioning",
+        "usb",
+        "secure-boot"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Single provisioning stick: feasibility of one USB medium for discovery and the Proxmox VE installation",
+        "Question",
+        "Method",
+        "Verdict",
+        "Findings",
+        "A. The assistant and `prepare-iso`",
+        "B. Answer from a partition",
+        "C. Answer over HTTP (not used by the stick)",
+        "D. The answer file and the disks",
+        "E. How the installer finds its medium",
+        "F. Boot chain and Secure Boot",
+        "G. One-time boot",
+        "H. Community practice (supporting evidence only)",
+        "Inferences",
+        "Recommended layout (the one #1236 builds)",
+        "Recommended handoff",
+        "Rejected alternatives",
+        "Experiments",
+        "Open questions",
+        "Sources"
+      ],
+      "relations": {
+        "related": [
+          "REF-proxmox-ve-9-3-automated-installation",
+          "GUIDE-proxmox-ve-automated-installation"
+        ],
+        "source_paths": [
+          "tools/doku_proxmox_bootstrap/src/doku_proxmox_bootstrap/stick.py",
+          "scripts/proxmox-install-validate.py"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi",
@@ -17334,6 +17411,10 @@
       "backrefs": [
         {
           "from": "GUIDE-proxmox-ve-automated-installation",
+          "field": "related"
+        },
+        {
+          "from": "INV-single-provisioning-stick-feasibility-of-one-usb-medium-for",
           "field": "related"
         }
       ]
@@ -27650,6 +27731,7 @@
       "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
       "INV-pve-management-bootstrap",
       "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
+      "INV-single-provisioning-stick-feasibility-of-one-usb-medium-for",
       "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi"
     ],
     "known-issue": [
@@ -28508,6 +28590,7 @@
     "installation": [
       "GUIDE-provisioning-data-contracts",
       "GUIDE-proxmox-ve-automated-installation",
+      "INV-single-provisioning-stick-feasibility-of-one-usb-medium-for",
       "REF-proxmox-ve-9-3-automated-installation"
     ],
     "inventory": [
@@ -28547,6 +28630,7 @@
       "INV-pve-core-outage-of-2026-12-07-resilience-assessment",
       "INV-pve-management-bootstrap",
       "INV-remote-validation-capacity-for-merge-candidates-and-its-trus",
+      "INV-single-provisioning-stick-feasibility-of-one-usb-medium-for",
       "INV-tooling-inventory-of-scripts-repetition-and-extraction-candi"
     ],
     "ipam": [
@@ -29054,7 +29138,8 @@
       "TASK-020"
     ],
     "provisioning": [
-      "ADR-034"
+      "ADR-034",
+      "INV-single-provisioning-stick-feasibility-of-one-usb-medium-for"
     ],
     "prowlarr": [
       "REF-prowlarr-indexer-proxy-and-tag-api"
@@ -29079,6 +29164,7 @@
       "INV-infrastructure-capacity-workload-placement-and-agent-compute",
       "INV-new-proxmox-cluster-inventory",
       "INV-performance-audit-baseline-and-cilium-adoption-plan-2026-12",
+      "INV-single-provisioning-stick-feasibility-of-one-usb-medium-for",
       "ISSUE-bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte",
       "M015",
       "REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file",
@@ -29323,6 +29409,9 @@
       "TASK-019",
       "TASK-043"
     ],
+    "secure-boot": [
+      "INV-single-provisioning-stick-feasibility-of-one-usb-medium-for"
+    ],
     "security": [
       "ADR-008",
       "ADR-025",
@@ -29482,6 +29571,7 @@
     ],
     "usb": [
       "GUIDE-operator-media-preparation-mac",
+      "INV-single-provisioning-stick-feasibility-of-one-usb-medium-for",
       "REF-proxmox-pci-usb-mapping-and-radeon-680m-passthrough"
     ],
     "valkey": [
