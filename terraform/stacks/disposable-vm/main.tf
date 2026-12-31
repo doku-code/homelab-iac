@@ -12,6 +12,11 @@ locals {
     small  = { cores = 1, memory = 1024, disk_gb = 8 }
     medium = { cores = 2, memory = 2048, disk_gb = 16 }
   }
+  # live-discovery (#1107 step 3): the shape scripts/disposable-vm.py's plan policy accepts for it, and nothing else.
+  live       = var.machine == "live-discovery"
+  bios       = local.live ? "ovmf" : "seabios"
+  efi_disk   = local.live ? { datastore_id = "local-lvm", pre_enrolled_keys = false } : null
+  data_disks = local.live ? [{ interface = "scsi1", size = 8 }, { interface = "scsi2", size = 1 }] : []
   # What the orchestrator's guards look for: the lease id in the VM description.
   description = "Disposable VM, lease ${var.lease_id}. Managed by scripts/disposable-vm.py (homelab-iac terraform/stacks/disposable-vm); removed with make disposable-vm-down."
 }
@@ -46,4 +51,8 @@ module "vm" {
   agent_timeout = "30s"
   # The Debian cloud image starts a getty on ttyS0: without the device it restarts every 10 seconds (#262).
   serial_device = true
+  # standard renders what it rendered before these inputs (seabios is the module's default, the others render nothing).
+  bios       = local.bios
+  efi_disk   = local.efi_disk
+  data_disks = local.data_disks
 }

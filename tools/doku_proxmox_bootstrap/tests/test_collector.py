@@ -70,7 +70,8 @@ def synthetic_machine(root):
     for name, value in dmi.items():
         write(root, f"sys/class/dmi/id/{name}", value + "\n")
     (root / "sys/firmware/efi/efivars").mkdir(parents=True)
-    (root / "sys/firmware" / collector.SECURE_BOOT).write_bytes(b"\x06\x00\x00\x00\x01")
+    # The real name (EFI_GLOBAL_VARIABLE GUID), not the collector's constant: a wrong constant must fail here.
+    (root / "sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c").write_bytes(b"\x06\x00\x00\x00\x01")
     write(root, "sys/class/tpm/tpm0/tpm_version_major", "2\n")
     write(root, "proc/cpuinfo", "".join(f"processor\t: {i}\nmodel name\t: SYN CPU N0000\nphysical id\t: 0\ncore id\t\t: {i}\n"
                                         "flags\t\t: fpu vmx sse\n\n" for i in range(4)))
@@ -700,6 +701,33 @@ class Round1(unittest.TestCase):
                           now=datetime.datetime(2026, 12, 31, 1, 0, tzinfo=datetime.timezone.utc))
         text = plan.text(document, made, SETTINGS, SETTINGS["profiles"]["single-ext4"])
         self.assertIn(", removable unknown", text)
+
+    def test_secure_boot(self):
+        """The SecureBoot variable by its real name: 4 attribute bytes and the value. Absent, unreadable or malformed
+        while efivarfs is there, or efivarfs not mounted: unknown and noted; a BIOS machine: disabled."""
+        variable = self.root / "sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
+        self.assertEqual(self.collect()["boot"]["secure_boot"], "enabled")
+        self.assertFalse([a for a in self.collect()["anomalies"] if "efi" in a["path"]])
+        variable.write_bytes(b"\x06\x00\x00\x00\x00")
+        self.assertEqual(self.collect()["boot"]["secure_boot"], "disabled")
+        for content in (None, b"\x06\x00\x00\x00", b"\x06\x00\x00\x00\x02", b"\x06\x00\x00\x00\x01\x00"):
+            if content is None:
+                variable.unlink()
+            else:
+                variable.write_bytes(content)
+            seen = self.collect()
+            with self.subTest(content=content):
+                self.assertEqual(seen["boot"]["secure_boot"], "unknown")
+                self.assertIn(("unreadable", "/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"),
+                              self.codes(seen))
+        shutil.rmtree(self.root / "sys/firmware/efi/efivars")
+        seen = self.collect()
+        self.assertEqual(seen["boot"]["secure_boot"], "unknown")
+        self.assertIn(("unreadable", "/sys/firmware/efi/efivars"), self.codes(seen))
+        shutil.rmtree(self.root / "sys/firmware/efi")
+        seen = self.collect()
+        self.assertEqual((seen["boot"]["mode"], seen["boot"]["secure_boot"]), ("bios", "disabled"))
+        observation.check(seen)
 
     def test_host_text_cannot_reach_the_terminal(self):
         """Round 2, N3: one cleaning function, per value, before formatting: escape sequences, newlines, tabs and

@@ -2839,13 +2839,14 @@ pbs-config-backup:
 # Proxmox VE automated installation (#1107)
 # ─────────────────────────────────────────────
 
-.PHONY: proxmox-install-check proxmox-install-observe proxmox-install-check-observation proxmox-install-check-input \
+.PHONY: proxmox-install-live-discovery proxmox-install-check proxmox-install-observe proxmox-install-check-observation proxmox-install-check-input \
 	proxmox-install-plan proxmox-install-iso
 
 # Proxmox VE automated installation (#1107; docs/guides/proxmox-ve-automated-installation.md). Offline: the package
 # tools/doku_proxmox_bootstrap and the site's settings, wrapper and targets.
 proxmox-install-check:
 	$(VENV)/bin/python tests/proxmox-install.py
+	$(VENV)/bin/python tests/proxmox-install-validate.py
 
 # The hardware observation of a running system (the package's collector over root SSH: reads only; the login leaves the
 # host's own journal and login records) into .local/proxmox-install/<device>/observation.json, with its summary (disks,
@@ -2880,6 +2881,20 @@ proxmox-install-iso:
 	@test -n "$(PROXMOX_DEVICE)" || { echo "Set PROXMOX_DEVICE=<the NetBox device name>" >&2; exit 1; }
 	@test -n "$(PROXMOX_PLAN_DIGEST)" || { echo "Set PROXMOX_PLAN_DIGEST=<the plan digest the operator authorized>" >&2; exit 1; }
 	$(VENV)/bin/python scripts/proxmox-install.py iso "$(PROXMOX_DEVICE)" --authorized-digest "$(PROXMOX_PLAN_DIGEST)" $(if $(filter yes,$(PROXMOX_ISO_DOWNLOAD)),--download)
+
+# #1107 step 3, the live-stick discovery route on a disposable VM (comment 4769; scripts/proxmox-install-validate.py):
+# a live-discovery slot of pve-lab boots the pinned Debian live image with a disk prepared as an old Proxmox VE disk
+# and a stick carrying the collector; the old disk's SHA-256, read through the host with the VM stopped, must not
+# change. The host is reached over root SSH as scripts/pin-guest-hostkey.sh reaches it; it downloads the image to
+# media (checking its SHA-256) and the run removes it if it put it there. PROXMOX_EXTRA_PARAMETERS: kernel parameters
+# to add (plain words); DISPOSABLE_KEEP_ON_FAILURE=yes keeps the VM and the image after a failure.
+PROXMOX_EXTRA_PARAMETERS ?=
+export PROXMOX_EXTRA_PARAMETERS
+proxmox-install-live-discovery:
+	@test "$(PROXMOX_VALIDATION_APPROVED)" = yes || (echo "A live-discovery run on a disposable VM of pve-lab needs PROXMOX_VALIDATION_APPROVED=yes" >&2; exit 1)
+	@[[ "$$DISPOSABLE_OWNER" =~ $(DISPOSABLE_OWNER_RE) ]] || { echo "Set DISPOSABLE_OWNER to who the run is for (letters, digits, . _ @ -, at most 64)" >&2; exit 1; }
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
+	$(DOKU_SECRETS) run /pve-management /netbox -- $(VENV)/bin/python scripts/proxmox-install-validate.py live-discovery --owner "$$DISPOSABLE_OWNER" --extra-parameters "$$PROXMOX_EXTRA_PARAMETERS"$(if $(filter yes,$(DISPOSABLE_KEEP_ON_FAILURE)), --keep-on-failure)
 
 # ─────────────────────────────────────────────
 # Media services (TASK-036): one container per service, parked on pve-core (#1101), outside k3s (operator's choice): Jellyfin,

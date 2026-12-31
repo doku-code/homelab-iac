@@ -12,6 +12,17 @@ iso:
   url: https://enterprise.proxmox.com/iso/proxmox-ve_9.3-1.iso
   sha256: "cc4fc97b9ac3a5712ad5b665195753571923a18e11f5c2ebb113fdc29a50bd36"
 
+# The stock Debian live system of the live-stick discovery (#1107 step 3, comment 4769; scripts/proxmox-install-validate.py
+# live-discovery): the checksum its publisher lists (SHA256SUMS beside it, read 2026-12-31), the kernel and initrd of
+# its first menu entry, "Live system (amd64)", and that entry's parameters (boot/grub/grub.cfg of the image, read the
+# same day). After the next point release the image moves to https://cdimage.debian.org/cdimage/archive/.
+live:
+  url: https://cdimage.debian.org/debian-cd/13.8.0-live/amd64/iso-hybrid/debian-live-13.8.0-amd64-standard.iso
+  sha256: "fc9822eea307a45ad3ff0ab4649c977658710c681cadbf2ae5efef4347c67394"
+  kernel: /live/vmlinuz-6.12.117+deb13-amd64
+  initrd: /live/initrd.img-6.12.117+deb13-amd64
+  parameters: "boot=live components quiet splash findiso=${iso_path}"
+
 # proxmox-auto-install-assistant in the pinned Debian 13 container (as services/pbs/pbs.yaml): 9.2.14 is the newest in
 # pve-no-subscription for trixie (Packages index, read 2026-12-30).
 assistant:

@@ -55,6 +55,20 @@ variable "size" {
   }
 }
 
+variable "machine" {
+  description = "standard (SeaBIOS, the OS disk only) or live-discovery (#1107: UEFI with an EFI disk, plus an 8 GB disk on scsi1 that the run prepares as an old Proxmox VE disk and a 1 GB stick on scsi2; size medium)."
+  type        = string
+  default     = "standard"
+  validation {
+    condition     = contains(["standard", "live-discovery"], var.machine)
+    error_message = "machine must be standard or live-discovery."
+  }
+  validation {
+    condition     = var.machine != "live-discovery" || var.size == "medium"
+    error_message = "live-discovery runs a live system in memory: size medium."
+  }
+}
+
 variable "lease_id" {
   description = "NetBox lease id; written into the VM description, where the orchestrator's down guard looks for it."
   type        = string
