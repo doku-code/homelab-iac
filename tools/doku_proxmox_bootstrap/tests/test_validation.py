@@ -313,12 +313,24 @@ class Checks(unittest.TestCase):
 class GuestScripts(unittest.TestCase):
     """The scripts the run gives the validation machine's Debian system, against stand-in tools."""
 
+    # `readlink -f` for the scripts, independent of the machine's /dev (a unit with PrivateDevices=yes has no /dev/disk,
+    # where the real one exits 1): the target's by-id name is /dev/sdb, its partitions /dev/sdb<n>; any other path is
+    # its own.
+    READLINK = r"""[ "$1" = -f ] || exit 9
+target=/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1
+case "$2" in
+  "$target") echo /dev/sdb ;;
+  "$target"[0-9]*) echo "/dev/sdb${2#"$target"}" ;;
+  *) echo "$2" ;;
+esac
+"""
+
     def run_script(self, script, *args, tools=None):
         with tempfile.TemporaryDirectory() as bin_dir:
-            for name, text in (tools or {}).items():
+            for name, text in ({"readlink": self.READLINK, **tools} if tools else {}).items():
                 Path(bin_dir, name).write_text("#!/bin/sh\n" + text)
                 os.chmod(Path(bin_dir, name), 0o755)
-            for name in ("readlink", "tr") if tools else ():
+            for name in ("tr",) if tools else ():
                 os.symlink(shutil.which(name), Path(bin_dir, name))
             return subprocess.run([shutil.which("bash"), "-c", script, "doku", *args], capture_output=True, text=True,
                                   timeout=30, env={"PATH": bin_dir if tools else "/nonexistent"})
