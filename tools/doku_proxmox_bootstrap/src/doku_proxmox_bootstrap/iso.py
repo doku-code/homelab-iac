@@ -10,6 +10,8 @@ import datetime
 import hashlib
 import json
 import os
+import shutil
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -99,11 +101,23 @@ def manifest(document, plan, iso_path, settings, now):
     }
 
 
+def artifacts(document):
+    """The files of an earlier build in the work directory: they describe one plan and go when another replaces it."""
+    return (f"{document['target']['name']}-installer.iso", "manifest.json")
+
+
+def discard(workdir, document):
+    for name in artifacts(document):
+        (Path(workdir) / name).unlink(missing_ok=True)
+
+
 def build(document, plan, answer_text, first_boot, settings, workdir, source_iso, engine, run, env=None, now=None):
     """The ISO for a verified plan (plan.verify done by the caller, which passes the saved plan). Returns (iso path,
-    manifest). The assistant writes a partial file; only once its embedded answer is the planned one is it renamed to
-    its final name, so no failure leaves an unverified ISO under that name. env: the engine's environment (the caller
-    leaves the password out)."""
+    manifest). Each run gets a fresh directory of its own as the container's /work (the answer, the first-boot script,
+    the ISO and the read-back; never the plan or the input), removed when the run ends: a container still running after
+    an interrupted build writes only into that removed directory. The ISO is moved to its final name only once its
+    embedded answer is the planned one, and removed again if the manifest cannot be written, so no failure leaves an
+    ISO without its manifest. env: the engine's environment (the caller leaves the password out)."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
     workdir = Path(workdir)
     name = document["target"]["name"]
@@ -113,29 +127,36 @@ def build(document, plan, answer_text, first_boot, settings, workdir, source_iso
         (workdir / stale).unlink(missing_ok=True)
     if sha256_file(source_iso) != settings["iso"]["sha256"]:
         raise Refused(f"{Path(source_iso).name}: its sha256 differs from the pinned one; not used")
+    # Kept beside the plan for inspection; the container gets its own copies.
     write_private(workdir / "answer.toml", answer_text.encode())
     write_private(workdir / "first-boot.sh", first_boot, 0o700)
     source = Path(source_iso).resolve()
     script = assistant_script(settings["assistant"], f"/source/{source.name}", partial, inspect_to=inspected)
+    box = Path(tempfile.mkdtemp(prefix="run-", dir=workdir))  # mode 0700
     try:
-        # The official ISO read-only from its cache, the work directory (this host's files) read-write.
+        write_private(box / "answer.toml", answer_text.encode())
+        write_private(box / "first-boot.sh", first_boot, 0o700)
+        # The official ISO read-only from its cache, this run's directory read-write.
         result = run([engine, "run", "--rm", "-e", f"HOST_IDS={os.getuid()}:{os.getgid()}", "-v",
-                      f"{source.parent}:/source:ro", "-v", f"{workdir.resolve()}:/work", settings["assistant"]["image"],
+                      f"{source.parent}:/source:ro", "-v", f"{box.resolve()}:/work", settings["assistant"]["image"],
                       "sh", "-c", script], env=env)
-        if result.returncode != 0 or not (workdir / partial).exists():
+        if result.returncode != 0 or not (box / partial).exists():
             raise Refused("the assistant failed: no ISO is kept (answer.toml stays in the work directory for inspection)")
         try:
-            text = (workdir / inspected).read_text()
+            text = (box / inspected).read_text()
         except OSError:
             raise Refused("inspect-iso wrote nothing to compare: no ISO is kept") from None
         if embedded_answer(text) != tomllib.loads(answer_text):
             raise Refused("the answer embedded in the ISO is not the planned one: no ISO is kept")
-        (workdir / partial).chmod(0o600)
-        (workdir / partial).rename(workdir / final)
+        (box / partial).chmod(0o600)
+        (box / partial).rename(workdir / final)
     finally:
-        for leftover in (partial, inspected):
-            (workdir / leftover).unlink(missing_ok=True)
+        shutil.rmtree(box, ignore_errors=True)
     iso_path = workdir / final
-    record = manifest(document, plan, iso_path, settings, now)
-    write_private(workdir / "manifest.json", (json.dumps(record, indent=2, sort_keys=True) + "\n").encode())
+    try:
+        record = manifest(document, plan, iso_path, settings, now)
+        write_private(workdir / "manifest.json", (json.dumps(record, indent=2, sort_keys=True) + "\n").encode())
+    except BaseException:
+        discard(workdir, document)
+        raise
     return iso_path, record

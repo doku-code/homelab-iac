@@ -73,9 +73,9 @@ def expiry(document, settings):
     collected = document["source"]["observation"]["collected"]
     try:
         seen = datetime.datetime.fromisoformat(collected.replace("Z", "+00:00")).astimezone(datetime.timezone.utc)
-    except ValueError:
-        raise Refused(f"source.observation.collected: {collected!r} is not a time") from None
-    return seen, seen + datetime.timedelta(days=days)
+        return seen, seen + datetime.timedelta(days=days)
+    except (ValueError, OverflowError):
+        raise Refused(f"source.observation.collected: {collected!r} is not a usable time") from None
 
 
 def build(document, answer_text, first_boot, settings, now=None):

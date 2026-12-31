@@ -93,6 +93,12 @@ def command_plan(args):
     settings, document = checked(args)
     _, _, made, profile = rendered(settings, document)
     workdir = private_dir(args.workdir)
+    try:
+        previous = json.loads((workdir / "plan.json").read_text()).get("digest")
+    except (OSError, ValueError, AttributeError):
+        previous = None
+    if previous != made["digest"]:
+        iso.discard(workdir, document)  # an ISO and manifest of another plan never stay beside this one
     iso.write_private(workdir / "plan.json", (json.dumps(made, indent=2, sort_keys=True) + "\n").encode())
     report = plan.text(document, made, settings, profile)
     iso.write_private(workdir / "plan.txt", report.encode())

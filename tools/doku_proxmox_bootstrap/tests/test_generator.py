@@ -326,6 +326,11 @@ class Plan(unittest.TestCase):
             with self.subTest(words=words), self.assertRaises(Refused) as caught:
                 self.made(now=when)
             self.assertIn(words, str(caught.exception))
+        for collected in ("9999-12-31T23:59:59Z", "0001-01-01T00:00:00+01:00"):
+            change = lambda d, c=collected: d["source"]["observation"].update(collected=c)  # noqa: E731
+            with self.subTest(collected=collected), self.assertRaises(Refused) as caught:
+                self.made(fixture(change))
+            self.assertIn("not a usable time", str(caught.exception))
         for days in (0, 31, True, "7"):
             settings = {**SETTINGS, "plan_validity_days": days}
             with self.subTest(days=days), self.assertRaises(Refused):
@@ -376,12 +381,14 @@ class FakeEngine:
     """docker run …: reads the script, writes the ISO and what inspect-iso would print (a heading, then the TOML)."""
     def __init__(self, alter=None, fail=False, inspect=True, heading="Answer file embedded in the ISO:\n"):
         self.alter, self.fail, self.inspect, self.heading, self.calls, self.envs = alter, fail, inspect, heading, [], []
+        self.boxes = []
 
     def __call__(self, argv, env=None, **kwargs):
         self.calls.append(argv)
         self.envs.append(env)
         mounts = {argv[i + 1].split(":")[1]: argv[i + 1].split(":")[0] for i, a in enumerate(argv) if a == "-v"}
         work = Path(mounts["/work"])
+        self.boxes.append((work, sorted(p.name for p in work.iterdir())))
         script = argv[-1]
         output = re.search(r"--output /work/(\S+)", script).group(1)
         inspected = re.search(r"--show-sensitive > /work/(\S+)", script).group(1)
@@ -516,6 +523,50 @@ class Iso(unittest.TestCase):
         code, _, err = self.cli("plan", "--workdir", str(self.work), env=False)
         self.assertEqual(code, 1)
         self.assertIn("SYN_ROOT_PASSWORD is not in the environment", err)
+
+    def test_each_run_has_its_own_directory(self):
+        """The container's /work is a fresh directory per run, holding only the answer and the first-boot script, and
+        gone once the run ends: a container left running by an interrupted build writes nowhere that matters."""
+        self.plan()
+        engine = FakeEngine()
+        self.assertEqual(self.iso(engine)[0], 0)
+        self.assertEqual(self.iso(engine)[0], 0)
+        (first, seen), (second, _) = engine.boxes
+        self.assertNotEqual(first, second)
+        self.assertEqual((first.parent, first.name[:4]), (self.work.resolve(), "run-"))
+        self.assertEqual(seen, ["answer.toml", "first-boot.sh"], "no plan, input or earlier artifact inside")
+        self.assertFalse(first.exists() or second.exists())
+        self.assertEqual(oct(self.work.stat().st_mode & 0o777), "0o700")
+        # Interrupted while the engine runs: the run's directory goes, nothing under the ISO's name.
+        def interrupted(argv, **kwargs):
+            raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.iso(interrupted)
+        self.assertEqual(sorted(p.name for p in self.work.iterdir()), ["answer.toml", "first-boot.sh", "plan.json", "plan.txt"])
+
+    def test_no_iso_without_its_manifest(self):
+        self.plan()
+        real = iso.write_private
+        def full_disk(path, data, mode=0o600):
+            if Path(path).name == "manifest.json":
+                raise OSError(28, "No space left on device")
+            return real(path, data, mode)
+        with unittest.mock.patch.object(iso, "write_private", full_disk), self.assertRaises(OSError):
+            self.iso()
+        self.assertFalse((self.work / "syn-pve-01-installer.iso").exists())
+        self.assertFalse((self.work / "manifest.json").exists())
+
+    def test_a_new_plan_clears_the_artifacts_of_the_old_one(self):
+        self.plan()
+        self.assertEqual(self.iso()[0], 0)
+        built = [self.work / "syn-pve-01-installer.iso", self.work / "manifest.json"]
+        self.plan()  # the same digest: the ISO still belongs to it
+        self.assertTrue(all(p.exists() for p in built))
+        changed = copy.deepcopy(FIXTURE)
+        changed["network"]["address"] = "192.0.2.11/24"
+        self.input_path.write_text(json.dumps(changed))
+        self.plan()  # another digest: the old ISO and manifest go
+        self.assertFalse([p for p in built if p.exists()])
 
     def test_authorization_through_the_command(self):
         """iso needs the authorized digest, which must be this plan's; an altered or expired plan.json is refused."""

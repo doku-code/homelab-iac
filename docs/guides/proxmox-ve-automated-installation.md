@@ -93,9 +93,12 @@ What this tooling adds before an ISO exists:
   names the identity it replaces, recorded as retired; discrepancies between NetBox and the observation are resolved
   first;
 - the official ISO's SHA-256 and the assistant's pinned version and image; the answer validated by the assistant, and
-  the answer embedded in the ISO read back (`inspect-iso`) and compared with the planned one: the assistant writes a
-  partial file, renamed to the ISO's name only after that comparison, so a failure at any step leaves no ISO, no
-  read-back and no manifest of an earlier build;
+  the answer embedded in the ISO read back (`inspect-iso`) and compared with the planned one. Each run gives the
+  container a fresh directory of its own as `/work` (the answer and the first-boot script only, never the plan or the
+  input), removed when the run ends, so a container left running by an interrupted build writes nowhere that is used;
+  the ISO gets its final name only after the comparison and is removed again if its manifest cannot be written. A
+  failed run leaves no ISO, read-back or manifest; a plan with another digest removes the ISO and manifest of the
+  previous one;
 - a refusal never repeats a value under `ssh_public_keys` or `secrets` (a private key or a password pasted by mistake
   stays out of logs), and the container client's environment holds no password;
 - the device name given on the command line must be the input's `target.name`.
