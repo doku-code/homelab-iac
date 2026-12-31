@@ -43,6 +43,11 @@ CONSOLE_PARAMETERS = "console=tty0 console=ttyS0,115200n8"
 # Up to eight kernel parameters a run may add (to find the one that keeps the old disk untouched): plain words only.
 EXTRA_PARAMETERS = re.compile(r"[A-Za-z0-9_.,:=/-]{1,64}( [A-Za-z0-9_.,:=/-]{1,64}){0,7}")
 SECTIONS = ("LVM", "SWAPS", "MOUNTS", "TOOLS", "CMDLINE", "END")
+# The logical volumes OLD_DISK makes in the group `pve`: each must be listed, and inactive, in the live system.
+OLD_VOLUMES = ("data", "root", "swap", "vm-100-disk-0")
+GRUB_ERROR = re.compile(r"^error:", re.M)
+# What Debian live may print at its power-off before it stops the machine.
+REMOVE_MEDIUM = re.compile(r"press ENTER", re.I)
 TOOLS = ("dmidecode", "ethtool", "wipefs", "python3")
 
 OLD_DISK = r"""set -euo pipefail
@@ -153,7 +158,7 @@ class Console:
 
     def __init__(self, read, write, clock=time.monotonic, sleep=time.sleep):
         self.read_bytes, self.write_bytes, self.clock, self.sleep = read, write, clock, sleep
-        self.raw, self.typed, self.pending = b"", [], ""
+        self.raw, self.typed, self.pending, self.last = b"", [], "", ""
 
     @property
     def transcript(self):
@@ -166,7 +171,7 @@ class Console:
             shown = clean(self.pending)
             for index, pattern in enumerate(patterns):
                 if pattern.search(shown):
-                    self.pending = ""
+                    self.pending, self.last = "", shown
                     return index
             if self.clock() > ends:
                 raise Refused(f"the console did not show {' or '.join(p.pattern for p in patterns)!r} within "
@@ -210,18 +215,32 @@ def grub_boot(console, line, initrd, settle=45, attempts=4):
             continue
     else:
         raise Refused(f"GRUB's command line did not answer on the serial console after {attempts} attempts")
-    console.line(line)
-    console.expect([GRUB_PROMPT], 60)
-    console.line(f"initrd {initrd}")
-    console.expect([GRUB_PROMPT], 120)
+    for command, timeout in ((line, 60), (f"initrd {initrd}", 120)):
+        console.line(command)
+        console.expect([GRUB_PROMPT], timeout)
+        if GRUB_ERROR.search(console.last):
+            raise Refused(f"GRUB refused {command.split()[0]}: {observation.printable(console.last.strip()[-200:])!r}")
     console.line("boot")
 
 
-def session(console, boot_timeout=600, collector_timeout=1020):
+def first_prompt(console, boot_timeout, quiet=60):
+    """The first prompt or login, which must end the output: a line the system prints after it (a late systemd status)
+    hides it, so after `quiet` seconds without one a carriage return asks for it again."""
+    ends = console.clock() + boot_timeout
+    while True:
+        try:
+            return console.expect([FIRST_PROMPT, LOGIN], max(1, min(quiet, ends - console.clock())))
+        except Refused:
+            if console.clock() >= ends:
+                raise
+            console.key(b"\r")
+
+
+def session(console, boot_timeout=600, collector_timeout=1020, stop_timeout=120):
     """The dialogue with the live system, from its boot to its power-off: log in if it asks (live-config usually logs
     in by itself), set the shell up, read the state, the operator's commands, the observation read back, the state
-    again, power off."""
-    if console.expect([FIRST_PROMPT, LOGIN], boot_timeout) == 1:
+    again, power off; if the power-off asks to remove the medium and press Enter, Enter (the operator's too)."""
+    if first_prompt(console, boot_timeout) == 1:
         console.line(LIVE_USER)
         if console.expect([PASSWORD_PROMPT, FIRST_PROMPT], 60) == 0:
             console.line(LIVE_LOGIN_WORD)
@@ -235,6 +254,11 @@ def session(console, boot_timeout=600, collector_timeout=1020):
     console.run(unmount, by="operator")
     console.run(diagnostics("END"))
     console.line(POWER_OFF, by="operator")
+    try:
+        console.expect([REMOVE_MEDIUM], stop_timeout)
+    except Refused:  # it stopped without asking, or the console closed with it
+        return console
+    console.line("", by="operator")
     return console
 
 
@@ -259,8 +283,7 @@ def state(transcript, step):
     found = {name: section(transcript, step, name, following) for name, following in zip(SECTIONS, SECTIONS[1:])}
     lvm, swaps, mounts, tools, cmdline = (found[name] for name in SECTIONS[:-1])
     return {
-        "active_volumes": None if lvm is None else sorted(
-            f"{p[0]}/{p[1]}" for p in (line.split() for line in lvm) if len(p) == 3 and p[2][4:5] == "a"),
+        "volumes": None if lvm is None else {f"{p[0]}/{p[1]}": p[2] for p in (line.split() for line in lvm) if len(p) == 3},
         "swaps": None if swaps is None else [line.split()[0] for line in swaps if not line.startswith("Filename")],
         "mounts": None if mounts is None else [line.split()[0] for line in mounts if line.startswith("/dev/")],
         "missing_tools": None if tools is None else sorted(line.split()[1] for line in tools
@@ -310,20 +333,42 @@ def valid(seen):
     return seen
 
 
-def checks(transcript, before, after, old_disk, stick):
+def volumes_check(volumes):
+    """Each volume of the old disk's group listed, and inactive (lv_attr's fifth character `-`; any other state counts
+    as active); a volume not listed means `lvs` did not see the group: not read, a failure."""
+    missing = [v for v in OLD_VOLUMES if f"pve/{v}" not in volumes]
+    if missing:
+        return check(False, f"not read: lvs did not list pve/{', pve/'.join(missing)}")
+    active = [f"pve/{v} ({volumes[f'pve/{v}']})" for v in OLD_VOLUMES if volumes[f"pve/{v}"][4:5] != "-"]
+    return check(not active, f"active: {', '.join(active)}" if active else f"listed, all inactive: {', '.join(OLD_VOLUMES)}")
+
+
+def cmdline_check(cmdline, line):
+    """The kernel's command line holds every word of GRUB's `linux` line (findiso= aside: GRUB expands it) and
+    boot=live: a character lost on the console does not pass for a parameter in effect."""
+    if cmdline is None:
+        return check(False, "not read")
+    wanted = [w for w in line.split()[2:] if not w.startswith("findiso=")]
+    missing = [w for w in wanted if w not in cmdline.split()]
+    if "boot=live" not in wanted:
+        missing.append("boot=live")
+    return check(not missing, f"{cmdline!r}" + (f"; missing: {', '.join(missing)}" if missing else ""))
+
+
+def checks(transcript, before, after, old_disk, stick, line):
     """Each verdict of the run. before/after: SHA-256 of the whole old disk, read through the host with the VM stopped;
-    old_disk/stick: the udev identity (ID_SERIAL) of the old disk and of the stick inside the VM."""
+    old_disk/stick: the udev identity (ID_SERIAL) of the old disk and of the stick inside the VM; line: GRUB's `linux`
+    line as typed."""
     from .validation import unchanged_check
     results = {"old_disk.unchanged": unchanged_check(before, after, "the old disk")}
     seen = observation_of(transcript)
     old_names = [d["name_kernel"] for d in disks_with(valid(seen), old_disk)] if valid(seen) else []
     for step in ("BOOT", "END"):
         found, at = state(transcript, step), step.lower()
-        if None in (found["active_volumes"], found["swaps"], found["mounts"]):
+        if None in (found["volumes"], found["swaps"], found["mounts"]):
             results[f"live.{at}.state_read"] = check(False, "the state was not read")
             continue
-        pve = [v for v in found["active_volumes"] if v.startswith("pve/")]
-        results[f"live.{at}.pve_inactive"] = check(not pve, f"active: {', '.join(pve) or 'no volume of pve'}")
+        results[f"live.{at}.pve_inactive"] = volumes_check(found["volumes"])
         on_disk = [s for s in found["swaps"] if not s.startswith("/dev/zram")]
         results[f"live.{at}.no_disk_swap"] = check(not on_disk, f"swap in use: {', '.join(found['swaps']) or 'none'}")
         touched = [m for m in found["mounts"] if m.startswith(("/dev/pve/", "/dev/mapper/pve-"))
@@ -336,7 +381,7 @@ def checks(transcript, before, after, old_disk, stick):
             missing = found["missing_tools"]
             results["live.tools"] = check(missing == [], "missing: " + ("not read" if missing is None
                                                                        else ", ".join(missing) or "none"))
-            results["live.cmdline"] = check(found["cmdline"] is not None, f"{found['cmdline']!r}")
+            results["live.cmdline"] = cmdline_check(found["cmdline"], line)
     code = collector_exit(transcript)
     results["collector.exit"] = check(code == 0, f"exit {code}")
     if seen is None:
@@ -380,7 +425,8 @@ def report(result):
     lines += [f"- `{name}`: {'ok' if results[name]['ok'] else 'FAILED'}: {results[name]['detail']}" for name in sorted(results)]
     lines += ["", "**At the live console** (the run typed exactly these lines; the operator first picks the boot "
               "menu's first entry, Live system (amd64))", "", "```"]
-    lines += [entry["line"] for entry in result.get("typed", []) if entry.get("by") == "operator"]
+    lines += [entry["line"] or "(Enter, when asked to remove the medium)" for entry in result.get("typed", [])
+              if entry.get("by") == "operator"]
     lines += ["```", "", "**Not provable on a VM**", ""] + [f"- {item}" for item in NOT_ON_A_VM]
     if result.get("error"):
         lines += ["", f"Stopped: {result['error']}"]

@@ -20,6 +20,9 @@ KERNEL = "/live/vmlinuz-6.12.117+deb13-amd64"
 INITRD = "/live/initrd.img-6.12.117+deb13-amd64"
 STOCK = "boot=live components quiet splash findiso=${iso_path}"
 BEFORE, AFTER = "a" * 64, "b" * 64
+LINE = live.kernel_line(KERNEL, STOCK)
+# lvs in the live system with the old disk's group seen and left alone (lv_attr's fifth character `-`).
+INACTIVE = "  pve data          twi---tz--\n  pve root          -wi-------\n  pve swap          -wi-------\n  pve vm-100-disk-0 Vwi---tz--"
 
 
 def vm_disk(name, serial, kinds, size):
@@ -56,9 +59,11 @@ class LiveSystem:
     drawn on the graphics terminal: nothing on the serial port), its command line once `terminal_output console`, the
     kernel, a login or an autologin, bash with bracketed paste and echo, and the commands the run types."""
 
-    def __init__(self, clock, seen=None, autologin=True, lost_keys=0, lvm="", swaps="", mounts="", missing=(), code=0,
-                 obs_text=None):
+    def __init__(self, clock, seen=None, autologin=True, lost_keys=0, lvm=INACTIVE, swaps="", mounts="", missing=(), code=0,
+                 obs_text=None, late_line=False, asks_enter=False, lost_word=None, grub_error=None):
         self.clock, self.autologin, self.lost_keys = clock, autologin, lost_keys
+        self.late_line, self.asks_enter, self.lost_word, self.grub_error = late_line, asks_enter, lost_word, grub_error
+        self.nudges = 0
         self.lvm, self.swaps, self.mounts, self.missing, self.code = lvm, swaps, mounts, missing, code
         payload = json.dumps(seen if seen is not None else vm_observation()).encode()
         self.obs_text = obs_text if obs_text is not None else base64.b64encode(payload).decode()
@@ -86,6 +91,11 @@ class LiveSystem:
         self.raw_keys.append(byte)
         if self.stage == "off":
             raise AssertionError(f"typed after the power-off: {byte!r}")
+        if self.stage == "enter":
+            assert byte == b"\r", byte
+            self.stage = "off"
+            self.emit("reboot: Power down\r\n")
+            return
         if self.stage == "menu":
             if byte == b"c" and self.lost_keys:
                 self.lost_keys -= 1
@@ -117,11 +127,15 @@ class LiveSystem:
     def on_grub(self, line):
         self.grub.append(line)
         self.emit(line + "\r\n")
+        if self.grub_error and line.startswith(self.grub_error):
+            self.emit("error: file `/live/vmlinuz-x' not found.\r\n")
         if line == "boot":
             self.emit("[    0.000000] Linux version 6.12.117+deb13-amd64\r\n\x1b[0;32m  OK  \x1b[0m Reached target.\r\n")
             if self.autologin:
                 self.stage = "shell"
                 self.emit(f"\x1b[?2004h{self.prompt}")
+                if self.late_line:  # a status line after the prompt: the prompt no longer ends the output
+                    self.emit("\r\n[   42.000000] systemd[1]: Startup finished in 41.9s.\r\n")
             else:
                 self.stage = "login"
                 self.emit("\r\nDebian GNU/Linux 13 debian ttyS0\r\n\r\ndebian login: ")
@@ -129,7 +143,9 @@ class LiveSystem:
         self.emit("grub> ")
 
     def on_login(self, line):
-        if line == live.LIVE_USER:
+        if not line:
+            self.emit("\r\ndebian login: ")
+        elif line == live.LIVE_USER:
             self.stage = "password"
             self.emit(line + "\r\nPassword: ")
 
@@ -142,6 +158,10 @@ class LiveSystem:
         return f"{live.MARK}-{step}-{name}\r\n" + "".join(f"{line}\r\n" for line in lines)
 
     def on_shell(self, line):
+        if not line:
+            self.nudges += 1
+            self.emit(f"\r\n\x1b[?2004h{self.prompt}")
+            return
         self.shell.append(line)
         # bash echoes the line (wrapped as a serial terminal would), then leaves bracketed paste.
         self.emit("\r".join(line[i:i + 80] for i in range(0, len(line), 80)) + "\r\n\x1b[?2004l\r")
@@ -157,15 +177,17 @@ class LiveSystem:
                                                       "/dev/loop0 /run/live/rootfs/filesystem.squashfs squashfs ro 0 0",
                                                       *self.mounts.splitlines()])
                       + self.section(step, "TOOLS", tools)
-                      + self.section(step, "CMDLINE", [f"BOOT_IMAGE={KERNEL} {self.grub[0].split(' ', 2)[2]}"])
+                      + self.section(step, "CMDLINE", [f"BOOT_IMAGE={KERNEL} " + " ".join(
+                          w.replace("${iso_path}", "") for w in self.grub[0].split()[2:] if w != self.lost_word)])
                       + f"{live.MARK}-{step}-END\r\n")
         elif line == live.OPERATOR[1]:
             self.emit(f"collector exit {self.code}\r\n")
         elif line == live.fetch_observation():
             self.emit(f"{live.MARK}-OBS\r\n{self.obs_text}\r\n{live.MARK}-OBS-END\r\n")
         elif line == live.POWER_OFF:
-            self.stage = "off"
-            self.emit("[  OK  ] Reached target poweroff.target.\r\nreboot: Power down\r\n")
+            self.stage = "enter" if self.asks_enter else "off"
+            self.emit("[  OK  ] Reached target poweroff.target.\r\n" + (
+                "Please remove the installation medium, then press ENTER: " if self.asks_enter else "reboot: Power down\r\n"))
             return
         elif line not in (live.OPERATOR[0], live.OPERATOR[2]):
             self.emit(f"-bash: {line.split()[0]}: command not found\r\n")
@@ -191,8 +213,9 @@ class Dialogue(unittest.TestCase):
         self.assertEqual(operator, [*live.OPERATOR, live.POWER_OFF])
         self.assertEqual(system.shell, [live.SHELL_SETUP, live.diagnostics("BOOT"), *live.OPERATOR[:2], live.fetch_observation(),
                                         live.OPERATOR[2], live.diagnostics("END"), live.POWER_OFF])
-        results = live.checks(console.transcript, BEFORE, BEFORE, OLD, STICK)
+        results = live.checks(console.transcript, BEFORE, BEFORE, OLD, STICK, system.grub[0])
         self.assertEqual(sorted(k for k, v in results.items() if not v["ok"]), [], results)
+        self.assertEqual(results["live.boot.pve_inactive"]["detail"], "listed, all inactive: data, root, swap, vm-100-disk-0")
         self.assertEqual(set(results), {
             "old_disk.unchanged", "live.boot.pve_inactive", "live.boot.no_disk_swap", "live.boot.old_disk_unmounted",
             "live.tools", "live.cmdline", "live.end.pve_inactive", "live.end.no_disk_swap", "live.end.old_disk_unmounted",
@@ -220,6 +243,38 @@ class Dialogue(unittest.TestCase):
         with self.assertRaisesRegex(Refused, "GRUB's command line did not answer"):
             boot(system, clock)
 
+    def test_a_line_after_the_first_prompt(self):
+        """A status line after the first prompt hides it: a carriage return after a quiet minute asks again."""
+        clock = Clock()
+        system = LiveSystem(clock, late_line=True)
+        boot(system, clock)
+        self.assertEqual((system.nudges, system.stage), (1, "off"))
+        clock = Clock()
+        system = LiveSystem(clock, late_line=True, autologin=True)
+        console = live.Console(system.read, system.write, clock=clock, sleep=clock.sleep)
+        system.out.clear()
+        with self.assertRaisesRegex(Refused, "within"):
+            live.first_prompt(console, 300)
+        self.assertGreaterEqual(clock.now, 300)
+
+    def test_grub_errors(self):
+        for command in ("linux", "initrd"):
+            clock = Clock()
+            with self.subTest(command), self.assertRaisesRegex(Refused, f"GRUB refused {command}"):
+                boot(LiveSystem(clock, grub_error=command), clock)
+
+    def test_the_power_off_asks_for_enter(self):
+        clock = Clock()
+        system = LiveSystem(clock, asks_enter=True)
+        console = boot(system, clock)
+        self.assertEqual(system.stage, "off")
+        self.assertEqual([t["line"] for t in console.typed if t["by"] == "operator"], [*live.OPERATOR, live.POWER_OFF, ""])
+        self.assertIn("Enter, when asked to remove the medium", live.report({"typed": console.typed, "checks": {}}))
+
+    def test_the_old_volumes_are_the_scripts(self):
+        for volume in live.OLD_VOLUMES:
+            self.assertRegex(live.OLD_DISK, rf"-n {volume} " if volume != "vm-100-disk-0" else r"-n vm-100-disk-0 ")
+
     def test_extra_parameters(self):
         clock = Clock()
         system = LiveSystem(clock)
@@ -245,10 +300,11 @@ class Dialogue(unittest.TestCase):
 
 
 class Verdicts(unittest.TestCase):
-    def run_with(self, before=BEFORE, after=BEFORE, **kwargs):
+    def run_with(self, before=BEFORE, after=BEFORE, extra="", **kwargs):
         clock = Clock()
-        console = boot(LiveSystem(clock, **kwargs), clock)
-        results = live.checks(console.transcript, before, after, OLD, STICK)
+        system = LiveSystem(clock, **kwargs)
+        console = boot(system, clock, extra=extra)
+        results = live.checks(console.transcript, before, after, OLD, STICK, system.grub[0])
         return sorted(k for k, v in results.items() if not v["ok"]), results
 
     def test_each_failure_is_its_own(self):
@@ -258,8 +314,15 @@ class Verdicts(unittest.TestCase):
         unread["storage"][2].update(signatures=None, signatures_status="failed")
         cases = {
             "the old disk changed": ({"after": AFTER}, ["old_disk.unchanged"]),
-            "pve activated": ({"lvm": "  pve data  twi-a-tz--\n  pve root  -wi-a-----\n  pve swap  -wi-------"},
+            "pve activated": ({"lvm": INACTIVE.replace("twi---tz--", "twi-a-tz--").replace("-wi-------", "-wi-a-----", 1)},
                               ["live.boot.pve_inactive", "live.end.pve_inactive"]),
+            "a volume suspended": ({"lvm": INACTIVE.replace("Vwi---tz--", "Vwi-s-tz--")},
+                                   ["live.boot.pve_inactive", "live.end.pve_inactive"]),
+            "lvs saw nothing": ({"lvm": ""}, ["live.boot.pve_inactive", "live.end.pve_inactive"]),
+            "lvs failed": ({"lvm": "sudo: lvs: command not found"}, ["live.boot.pve_inactive", "live.end.pve_inactive"]),
+            "one volume not listed": ({"lvm": INACTIVE.rsplit("\n", 1)[0]}, ["live.boot.pve_inactive", "live.end.pve_inactive"]),
+            "a word of the kernel line lost": ({"lost_word": "console=ttyS0,115200n8"}, ["live.cmdline"]),
+            "boot=live lost": ({"lost_word": "boot=live"}, ["live.cmdline"]),
             "swap on the old disk": ({"swaps": "/dev/dm-1  partition  524284  0  -2"},
                                      ["live.boot.no_disk_swap", "live.end.no_disk_swap"]),
             "a partition of the old disk mounted": ({"mounts": "/dev/sdb1 /boot/efi vfat ro 0 0"},
@@ -276,6 +339,12 @@ class Verdicts(unittest.TestCase):
         for name, (kwargs, failed) in cases.items():
             with self.subTest(name):
                 self.assertEqual(self.run_with(**kwargs)[0], failed)
+        failed, results = self.run_with(lvm="")
+        self.assertIn("not read: lvs did not list pve/data", results["live.boot.pve_inactive"]["detail"])
+        failed, results = self.run_with(extra="nolvm", lost_word="nolvm")
+        self.assertEqual(failed, ["live.cmdline"])
+        self.assertIn("missing: nolvm", results["live.cmdline"]["detail"])
+        self.assertEqual(self.run_with(extra="nolvm")[0], [])
         twice = vm_observation()
         twice["storage"].append({**copy.deepcopy(twice["storage"][1]), "name_kernel": "sdd"})
         self.assertEqual(self.run_with(seen=twice)[0], ["observation.old_disk"])
@@ -290,22 +359,28 @@ class Verdicts(unittest.TestCase):
         self.assertIn("hardware observation refused", results["observation.valid"]["detail"])
 
     def test_no_state_read(self):
-        results = live.checks("nothing came", BEFORE, BEFORE, OLD, STICK)
+        results = live.checks("nothing came", BEFORE, BEFORE, OLD, STICK, LINE)
         self.assertEqual(sorted(k for k, v in results.items() if not v["ok"]),
                          ["collector.exit", "live.boot.state_read", "live.end.state_read", "observation.read"])
-        self.assertFalse(live.checks("", "", BEFORE, OLD, STICK)["old_disk.unchanged"]["ok"])
+        self.assertFalse(live.checks("", "", BEFORE, OLD, STICK, LINE)["old_disk.unchanged"]["ok"])
 
     def test_tools_not_read(self):
         clock = Clock()
         transcript = boot(LiveSystem(clock), clock).transcript.replace(f"\n{live.MARK}-BOOT-CMDLINE\n", "\n")
-        results = live.checks(transcript, BEFORE, BEFORE, OLD, STICK)
+        results = live.checks(transcript, BEFORE, BEFORE, OLD, STICK, LINE)
         self.assertEqual(sorted(k for k, v in results.items() if not v["ok"]), ["live.cmdline", "live.tools"])
         self.assertEqual(results["live.tools"]["detail"], "missing: not read")
 
     def test_markers_in_the_typed_line_are_not_sections(self):
         echoed = live.diagnostics("BOOT") + "\n"
         self.assertIsNone(live.section(echoed, "BOOT", "LVM", "SWAPS"))
-        self.assertEqual(live.state(echoed, "BOOT")["active_volumes"], None)
+        self.assertEqual(live.state(echoed, "BOOT")["volumes"], None)
+
+    def test_cmdline_check(self):
+        self.assertTrue(live.cmdline_check("BOOT_IMAGE=/k boot=live components findiso= x", "linux /k boot=live components findiso=${iso_path} x")["ok"])
+        self.assertFalse(live.cmdline_check("BOOT_IMAGE=/k components", "linux /k components")["ok"], "boot=live is always required")
+        self.assertFalse(live.cmdline_check(None, LINE)["ok"])
+        self.assertIn("missing: x", live.cmdline_check("boot=live components", "linux /k boot=live components x")["detail"])
 
     def test_clean(self):
         self.assertEqual(live.clean("\x1b[?2004l\rDOKU-RUN-BOOT-LVM\r\n\x1b[0;32mok\x1b[0m\r\n"), "DOKU-RUN-BOOT-LVM\nok\n")
@@ -317,7 +392,7 @@ class Report(unittest.TestCase):
         clock = Clock()
         console = boot(LiveSystem(clock, code=1), clock)
         result = {"status": "failed", "machine": "lab-disp-02", "image": "debian-live-13.8.0-amd64-standard.iso",
-                  "checks": live.checks(console.transcript, BEFORE, BEFORE, OLD, STICK), "typed": console.typed,
+                  "checks": live.checks(console.transcript, BEFORE, BEFORE, OLD, STICK, LINE), "typed": console.typed,
                   "error": "checks failed: collector.exit"}
         text = live.report(result)
         self.assertIn("Live-stick discovery on lab-disp-02: FAILED", text)

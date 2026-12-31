@@ -9,6 +9,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -21,6 +22,7 @@ sys.path.append(str(ROOT / "tests/fixtures"))
 import scratch  # noqa: E402
 
 scratch.install()
+SIGTERM_HANDLER = signal.getsignal(signal.SIGTERM)  # the test's own (scratch's): every run must put it back
 
 
 def load(name, path):
@@ -76,6 +78,12 @@ class World:
         self.image_state, self.image_sha = "downloaded", PIN
         self.live_stops = True
         self.stick_differs = False
+        self.lease_id = UP["lease"]  # the lease the slot holds now
+        self.vm_present = True
+        self.lock_code = 0
+        self.image_error = None
+        self.interrupt = None  # "ctrl-c" | "sigterm": during the console
+        self.down_interrupt = False
         self.system_args = system
         self.system = None
         self.prepared = {}
@@ -89,14 +97,22 @@ class World:
 
     def down(self, name, owner, lock_timeout):
         self.events.append(("down", name, owner))
+        if self.down_interrupt:
+            raise KeyboardInterrupt
+        assert self.proxmox.status == "stopped", "the guarded destroy runs on a stopped VM"
+        if not self.down_code:
+            self.vm_present = False
         return self.down_code, {"status": "ok" if not self.down_code else "failed", "checks": {"vmid_absent": True}}
 
     def slot_lock(self, name):
         assert name == "lab-disp-02"
+        if self.lock_code:
+            raise dv.Failure(self.lock_code, "lab-disp-02 is locked by another run")
         return Lock(self)
 
     def ownership(self, name, owner):
         self.events.append(("ownership", name, owner))
+        return {"lease_id": self.lease_id, "name": name}, ({"name": name} if self.vm_present else None)
 
     # the host
     def script(self, name, *args, timeout=1800):
@@ -106,7 +122,12 @@ class World:
             assert self.proxmox.status == "stopped", "the old disk is read with the VM stopped"
             return self.disk[sum(1 for s in self.scripts if s[0] == "sha256") - 1] + "\n"
         if name == "image":
+            if self.image_error:
+                raise pv.Failure(dv.EXIT_ERROR, self.image_error)
             return f"{self.image_state}\n{self.image_sha}\n"
+        if name == "stop":
+            assert args[1] == UP["lease"]
+            self.proxmox.status = "stopped"
         if name == "boot-image":
             assert self.proxmox.status == "stopped"
             self.proxmox.status = "running"
@@ -119,6 +140,10 @@ class World:
 
         class Stream:
             def read(self, timeout):
+                if world.interrupt and world.system.stage == "shell":
+                    if world.interrupt == "sigterm":
+                        os.kill(os.getpid(), signal.SIGTERM)
+                    raise KeyboardInterrupt
                 return world.system.read(timeout)
 
             def write(self, data):
@@ -170,7 +195,8 @@ def test_the_run():
         assert code == 0, result
         assert result["status"] == "ok" and not [k for k, v in result["checks"].items() if not v["ok"]]
         assert w.events[0] == ("up", "fixture-owner", "medium", "24h", None, False, "live-discovery")
-        assert [s[0] for s in w.scripts] == ["sha256", "image", "boot-image", "sha256", "detach", "free"], w.scripts
+        assert [s[0] for s in w.scripts] == ["sha256", "image", "boot-image", "sha256", "detach", "stop", "free"], w.scripts
+        assert w.scripts[5] == ("stop", "902", UP["lease"])
         assert w.scripts[0] == ("sha256", "902", "scsi1")
         assert w.scripts[1] == ("image", "pve-lab", "media", "debian-live-13.8.0-amd64-standard.iso", SETTINGS["live"]["url"], PIN)
         assert w.scripts[2] == ("boot-image", "902", "media:iso/debian-live-13.8.0-amd64-standard.iso")
@@ -178,10 +204,12 @@ def test_the_run():
         # The guest prepared exactly the two extra disks, by their identity, and the stick carries the collector.
         assert w.prepared["old"] == ("/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi1", 8 * 1024 ** 3)
         assert w.prepared["stick"] == (("/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi2", 1024 ** 3), b"# collector.py\n")
-        # The order: the lease's ownership is checked before the host writes to the VM, the slot lock is held
-        # throughout, released before the guarded destroy.
+        # The order: the lease is checked to be this run's right after the lock, before the host writes to the VM and
+        # before the teardown; the slot lock is held throughout and released before the guarded destroy.
         names = [e if isinstance(e, str) else e[0] for e in w.events]
-        assert names == ["up", "lock", "ownership", "console closed", "unlock", "down"], names
+        assert names == ["up", "lock", "ownership", "ownership", "console closed", "unlock", "ownership", "down"], names
+        assert result["teardown"]["image"] == "removed" and "leftovers" not in result
+        assert signal.getsignal(signal.SIGTERM) is SIGTERM_HANDLER
         assert w.system.grub[0] == live.kernel_line(SETTINGS["live"]["kernel"], SETTINGS["live"]["parameters"])
         assert [t["line"] for t in result["typed"] if t["by"] == "operator"] == [*live.OPERATOR, live.POWER_OFF]
         out = Path(result["artifacts"])
@@ -191,7 +219,7 @@ def test_the_run():
         assert json.loads((out / "result.json").read_text())["status"] == "ok"
         assert "Live-stick discovery on lab-disp-02: passed" in (out / "report.md").read_text()
         assert "DOKU-RUN-OBS-END" in (out / "console.txt").read_text()
-        assert result["teardown"]["status"] == "ok" and result["teardown"]["image_removed"] is True
+        assert result["teardown"]["status"] == "ok" and result["teardown"]["destroyed"] is True
 
 
 def test_failures():
@@ -206,6 +234,7 @@ def test_failures():
         code, result = run(w, keep=True)
         assert code == dv.EXIT_VERIFY and result["teardown"]["status"] == "kept", result
         assert not [e for e in w.events if e[0] == "down"] and w.scripts[-1][0] == "detach"
+        assert "may remain: make disposable-vm-down DISPOSABLE_VM_APPROVED=yes DISPOSABLE_NAME=lab-disp-02" in result["leftovers"]
     with world() as w:
         w.image_state = "present"
         code, result = run(w)
@@ -218,7 +247,8 @@ def test_failures():
     with world() as w:
         w.stick_differs = True
         code, result = run(w)
-        assert code == dv.EXIT_ERROR and "the stick was not prepared" in result["error"] and not w.scripts, result
+        assert code == dv.EXIT_ERROR and "the stick was not prepared" in result["error"], result
+        assert [s[0] for s in w.scripts] == ["stop"], "nothing on the host but the teardown's stop"
     with world() as w:
         w.up_code = dv.EXIT_CONFLICT
         code, result = run(w)
@@ -230,7 +260,7 @@ def test_failures():
         w.live_stops = False
         code, result = run(w)
         assert code == dv.EXIT_VERIFY and "live system's power-off" in result["error"], result
-        assert [s[0] for s in w.scripts] == ["sha256", "image", "boot-image", "free"], w.scripts
+        assert [s[0] for s in w.scripts] == ["sha256", "image", "boot-image", "stop", "free"], w.scripts
     with world(lost_keys=9) as w:
         code, result = run(w)
         assert code == dv.EXIT_VERIFY and "GRUB's command line" in result["error"], result
@@ -239,6 +269,55 @@ def test_failures():
         w.down_code = dv.EXIT_ERROR
         code, result = run(w)
         assert code == dv.EXIT_ERROR and result["teardown"]["status"] == "failed", result
+        # The image the VM still references stays, and the result says what is left.
+        assert "free" not in [s[0] for s in w.scripts] and result["teardown"]["image"] == "kept (the VM was not destroyed)"
+        assert "DISPOSABLE_NAME=lab-disp-02" in result["leftovers"] and "downloaded by this run: still there" in result["leftovers"]
+
+
+def test_teardown_after_every_failure():
+    """Finding 1, 3, 5 and 8 of the review (comment 4787): each failure ends with the teardown (or what is left), the
+    result and the report."""
+    def finished(result):
+        out = Path(result["artifacts"])
+        return (out / "result.json").is_file() and (out / "report.md").is_file()
+
+    with world() as w:  # the slot holds another lease after the lock: nothing is touched, nothing destroyed
+        w.lease_id = "0000aaaa-another-lease"
+        code, result = run(w)
+        assert code == dv.EXIT_GUARD and "no longer this run's VM" in result["error"], result
+        assert not w.guest_calls and not w.scripts and not [e for e in w.events if e[0] == "down"], w.events
+        assert "may remain" in result["leftovers"] and finished(result)
+    with world() as w:  # the VM is gone after the lock
+        w.vm_present = False
+        code, result = run(w)
+        assert code == dv.EXIT_GUARD and "VM absent" in result["error"] and not w.scripts, result
+    with world() as w:  # the lock times out: the teardown still runs
+        w.lock_code = dv.EXIT_CONFLICT
+        code, result = run(w)
+        assert code == dv.EXIT_CONFLICT and "locked by another run" in result["error"], result
+        assert [s[0] for s in w.scripts] == ["stop"] and ("down", "lab-disp-02", "fixture-owner") in w.events
+        assert result["teardown"]["status"] == "ok" and finished(result)
+    for interrupt in ("ctrl-c", "sigterm"):
+        with world() as w:  # interrupted in the live system: the VM is running, so it is stopped before the destroy
+            w.interrupt = interrupt
+            code, result = run(w)
+            assert code == dv.EXIT_ERROR and "interrupted" in result["error"], (interrupt, result)
+            assert [s[0] for s in w.scripts] == ["sha256", "image", "boot-image", "stop", "free"], w.scripts
+            assert ("down", "lab-disp-02", "fixture-owner") in w.events and result["teardown"]["status"] == "ok"
+            assert finished(result) and (Path(result["artifacts"]) / "console.txt").is_file()
+    assert signal.getsignal(signal.SIGTERM) is SIGTERM_HANDLER, "the run puts the previous SIGTERM handler back"
+    with world() as w:  # the image request did not answer: the image may be there, and the result says so
+        w.image_error = "host script failed: timed out after 3600 s"
+        code, result = run(w)
+        assert code == dv.EXIT_ERROR and result["teardown"]["status"] == "failed", result
+        assert "free" not in [s[0] for s in w.scripts] and result["teardown"]["image"] == "may have been downloaded"
+        assert "may have been downloaded (or still be downloading)" in result["leftovers"]
+    with world() as w:  # interrupted during the teardown
+        w.down_interrupt = True
+        w.disk = ["a" * 64, "c" * 64]
+        code, result = run(w)
+        assert code == dv.EXIT_VERIFY and result["teardown"]["status"] == "failed", result
+        assert "DISPOSABLE_NAME=lab-disp-02" in result["leftovers"] and finished(result)
 
 
 def test_entry_point():
@@ -272,6 +351,7 @@ def test_host_scripts_refuse():
         "boot-image": [["902", "local:iso/debian-live-13.8.0-amd64-standard.iso"], ["101", "media:iso/debian-live-13.8.0-amd64-standard.iso"],
                        ["902", "media:iso/proxmox-ve_9.3-1.iso"]],
         "detach": [["100"], ["9021"]],
+        "stop": [["100", "5f0c1e2a-8d3b-4e7a-9c61-0000000000aa"], ["902", "x"], ["902", "lease; qm destroy 100"], ["902", ""]],
         "free": [["media", "proxmox-ve_9.3-1.iso"], ["local", "debian-live-13.8.0-amd64-standard.iso"]],
     }
     for name, argvs in cases.items():
@@ -285,6 +365,105 @@ def test_host_scripts_refuse():
     assert pv.ISO_NAME.match(SETTINGS["live"]["url"].rsplit("/", 1)[-1])
 
 
+FAKES = {
+    "qm": r"""#!/bin/bash
+echo "qm $*" >> "$STATE/log"
+case "$1" in
+  status) echo "status: $(cat "$STATE/status")" ;;
+  config) cat "$STATE/config" ;;
+  set|start) ;;
+  stop) echo stopped > "$STATE/status" ;;
+  *) exit 9 ;;
+esac
+""",
+    "pvesm": r"""#!/bin/bash
+echo "pvesm $*" >> "$STATE/log"
+case "$1" in
+  list) [ -e "$STATE/list-fails" ] && { echo "storage 'media' is not online" >&2; exit 255; }; cat "$STATE/list" ;;
+  path) echo "$STATE/media/${2##*/}" ;;
+  *) exit 9 ;;
+esac
+""",
+    "pvesh": r"""#!/bin/bash
+echo "pvesh $*" >> "$STATE/log"
+printf 'iso' > "$STATE/media/debian-live-13.8.0-amd64-standard.iso"
+""",
+}
+CONFIG = """boot: order=scsi0
+description: Disposable%20VM%2C%20lease%205f0c1e2a-8d3b-4e7a-9c61-0000000000aa.
+ide2: local-lvm:vm-902-cloudinit,media=cdrom
+scsi0: local-lvm:vm-902-disk-0,size=16G
+tags: disposable;terraform
+"""
+ISO = "media:iso/debian-live-13.8.0-amd64-standard.iso"
+
+
+def test_host_scripts_behave():
+    """Finding 2, 3 and 4 of the review: the host scripts against fake qm, pvesm and pvesh."""
+    bash = shutil.which("bash")
+    with tempfile.TemporaryDirectory() as base:
+        state, bin_dir = Path(base) / "state", Path(base) / "bin"
+        bin_dir.mkdir()
+        for name, text in FAKES.items():
+            (bin_dir / name).write_text(text)
+            (bin_dir / name).chmod(0o755)
+
+        def host(script, *args, config=CONFIG, status="stopped", listed="", list_fails=False, present=False):
+            shutil.rmtree(state, ignore_errors=True)
+            (state / "media").mkdir(parents=True)
+            (state / "config").write_text(config)
+            (state / "status").write_text(status + "\n")
+            (state / "list").write_text(listed)
+            (state / "log").write_text("")
+            if list_fails:
+                (state / "list-fails").write_text("")
+            if present:
+                (state / "media/debian-live-13.8.0-amd64-standard.iso").write_text("iso")
+            env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "STATE": str(state)}
+            done = subprocess.run([bash, "-c", pv.HOST_SCRIPTS[script], "host", *args], capture_output=True, text=True,
+                                  timeout=60, env=env)
+            return done.returncode, done.stdout, done.stderr, (state / "log").read_text().splitlines()
+
+        lease = UP["lease"]
+        cdrom = f"sata0: {ISO},media=cdrom,size=1500M\n"
+        # boot-image: sata0, never ide2 (the cloud-init drive); refused when sata0 is taken.
+        code, _, _, log = host("boot-image", "902", ISO)
+        assert code == 0 and f"qm set 902 --sata0 {ISO},media=cdrom --boot order=sata0;scsi0" in log and log[-1] == "qm start 902", log
+        assert not [line for line in log if "ide2" in line]
+        code, _, err, log = host("boot-image", "902", ISO, config=CONFIG + "sata0: local-lvm:vm-902-disk-9,size=1G\n")
+        assert code == 2 and "sata0 of 902 is in use" in err and not [line for line in log if line.startswith("qm set")], log
+        # detach: only this run's CD-ROM, and boot order back to scsi0.
+        code, _, _, log = host("detach", "902", config=CONFIG + cdrom)
+        assert code == 0 and "qm set 902 --delete sata0 --boot order=scsi0" in log, log
+        code, _, _, log = host("detach", "902")
+        assert code == 0 and not [line for line in log if line.startswith("qm set")], log
+        code, _, err, log = host("detach", "902", config=CONFIG + "sata0: local-lvm:vm-902-disk-9,size=1G\n")
+        assert code == 2 and "not this run's CD-ROM" in err and not [line for line in log if line.startswith("qm set")], log
+        # stop: this lease's disposable VM only, stopped at once, then the CD-ROM removed.
+        code, _, _, log = host("stop", "902", lease, config=CONFIG + cdrom, status="running")
+        assert code == 0 and "qm stop 902" in log and log[-1] == "qm set 902 --delete sata0 --boot order=scsi0", log
+        code, _, _, log = host("stop", "902", lease, config=CONFIG.replace("%20", " ").replace("%2C", ","), status="running")
+        assert code == 0 and "qm stop 902" in log, "the description in clear text too"
+        code, _, _, log = host("stop", "902", lease)
+        assert code == 0 and "qm stop 902" not in log, log
+        for config, message in ((CONFIG, "not lease 0000aaaa-another-lease's"),
+                                (CONFIG.replace("tags: disposable;terraform", "tags: terraform"), "no disposable tag")):
+            code, _, err, log = host("stop", "902", "0000aaaa-another-lease" if "tags: d" in config else lease,
+                                     config=config, status="running")
+            assert code == 2 and message in err and "qm stop 902" not in log, (message, err, log)
+        # image: a failing listing stops the script (never "downloaded"); a file already there is present.
+        args = ("pve-lab", "media", "debian-live-13.8.0-amd64-standard.iso", SETTINGS["live"]["url"], PIN)
+        code, out, _, log = host("image", *args, list_fails=True, present=True)
+        assert code != 0 and "downloaded" not in out and not [line for line in log if line.startswith("pvesh")], (out, log)
+        code, out, _, log = host("image", *args, listed=f"{ISO} iso 1500000000\n", present=True)
+        assert code == 0 and out.split()[0] == "present" and not [line for line in log if line.startswith("pvesh")], out
+        code, out, _, log = host("image", *args, present=True)
+        assert code == 0 and out.split()[0] == "present", "a file at the path, not listed: present"
+        code, out, _, log = host("image", *args)
+        assert code == 0 and out.split()[0] == "downloaded" and [line for line in log if line.startswith("pvesh create")], out
+        assert out.split()[1] == hashlib.sha256(b"iso").hexdigest()
+
+
 def test_make_target():
     text = (ROOT / "Makefile").read_text()
     recipe = text[text.index("\nproxmox-install-live-discovery:"):]
@@ -295,7 +474,7 @@ def test_make_target():
 
 
 def main():
-    for test in (test_the_run, test_failures, test_entry_point, test_host_scripts_refuse, test_make_target):
+    for test in (test_the_run, test_failures, test_teardown_after_every_failure, test_host_scripts_behave, test_entry_point, test_host_scripts_refuse, test_make_target):
         test()
         print(f"ok {test.__name__}")
     print("proxmox-install-validate: all checks passed")

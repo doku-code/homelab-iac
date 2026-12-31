@@ -104,15 +104,20 @@ disk (GPT, an EFI partition, the `pve` volume group with `swap`, `root` holding 
 inactive) and scsi2 a FAT stick labelled `DOKUSTICK` carrying `collector.py`. With the VM stopped it reads the
 SHA-256 of the whole old disk through the host (root SSH to `pve-lab`, as `scripts/pin-guest-hostkey.sh`), puts the
 stock Debian live image pinned in `services/proxmox-install/settings.yaml` (`live`: URL, published SHA-256, the first
-menu entry's kernel, initrd and parameters) on `media` (the host downloads and checks it), attaches it as CD-ROM and
-boots it. The image has no guest agent, so the run uses the serial console: its GRUB menu has no timeout and draws
+menu entry's kernel, initrd and parameters) on `media` (the host downloads and checks it), attaches it as CD-ROM on
+`sata0` (`ide2` is the VM's cloud-init drive; a taken `sata0` is refused) and boots it. The slot's lease is checked to be
+this run's right after the slot lock, before the host writes to the VM and before the teardown. The image has no guest agent, so the run uses the serial console: its GRUB menu has no timeout and draws
 only on the screen, so the run opens GRUB's command line, sends its output to the EFI console (which OVMF copies to
 the serial port) and boots the stock kernel with the stock parameters less `quiet splash`, plus the serial console and
 `PROXMOX_EXTRA_PARAMETERS` (plain words, to find a parameter that keeps the disk untouched if it changes). Then it
 types the operator's lines (below), reads the live system's state before and after them (active `pve` volumes, swap in
 use, block devices mounted, the collector's tools, the kernel's command line) and reads the observation back. After
-the power-off it reads the SHA-256 again, detaches the CD-ROM and destroys the VM with the guarded `down`; the image
-leaves `media` if the run put it there. `DISPOSABLE_KEEP_ON_FAILURE=yes` keeps everything after a failure. Result in
+the power-off it reads the SHA-256 again and detaches the CD-ROM. Every end (a failure, Ctrl-C, SIGTERM) then stops the
+VM at once (a fixed host script, this lease's VM only: the live system has no guest agent and GRUB ignores a shutdown),
+removes the CD-ROM and destroys the VM with the guarded `down`; the image leaves `media` only if this run put it there
+and the VM is gone. What could not be removed is listed in the result's `leftovers`, with the command.
+`DISPOSABLE_KEEP_ON_FAILURE=yes` keeps everything after a failure. The checks read the `pve` volumes as listed and
+inactive (a volume not listed is "not read", a failure) and the kernel's command line as holding every word typed. Result in
 `.local/proxmox-install/validation/live-discovery-<time>/`: `result.json` (each check), `report.md` (for the work
 package), `console.txt` (the serial console).
 
@@ -125,6 +130,8 @@ sudo python3 -I -B /mnt/collector.py > /mnt/observation.json; echo collector exi
 sync; sudo umount /mnt
 sudo poweroff
 ```
+
+If the power-off asks to remove the medium and press Enter, Enter (the run does the same, and its report says so).
 
 Not provable on the VM: the live medium is a CD-ROM there (the collector leaves it out by design; a stick must show
 as `usb` and removable), the stick is a SCSI disk, and a machine's firmware (its boot order, Secure Boot keys) is its own.
