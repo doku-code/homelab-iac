@@ -12,7 +12,7 @@ dateCreated: '2026-11-27T00:00:00.000Z'
 
 # TrueNAS: metrics, alerts, apps and storage as files
 
-> **ID:** GUIDE-truenas-metrics-alerts-and-apps-as-files · **Type:** guide · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [65691d10d74b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/65691d10d74bc8746982f43963c87bf2c132052b/docs/guides/truenas-metrics-alerts-and-apps-as-files.md) · `docs/guides/truenas-metrics-alerts-and-apps-as-files.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/truenas-metrics-alerts-and-apps-as-files.md)
+> **ID:** GUIDE-truenas-metrics-alerts-and-apps-as-files · **Type:** guide · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [017494012fa6](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/017494012fa6a123e7a1010df8c8cb62e094bb71/docs/guides/truenas-metrics-alerts-and-apps-as-files.md) · `docs/guides/truenas-metrics-alerts-and-apps-as-files.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/truenas-metrics-alerts-and-apps-as-files.md)
 >
 > **Related:** [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md)
 
@@ -239,10 +239,7 @@ no quota; 32 GiB of them is the PBS system disk's rollback copy, given back when
 `app.update` of the host paths. The old copy `backup-pool/garage*` (640 KiB) was deleted by the operator on
 2026-12-07 (by hand: the tool never deletes). Garage's copy on `backup-pool` and Forgejo's snapshots are declared by
 #720 (snapshot tasks and a replication in the same file, [Garage guide](/docs/guides/garage#backup-and-recovery)); until the
-lead applies them neither exists. `apps-pool`, with the other sources, is gone. The personal data on `tank` (the SMB
-share and Nextcloud, listed under `observed`) has a daily snapshot task each since #1116 (`personal-daily-*` at 01:30,
-kept 30 days, `tank/nextcloud` recursive): on the same disks, so a file deleted or overwritten by mistake is read back
-from `.zfs/snapshot`, but a lost pool loses them too; nothing is copied elsewhere by it.
+lead applies them neither exists. `apps-pool`, with the other sources, is gone.
 
 ### Failure domain: one USB disk
 
