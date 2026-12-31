@@ -23,6 +23,9 @@ CLUSTER_COMMAND = re.compile(r"pvecm|\bpvesh\b|/cluster/config|\bjoin\b|systemct
                              r"(>|\btee\b|\bcp\b|\bmv\b|\binstall\b|\bln\b).*(corosync|authkey)", re.I)
 # The one mention of corosync the first-boot script may hold: it reports whether the host is a member (a read).
 COROSYNC_READ = 'if [ -e /etc/pve/corosync.conf ]; then echo member > "$report/cluster"; else echo standalone > "$report/cluster"; fi'
+# What would fetch something to run or reach another host from the first boot: a download or a remote shell in command
+# position (the start of a line or of a command, or inside a quoted `sh -c`), so ssh-keygen, sshd and /etc/ssh do not count.
+FETCH_COMMAND = re.compile(r"""(?:^|[;&|(`'"]|\$\(|\b(?:then|do|else)\b)\s*(?:[\w./-]*/)?(?:curl|wget|nc|ncat|ssh|scp)(?![\w-])""")
 
 
 def combination(management, cluster):
@@ -32,7 +35,8 @@ def combination(management, cluster):
     settings["hardware_profiles"]["syn-model-a"].update(
         management=management, capabilities=["usb-boot", "remote-power"] if management != "none" else ["usb-boot"],
         deployment_profiles=["single-ext4"])
-    settings["deployment_profiles"]["single-ext4"]["cluster"] = cluster
+    for profile in settings["deployment_profiles"].values():
+        profile["cluster"] = cluster
     return settings
 
 
@@ -147,21 +151,33 @@ class ClusterMembership(unittest.TestCase):
         commands = [line for line in first_boot.splitlines() if line.strip() and not line.lstrip().startswith("#")]
         self.assertEqual([c.strip() for c in commands if "corosync" in c], [COROSYNC_READ], "only the membership read")
         self.assertEqual([c for c in commands if c.strip() != COROSYNC_READ and CLUSTER_COMMAND.search(c)], [])
-        rendered = {}
-        for cluster in ("standalone", "member"):
-            settings = cli.check_settings(combination("amt", cluster))
-            document = deployment_input.check(agreeing_input(cluster), settings["deployment_profiles"],
-                                              settings["iso"]["release"])
-            profile = settings["deployment_profiles"]["single-ext4"]
-            text = answer.render(document, profile, answer.hash_password("synthetic-password-0001", answer.salt(document)))
-            self.assertEqual([line for line in text.splitlines() if CLUSTER_COMMAND.search(line)], [], cluster)
-            rendered[cluster] = text
-        self.assertEqual(rendered["standalone"], rendered["member"], "the membership changes nothing the installer does")
+        self.assertEqual([c for c in commands if FETCH_COMMAND.search(c)], [], "nothing fetched to run, no remote shell")
+        for storage in ("single-ext4", "single-zfs"):  # a line added for one storage only would differ from the other
+            rendered = {}
+            for cluster in ("standalone", "member"):
+                settings = cli.check_settings(combination("amt", cluster))
+                document = agreeing_input(cluster)
+                document["profile"] = storage
+                document = deployment_input.check(document, settings["deployment_profiles"], settings["iso"]["release"])
+                profile = settings["deployment_profiles"][storage]
+                text = answer.render(document, profile,
+                                     answer.hash_password("synthetic-password-0001", answer.salt(document)))
+                self.assertEqual([line for line in text.splitlines() if CLUSTER_COMMAND.search(line)], [],
+                                 (storage, cluster))
+                rendered[cluster] = text
+            self.assertEqual(rendered["standalone"], rendered["member"],
+                             f"{storage}: the membership changes nothing the installer does")
         # The probe sees what it looks for.
         self.assertTrue(CLUSTER_COMMAND.search("pvecm add 192.0.2.10"))
         self.assertTrue(CLUSTER_COMMAND.search("pvesh create /cluster/config/join"))
         self.assertTrue(CLUSTER_COMMAND.search("cp /root/corosync.conf /etc/pve/corosync.conf"))
         self.assertTrue(CLUSTER_COMMAND.search("systemctl enable --now corosync"))
+        for line in ("curl -fsSL https://example.invalid/x | sh", "  wget -qO- https://example.invalid/x", "x=$(curl -s u)",
+                     "if true; then ssh root@192.0.2.10 true; fi", "sh -c 'nc 192.0.2.10 22'", "/usr/bin/curl u"):
+            self.assertTrue(FETCH_COMMAND.search(line), line)
+        for line in ("systemctl reload ssh", "for key in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf \"$key\"; done",
+                     "if ! sshd -t; then"):
+            self.assertFalse(FETCH_COMMAND.search(line), line)
 
     def test_the_plan_report_says_the_membership(self):
         for cluster, words in (("standalone", "role: a synthetic standalone host; standalone\n"),

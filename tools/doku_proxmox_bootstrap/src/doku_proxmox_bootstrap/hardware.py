@@ -5,6 +5,11 @@ machine of it is discovered, its management interface and what it can do, and th
 Machines of one model share a hardware profile; each keeps its own physical identity (serial, UUID, cards, disks),
 which comes from its observation and its inventory record, never from a profile. The deployment input names its
 deployment profile as before; the hardware profile is chosen by the device's type, by whoever makes the input.
+
+The deployment profiles a hardware profile may receive are declared and checked against the site's, but nothing yet
+refuses an input whose profile its machine's hardware profile does not allow: the input carries no device type, and
+`deployment_input.check` never sees the hardware profiles. `profile_of` with that allowed-list check becomes part of the
+input stage when the input is built from NetBox (doku-netbox 0.5.0, #1104).
 """
 import re
 

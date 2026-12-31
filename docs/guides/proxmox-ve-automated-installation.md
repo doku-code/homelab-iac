@@ -22,7 +22,9 @@ Not here yet: the resolve, secrets and reconcile stages and the input stage's de
 #1137, doku-secrets-sdk #1136), a prepared probe stick, the target-side gate, and the profile and operator guide for
 the first physical candidate (#1108): the former `pve-infra`, reinstalled as `pve-rack`: same machine, same NetBox
 device, 16 GiB, standalone permanently (#1099 comment 5007, #1189); its device directory is
-`.local/proxmox-install/pve-rack/` (#1148). Nothing in this tooling wipes or installs a physical machine: that needs
+`.local/proxmox-install/pve-rack/` (#1148). NetBox still names the device `pve-infra`: the observation stage needs no
+NetBox name, and the device is renamed through the lifecycle (doku-netbox 0.5.0, #1104) before its deployment input is
+built, so the input's `target.name` is `pve-rack` when the later stages run. Nothing in this tooling wipes or installs a physical machine: that needs
 the operator's confirmation on a decision work package.
 
 ## Stages
@@ -306,7 +308,9 @@ or member is the deployment profile's; each of the four combinations validates (
 
 **Hardware profiles** describe a machine model: the NetBox device types they cover, the inventory (`netbox`), the
 discovery method (`live-stick`), the management interface (`none`, `amt`, later `ipmi` and `redfish`), the capabilities
-known (none listed before they are observed) and the deployment profiles the model may receive. A device type has one
+known (none listed before they are observed) and the deployment profiles the model may receive. That pairing is
+declared, not yet enforced: the input carries no device type, so a P340 input naming `rack-utility` would pass; the
+input stage checks it when it builds the input from NetBox (#1104). A device type has one
 hardware profile; machines of one model share it and keep their own identities from NetBox and their observation, never
 from Git. `lenovo-p340-tiny` covers the three P340 (AMT as planned, to be confirmed by discovery); `beelink-mini-s`
 covers `pve-rack`, the former `pve-infra` (no out-of-band management: AMT is treated as unavailable unless discovery
@@ -321,6 +325,11 @@ none for a standalone profile, a cluster's name for a member's.
 | `rack-utility` | `pve-rack`: a non-critical rack utility host | standalone, permanently | one disk, LVM on ext4 |
 | `cluster-member` | the three P340, one profile shared | member | one disk, ZFS without redundancy |
 | `validation` | the disposable validation machines | standalone | one disk, LVM on ext4 |
+
+`validation` equals `rack-utility` on every key but its description and role (`tests/proxmox-install.py`), so the VM run
+proves what `pve-rack` installs. ZFS for the P340 is provisional: the operator confirms it with the first P340's plan.
+No VM run installs ZFS yet (the post-installation read expects an LVM volume group): a ZFS validation run is a
+prerequisite of the first P340 installation (phase B).
 
 Each installs on one disk of at least 32 GB and powers off when done: the stick would otherwise boot the automatic
 installer again. A mirror needs two exact identities, which one answer file cannot name (one value per filter key, no

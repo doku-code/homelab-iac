@@ -41,7 +41,8 @@ plan_validity_days: 7
 # Hardware profiles apart from deployment profiles (operator, #1176 section 15; #1099 comment 5007; #1189). A hardware
 # profile describes a machine model: the NetBox device types it covers (services/netbox/inventory.yaml), the inventory,
 # the discovery method, the management interface and the capabilities known, and the deployment profiles it may
-# receive. The management interface is the hardware's; standalone or cluster member is the deployment profile's: two
+# receive (declared, not yet enforced on an input: the input stage checks it once it builds the input from NetBox,
+# with doku-netbox 0.5.0, #1104). The management interface is the hardware's; standalone or cluster member is the deployment profile's: two
 # independent decisions. Machines of one
 # model share it and keep their own physical identities (from NetBox and the observation of each machine, never
 # here). Only what is stated or observed: a capability not yet observed is not listed.
@@ -83,6 +84,9 @@ deployment_profiles:
     lvm: {swapsize: 4}
     reboot_mode: power-off
     first_boot_ordering: fully-up
+  # ZFS for the P340 is provisional: the operator confirms it with the first P340's plan. No VM run installs it yet (the
+  # validation profile is ext4, and the post-installation read expects an LVM volume group): a ZFS validation run is a
+  # prerequisite of the first P340 installation (phase B).
   cluster-member:
     description: the three P340, future members of doku-lab; one disk, ZFS without redundancy (snapshots, replication)
     role: proxmox cluster node of doku-lab
@@ -93,6 +97,8 @@ deployment_profiles:
     zfs: {raid: raid0, ashift: 12, compress: lz4}
     reboot_mode: power-off
     first_boot_ordering: fully-up
+  # The validate run's profile: equal to rack-utility on every key but description and role (tests/proxmox-install.py),
+  # so the VM run proves what pve-rack installs.
   validation:
     description: the disposable validation machines of scripts/proxmox-install-validate.py; one disk, LVM on ext4
     role: disposable validation machine

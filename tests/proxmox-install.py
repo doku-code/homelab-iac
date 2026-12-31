@@ -87,6 +87,10 @@ def settings():
     assert [deployment[n]["cluster"] for n in rack["deployment_profiles"]] == ["standalone"], "pve-rack: standalone, permanently"
     assert [deployment[n]["cluster"] for n in p340["deployment_profiles"]] == ["member"], "one shared profile, a future member"
     assert deployment["validation"]["cluster"] == "standalone"
+    # The VM run proves what pve-rack installs: the validation profile is rack-utility but for its words (#1189).
+    same = lambda p: {k: v for k, v in p.items() if k not in ("description", "role")}  # noqa: E731
+    assert same(deployment["validation"]) == same(deployment[rack["deployment_profiles"][0]]), \
+        "the validation profile differs from pve-rack's: the VM run would not prove what pve-rack installs"
     types = {t["slug"] for t in inventory["device_types"]}
     assert {t for p in values["hardware_profiles"].values() for t in p["device_types"]} <= types, "device types of the inventory"
     text = SETTINGS.read_text()

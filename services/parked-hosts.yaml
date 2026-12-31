@@ -37,4 +37,4 @@ parked:
     reason: "Media container (terraform/stacks/media), stopped and kept with onboot 0 on pve-core's guest pool when pve-infra was emptied (#1100, #1101): its node had the NAS mounts and the graphics device, pve-core has neither. Back when the operator chooses its node (#1099)"
   - host: pve-infra
     since: 2026-12-30
-    reason: "The Proxmox host that left the cluster doku-lab on 2026-12-30 (#1100, #1115), powered off; the same machine is reinstalled as pve-rack, standalone (#1189). Not in any inventory any more; HostSilent and ProxmoxHostSilent look back seven days: this entry and the rules' names go after 2027-01-07, or when pve-rack reports"
+    reason: "The Proxmox host that left the cluster doku-lab on 2026-12-30 (#1100, #1115), powered off; the same machine is reinstalled as pve-rack, standalone (#1189). Not in any inventory any more; HostSilent and ProxmoxHostSilent look back seven days: this entry and the rules' names go after 2027-01-07"
