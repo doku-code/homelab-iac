@@ -501,12 +501,13 @@ machine into the boot step, which reads everything again and either arms the ins
 - At each live boot the console names every first-boot report found on the stick (`results/`): its host, its time and
   its SHA-256, read bounded and never trusted.
 
-`make proxmox-install-validate-single-media PROXMOX_MEDIA_GROUP=ext4|mirror` (`PROXMOX_VALIDATION_APPROVED=yes`, the
+`make proxmox-install-validate-single-media PROXMOX_MEDIA_GROUP=ext4|mirror|onsite` (`PROXMOX_VALIDATION_APPROVED=yes`, the
 storage-protection runs' gates; built, not run yet: its host scripts get a security review first) proves the twelve
 points of #1236 on one `storage-protection` VM with one reusable stick, the console driven over the serial port with
 keys as an operator would. `ext4` changes the target on the console to the envelope's other candidate (the installation
 result names the plan the console handed off); `mirror` installs the two-disk ZFS whose set the envelope fixes, and shows
-point 4 as the refused exchange, a target kept out and the undo. In order:
+point 4 as the refused exchange, a target kept out and the undo; `onsite` is the on-site selection below (the next
+paragraph after the list). In order:
 
 1. The kept disks (comment 5499 (c)): an old stick image on a 4 GB disk (the stick's labels, the flag set, an answer, a
    handoff) and an ext4 left unclean on the other (the VM stopped hard, its journal not replayed). A live boot of the
@@ -531,6 +532,16 @@ point 4 as the refused exchange, a target kept out and the undo. In order:
 6. Points 10 and 11: a live boot of the stick reads the report back, its SHA-256 the one the system's files give, names
    the machine's `used/` handoff and offers no bundle (review only; its crypt already removed), installs nothing and
    writes no disk.
+
+`onsite` runs the same steps with an on-site selection's bundle: before the observation, Debian makes the first 32 GB
+disk an existing installation (an LVM physical volume, `OLD_INSTALL`); the controller's stage makes the authorization in
+its two steps from the intent (the input without its hardware), the run authorizing it as it does the ext4 group's
+envelope; no control of point 12 (the ext4 group's). On the console nothing is preselected (no disk marked ERASE); the
+disk is found by its serial line and chosen with Space, its one `lvm2_member` acknowledged with `a`, the card chosen on
+screen 3; the host name alone must be refused, then the host name, a space and the disk's short identity confirm. The
+second 32 GB disk and the kept disks must stay unchanged. Debian with the stick attached reads the handoff back from
+`used/` (`READ_USED`, read-only, the journal not replayed): the plan the boot step armed, bound to that disk alone, whose
+input the installation result and the verification use.
 
 The stick's `args` are two fixed templates of their own with `removable=on` (ahead of the boot order for a live boot,
 without a boot index when attached), in the list every stop compares exactly. `report.md` gives each point with the

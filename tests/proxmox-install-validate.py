@@ -542,6 +542,7 @@ def test_make_target():
 # ── The installation run (install) ──────────────────────────────────────────────────────────────────────────────
 import base64  # noqa: E402
 import copy  # noqa: E402
+import dataclasses  # noqa: E402
 import shlex  # noqa: E402
 import unittest.mock  # noqa: E402
 
@@ -3265,9 +3266,11 @@ import threading  # noqa: E402
 
 fake_media = load("test_media", ROOT / "tools/doku_proxmox_bootstrap/tests/test_media.py")
 media, stick_module = fake_media.media, fake_media.stick
+tui_model = media.model  # the console's model, as the launcher imports it
 app, screens = fake_media.app, fake_media.screens
 STICK_SERIAL = "QEMU_QEMU_USB_HARDDRIVE_1-0000:00:1d.7-1-0:0"  # what udev names a QEMU usb-storage disk by (synthetic)
 PROTECT_KINDS["old-stick"] = ["gpt", "vfat", "vfat", "ext4", "vfat", "ext4"]
+PROTECT_KINDS["old-install"] = ["lvm2_member"]  # the onsite group's existing installation (validation.OLD_INSTALL)
 KEYS = {b"\x1b[B": curses.KEY_DOWN, b"\x1b[A": curses.KEY_UP, b"\r": "\r"}
 REAL_SIGNAL = signal.signal
 
@@ -3461,6 +3464,9 @@ class MediaWorld(ProtectWorld):
         # The VM's Debian after its attached boot: the kernel that runs (the generic one PROTECT_TOOLS made the default)
         # and whether it sees the stick; the genericcloud kernel has no USB at all.
         self.debian_kernel, self.debian_usb = "6.12.123+deb13-amd64", True
+        self.no_old_install = False  # OLD_INSTALL answers ready but leaves the disk blank
+        self.used_read = None  # what READ_USED finds instead of the stick's used/ handoffs (a {name: files} map)
+        self.used_alter = None  # a change made to each used/ plan as READ_USED reads it (plan -> plan)
 
     def now(self):
         """Real time and the fake clock's advance: the stages stamp envelopes and plans on the real clock."""
@@ -3659,6 +3665,31 @@ class MediaWorld(ProtectWorld):
             self.guest_calls.append((script, args))
             self.disks[slot], self.version[slot] = "ext4", self.version[slot] + 1
             return 0, "features has_journal ext_attr needs_recovery extent 64bit\nunclean ext4 mounted\n", ""
+        if script == validation.OLD_INSTALL:
+            (slot,) = args
+            assert self.disks[slot] == "blank" and self.args == ("attached", "universal"), (slot, self.args)
+            self.guest_calls.append((script, args))
+            if not self.no_old_install:
+                self.disks[slot], self.version[slot] = "old-install", self.version[slot] + 1
+            return 0, "signature LVM2_member\nold installation ready\n", ""
+        if script == validation.READ_USED:
+            assert self.args is not None and self.args[0] == "attached", self.args
+            self.guest_calls.append((script, args))
+            lines = []
+            if self.used_read is not None:
+                for name, files in self.used_read.items():
+                    lines.append(f"DOKU-USED {name}")
+                    lines += [f"DOKU-USED-FILE {f} {base64.b64encode(json.dumps(v).encode()).decode()}"
+                              for f, v in files.items()]
+                return 0, "\n".join(lines + ["used read"]) + "\n", ""
+            for d in sorted((self.trees[self.args[1]] / "data" / "used").glob("*/")):
+                lines.append(f"DOKU-USED {d.name}")
+                for f in ("plan.json", "input.json"):
+                    data = (d / f).read_bytes()
+                    if f == "plan.json" and self.used_alter is not None:
+                        data = json.dumps(self.used_alter(json.loads(data))).encode()
+                    lines.append(f"DOKU-USED-FILE {f} {base64.b64encode(data).decode()}")
+            return 0, "\n".join(lines + ["used read"]) + "\n", ""
         if script in (validation.READ_INSTALLED, validation.READ_INSTALLED_ZFS):
             self.guest_calls.append((script, args))
             slots = [a.rsplit("drive-", 1)[1] for a in args]
@@ -3841,6 +3872,87 @@ def test_a_control_that_never_powers_off():
             else:
                 assert not seen_while_waiting, "no wait for a power-off after a missing line"
                 assert not result.get("controls"), "the run stopped at the stale control"
+
+
+def test_the_onsite_group():
+    """The onsite group end to end: an on-site authorization in its two steps; scsi1 made an existing installation and
+    chosen on the console with nothing preselected, its one signature acknowledged, the card chosen; the host name alone
+    refused, then the host name and the disk's short identity; scsi1 installed, scsi2 and the kept disks unchanged; the
+    handed-off plan read back from the stick and named by the installation result. No control runs in this group."""
+    with media_world() as w:
+        code, result = single_media(w, "onsite")
+        assert not w.thread_errors, w.thread_errors
+        assert code == 0 and result["status"] == "ok", (result.get("error"), failed_checks(result))
+        assert all(result["points"][p]["ok"] for p in pv.ONSITE_POINTS), {p: v for p, v in result["points"].items()
+                                                                           if not v["ok"]}
+        assert 12 not in result["points"] and not result.get("controls"), result.get("controls")
+        assert w.installs == 1 and {s: k for s, k in w.disks.items() if k.startswith("installed")} == \
+            {"scsi1": "installed-ext4"}, w.disks
+        assert w.disks["scsi2"] == "blank" and result["checks"]["excluded.scsi2.unchanged"]["ok"], w.disks
+        assert w.disks["scsi3"] == "ext4" and w.disks["scsi4"] == "blank"
+        assert w.launcher_boots == ["universal", "media", "media", "media"], w.launcher_boots
+        keys = result["keys"]
+        point_4 = keys[keys.index("4") + 1:keys.index("3", keys.index("4"))]
+        assert point_4 == ["Down", "Space", "a"], point_4
+        typed = "".join(k for k in keys[keys.index("7") + 1:] if len(k) == 1 or k == "Enter")
+        assert typed == "lab-disp-02Enterlab-disp-02 -scsi1Enterhq", typed
+        for name in ("onsite.nothing_preselected", "onsite.target_chosen", "onsite.signature_acknowledged",
+                     "onsite.card_chosen", "onsite.short_identity_required", "onsite.plan_recovered",
+                     "onsite.old_installation"):
+            assert result["checks"][name]["ok"], (name, result["checks"][name])
+        out = Path(result["artifacts"])
+        made = json.loads((out / "installation-result.json").read_text())
+        assert made["status"] == "passed" and "authorization" in result and "plan_digest" not in result, made["status"]
+        screen = {f: " ".join((out / f).read_text().split()) for f in result["screens"]}
+        assert any("That is not the host name and the disk's short identity" in t for t in screen.values())
+        assert result["teardown"]["status"] == "ok" and not any(k.startswith("stick-") for k in w.local), w.local
+        left = {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()}
+        assert not [f for f in left if f.endswith((".img", "password.crypt", "answer.toml"))], sorted(left)
+        assert "Status: ok" in (out / "report.md").read_text()
+
+
+def test_onsite_group_failures():
+    """The onsite group fails on its own checks and still tears down: the existing installation not made, a disk shown
+    preselected, the host name alone confirming, no handoff in used/, another plan there, the armed plan's digest with
+    another target, or its target with another digest."""
+    real_confirm, real_start = tui_model.confirm, tui_model.start
+
+    def preselected(context, seen, now):  # a disk marked ERASE before any choice
+        session = real_start(context, seen, now)
+        if session.derived is None:
+            return session
+        derived = copy.deepcopy(session.derived)
+        for d in derived["disks"]:
+            if d["udev"].get("ID_SERIAL_SHORT") == "drive-scsi2":
+                d["role"] = "target"
+        return dataclasses.replace(session, derived=derived)
+
+    def lenient(session, typed, now=None):  # the host name alone confirms
+        return real_confirm(session, pv_typed(session, typed), now)
+
+    def pv_typed(session, typed):
+        return tui_model.confirmation_text(session) if typed == session.derived["host"]["hostname"] else typed
+    other = {"plan": {"digest": "0" * 64, "bound": {"target_disks": []}}, "input": {"host": {"hostname": "lab-disp-02"}}}
+    alters = {"other-digest": lambda plan: {**plan, "digest": "0" * 64},
+              "other-target": lambda plan: {**plan, "bound": {**plan["bound"], "target_disks": [
+                  {"property": "ID_SERIAL", "value": pv.serial_of("scsi2")}]}}}
+    for injection, check in (("no-old-install", "onsite.old_installation"),
+                             ("preselected", "onsite.nothing_preselected"),
+                             ("host-name-alone", "onsite.short_identity_required"),
+                             ("no-used", "onsite.plan_recovered"), ("other-plan", "onsite.plan_recovered"),
+                             ("other-digest", "onsite.plan_recovered"), ("other-target", "onsite.plan_recovered")):
+        with media_world() as w, contextlib.ExitStack() as patches:
+            w.no_old_install = injection == "no-old-install"
+            w.used_read = {} if injection == "no-used" else {"x": other} if injection == "other-plan" else None
+            w.used_alter = alters.get(injection)
+            if injection == "preselected":
+                patches.enter_context(unittest.mock.patch.object(tui_model, "start", preselected))
+            if injection == "host-name-alone":
+                patches.enter_context(unittest.mock.patch.object(tui_model, "confirm", lenient))
+            code, result = single_media(w, "onsite")
+            assert not w.thread_errors, w.thread_errors
+            assert code == dv.EXIT_VERIFY and check in failed_checks(result), (injection, code, failed_checks(result))
+            assert result["teardown"]["status"] == "ok" and not any(k.startswith("stick-") for k in w.local), injection
 
 
 def test_single_media_failures():
@@ -4067,7 +4179,7 @@ def test_single_media_entry_and_target():
     recipe = text[text.index("\nproxmox-install-validate-single-media:"):]
     recipe = recipe[:recipe.index("\n\n")]
     assert 'test "$(PROXMOX_VALIDATION_APPROVED)" = yes' in recipe and '[[ "$$DISPOSABLE_OWNER" =~ $(DISPOSABLE_OWNER_RE) ]]' in recipe
-    assert "^(ext4|mirror)$$" in recipe and set(pv.MEDIA_GROUPS) == {"ext4", "mirror"}
+    assert "^(ext4|mirror|onsite)$$" in recipe and set(pv.MEDIA_GROUPS) == {"ext4", "mirror", "onsite"}
     assert 'scripts/proxmox-install-validate.py single-media --group "$(PROXMOX_MEDIA_GROUP)" --owner' in recipe
     assert "proxmox-install-validate-single-media" in text[text.index(".PHONY: proxmox-install-live-discovery"):][:300]
     assert pv.SingleMedia.MACHINE == "storage-protection" and pv.SingleMedia.MACHINE in pv.dv.MACHINES
@@ -4083,8 +4195,8 @@ def main():
                  test_blank_probe, test_metadata_beside_the_enumeration, test_zfs_for_every_kernel, test_the_storage_protection_runs, test_storage_protection_entry_and_target,
                  test_secret_lines, test_stage_detail, test_single_stick_entry_and_target,
                  test_ppm_to_png, test_media_host_scripts, test_single_media_entry_and_target,
-                 test_the_single_media_runs, test_a_control_waits_for_its_own_line, test_single_media_failures,
-                 test_a_control_that_never_powers_off):
+                 test_the_single_media_runs, test_a_control_waits_for_its_own_line, test_the_onsite_group,
+                 test_onsite_group_failures, test_single_media_failures, test_a_control_that_never_powers_off):
         test()
         print(f"ok {test.__name__}")
     print("proxmox-install-validate: all checks passed")
