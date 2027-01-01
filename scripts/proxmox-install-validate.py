@@ -2214,14 +2214,28 @@ class StorageProtection(SingleStick):
     def tools_ready(self, result):
         out = self.root_ok("the tools were not installed", "tools ready", validation.PROTECT_TOOLS,
                            "yes" if self.zfs else "no", timeout=3600)
-        seconds = dict(line.split()[:2] for line in out.splitlines() if line.startswith(("seconds_", "zfs ")))
+        seconds = dict(line.split()[:2] for line in out.splitlines()
+                       if line.startswith(("seconds_", "zfs ", "kernel_default ")))
         kernels = dict(line.split()[1::2] for line in out.splitlines() if re.fullmatch(r"kernel \S+ zfs \S+", line))
         result["tools"] = {"zfs": self.zfs, "seconds_base": int(seconds.get("seconds_base", -1)),
                            "seconds_zfs": int(seconds["seconds_zfs"]) if "seconds_zfs" in seconds else None,
-                           "zfs_version": seconds.get("zfs"), "zfs_kernels": kernels if self.zfs else None}
+                           "zfs_version": seconds.get("zfs"), "zfs_kernels": kernels if self.zfs else None,
+                           "kernel_default": seconds.get("kernel_default")}
         if self.zfs and not kernels:
             raise Failure(dv.EXIT_ERROR, "the tools named no kernel with a ZFS module")
         self.zfs_built = self.zfs
+
+    def usb_ready(self, result):
+        """The generic kernel runs and sees the stick, before anything reads or writes a disk (the cloud kernel has no
+        USB, the lead's first single-media run): refused otherwise, with the kernel that booted."""
+        code, out, err = self.guest.root(self.ip, validation.USB_READY, timeout=120)
+        try:
+            kernel, disks = validation.usb_ready(out if code == 0 else "")
+        except validation.Refused as refusal:
+            self.verdict(result, "media.usb_ready", validation.check(False, str(refusal)), stop=True)
+        result["attached_boot"] = {"kernel": kernel, "usb_disks": disks}
+        self.verdict(result, "media.usb_ready", validation.check(
+            True, f"kernel {kernel}, not the cloud one; one removable USB disk ({disks[0]})"))
 
     def foreign(self, slot, kind):
         if kind == "pve":
@@ -2709,11 +2723,12 @@ class Live:
 
 class SingleMedia(StorageProtection):
     """The twelve points of #1236 on one storage-protection VM, group ext4 or mirror (see the block above).
-      0. The Debian system: the tools (ZFS for the mirror); the release; the universal stick (no bundle) onto `local`.
+      0. The Debian system: the tools (Debian's generic kernel made the default, ZFS for the mirror); the release; the universal stick (no bundle) onto `local`.
       1. The kept disks (comment 5499 (c)): an old stick image on scsi4, an ext4 left unclean on scsi3 (the VM stopped
          hard, its journal never replayed); a live boot of the universal stick must refuse before any mount (a copy of
          a stick is attached), every disk and the stick as they were.
-      2. Debian with the stick attached: the old stick wiped, the observation (the stick a removable USB disk in it).
+      2. Debian with the stick attached: the generic kernel running and the one stick seen (media.usb_ready), the old
+         stick wiped, the observation (the stick a removable USB disk in it).
          The input, its plan, the envelope (ext4: scsi2 one more candidate, authorized in its second step), the bundle,
          the machine's stick (media-stick, the serial console).
       3. Point 12: the stale plan and the expired envelope, each its own stick built offline (validation.offline_handoff,
@@ -3262,6 +3277,7 @@ class SingleMedia(StorageProtection):
         self.kept_disks(vmid, up, result)
         self.boot_media("universal", "attached", OS_SLOT, vmid, up)
         self.debian_up("the Debian system with the stick attached")
+        self.usb_ready(result)
         self.root_ok(f"{OLD_STICK_SLOT} was not wiped", "wiped", validation.WIPE, OLD_STICK_SLOT, timeout=1800)
         self.seen = self.observe(ip)
         sticks_seen = [d for d in self.seen["storage"] if d.get("kind") == "usb" and d.get("removable") is True]
