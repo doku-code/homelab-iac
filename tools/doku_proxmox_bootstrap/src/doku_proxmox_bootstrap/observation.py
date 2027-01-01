@@ -12,7 +12,7 @@ import unicodedata
 from pathlib import Path
 
 from . import Refused, contracts
-from .collector import identity_value, uuid_value
+from . import identity as machine
 from .deployment_input import schema as input_schema
 
 SCHEMA_FILE = Path(__file__).resolve().parent / "schemas/hardware-observation-1.schema.json"
@@ -75,19 +75,10 @@ def digest(observation):
 
 
 def identity(observation):
-    """The deployment input's target.identity: the system serial and UUID the observation read (at least one)."""
-    system = observation["identity"]["system"]
-    found = {}
-    # The placeholder rules again (collector.identity_value, uuid_value): an observation written by an older collector
-    # or by hand gets no placeholder into an input.
-    serial, uuid = identity_value(system["serial"]), uuid_value(system["uuid"])
-    if serial and re.fullmatch(r"[A-Za-z0-9._-]{1,64}", serial):
-        found["system_serial"] = serial
-    if uuid:
-        found["system_uuid"] = uuid
-    if not found:
-        raise Refused("the observation has no usable system serial or UUID: the machine cannot be identified")
-    return found
+    """The deployment input's target.identity, by the one rule (identity.py, #1294): the usable system serial and UUID;
+    without either, the wired cards and the component serials. The placeholder rules apply again (collector.identity_value,
+    uuid_value): an observation written by an older collector or by hand gets no placeholder into an input."""
+    return machine.of(observation)
 
 
 def disks(observation, targets, approved=()):

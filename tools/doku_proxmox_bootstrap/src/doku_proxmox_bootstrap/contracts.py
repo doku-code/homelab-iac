@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 
 from . import Refused
+from . import identity as machine
 
 SCHEMAS = Path(__file__).resolve().parent / "schemas"
 # Contract id → its schema file. What doku-netbox owns (doku.host-intent/1) is not here: its schema lives there.
@@ -100,13 +101,28 @@ def schema(contract):
     return json.loads(schema_file(contract).read_text())
 
 
+# Where a contract carries a machine's identity: one of its two forms, never a mix (identity.py, #1294), a rule the
+# schema's subset cannot state.
+IDENTITY_AT = {
+    "doku.deployment-input/1": ("target", "identity"),
+    "doku.deployment-plan/1": ("bound", "system_identity"),
+    "doku.authorization-envelope/1": ("device", "system_identity"),
+    "doku.installation-result/1": ("device", "system_identity"),
+}
+
+
 def errors(document, contract):
-    """Why document is not a `contract`: another major of it named as such, otherwise every structural reason."""
+    """Why document is not a `contract`: another major of it named as such, otherwise every structural reason, and the
+    identity's form where it carries one."""
     name = contract.rsplit("/", 1)[0]
     seen = document.get("schema") if isinstance(document, dict) else None
     if isinstance(seen, str) and seen != contract and seen.startswith(name + "/"):
         return [f"$.schema: {seen} is another major of {name}; this code reads {contract} only"]
-    return structure(document, schema(contract))
+    found = structure(document, schema(contract))
+    if not found and contract in IDENTITY_AT:
+        outer, key = IDENTITY_AT[contract]
+        found = machine.problems(document[outer][key], f"$.{outer}.{key}")
+    return found
 
 
 def check(document, contract, what):

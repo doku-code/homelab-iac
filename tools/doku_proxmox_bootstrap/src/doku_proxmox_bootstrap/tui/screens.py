@@ -14,6 +14,7 @@ import dataclasses
 import textwrap
 
 from .. import deployment_input, observation, plan as plan_module
+from .. import identity as machine
 from . import model
 
 MIN_ROWS, MIN_COLS = 24, 80
@@ -152,11 +153,10 @@ def identity(session, view):
         return [" Inventory       none at hand: review only, nothing is planned", "",
                 " Without a deployment input no installation is permitted."]
     t = document["target"]
-    agrees = not any("serial or UUID" in f.text for f in session.findings)
-    matched = (", ".join(k.replace("system_", "system ") for k in sorted(t["identity"])) + " read on this machine "
+    agrees = model.identity_agrees(session.seen, t["identity"])  # compared here, never read from a finding's text
+    matched = (machine.describe(t["identity"]) + " read on this machine "
                "(on-site selection: the plan binds them)") if model.onsite(context) else \
-        ", matched by " + ", ".join(k.replace("system_", "system ") for k in sorted(t["identity"])) \
-        + (" (exact)" if agrees else ": DOES NOT MATCH this machine")
+        ", identified by " + machine.describe(t["identity"]) + (" (exact)" if agrees else ": DOES NOT MATCH this machine")
     lines = [f" Inventory       {'on-site selection' if model.onsite(context) else 'deployment input'} for "
              f"{t['name']} ({context.mode.lower()})",
              f" NetBox device   {document['source']['netbox']['device_id']}" + (", " if model.onsite(context) else "")
@@ -266,7 +266,8 @@ def plan_screen(session, view):
         return [" No plan: " + ("; ".join(model.blocking(session)[:4]) or "nothing to plan")]
     profile = session.context.settings["deployment_profiles"][document["profile"]]
     t, net, host = document["target"], document["network"], document["host"]
-    lines = [f" Machine    {t['name']}, serial and UUID bound, NetBox device {made['bound']['netbox_device_id']}",
+    lines = [f" Machine    {t['name']}, {model.bound_words(made['bound']['system_identity'])} bound, NetBox device "
+             f"{made['bound']['netbox_device_id']}",
              f" Install    Proxmox VE {document['os']['release']}, profile {document['profile']}, "
              f"{profile['cluster']}, {profile['reboot_mode']} at end"]
     for d in document["disks"]:
@@ -302,7 +303,10 @@ def approve(session, view):
         if model.installation_kinds(d):
             lines.append(f"  ! THIS DISK HOLDS AN EXISTING INSTALLATION ({', '.join(model.installation_kinds(d))})")
     system = session.seen["identity"]["system"]
-    lines += [f" Machine       serial {P(system['serial'] or 'not read')}, UUID {P(system['uuid'] or 'not read')}",
+    bound = made["bound"]["system_identity"]
+    lines += [f" Machine       serial {P(system['serial'] or 'not read')}, UUID {P(system['uuid'] or 'not read')}"
+              if machine.form(bound) == "system" else
+              f" Machine       identified by {machine.describe(bound)}: {P(machine.shown(bound, machine.end))}",
               f" It confirms this machine, the disk above and plan {short(made['digest'])} only; any later",
               " change voids it, and all is read and checked again before the handoff."]
     ok, reasons = model.permitted(session, confirmation=False)

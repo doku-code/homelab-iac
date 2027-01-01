@@ -45,6 +45,34 @@ installer wrote; `installed.*`, the installed system, `installed.identity` among
 the firmware's UUID and serial are the plan's; `excluded.*`, the kept disk at the end), none of the harness's own. Which
 NetBox field each one may change is doku-netbox's decision (#1153).
 
+**How a machine is identified** (#1294, the operator's rule of 2027-01-01), one definition in `identity.py`, used by
+the observation (`observation.identity`), the contracts, the stick (`media.named_by`, `maybe_named_by`), the console,
+the envelope, the answer's salt and `installed.identity`. The four contracts that carry an identity
+(`target.identity` of the input, `system_identity` of the plan, the envelope and the result) carry one of two forms:
+
+1. the firmware's usable system serial or UUID, either or both: nothing else is read, also when it would agree;
+2. neither usable (placeholders): `wired_macs`, `memory_serials` and `disk_serials`, each sorted.
+   - A wired card is one on the PCI bus that is not wireless. A USB card has no PCI slot, and a virtual one has no
+     device (the collector leaves it out). Its permanent address counts when it is globally administered and unicast.
+   - The memory modules and the fixed disks (not removable, not USB) give their serials, placeholders left out. A
+     disk's serial is udev's `ID_SERIAL_SHORT`, else `ID_SERIAL` unless that is only its model (then it has none), as
+     doku-netbox reads it (#1293).
+   - At least one card address and one component serial: neither alone is enough.
+
+A wired card whose permanent address is unknown (or all zeros), or two components with one serial, refuse. A document never mixes the
+two forms and never carries an empty identity: the schemas list both forms' fields, and `contracts.errors` refuses the
+mix, which the schemas' subset cannot state. After the installation, `installed.identity` reads the same form: every
+wired card's address, and a memory module's serial (a fixed disk's, from the same udev properties, when the plan names
+no module). A changed module or
+card is another identity, so the plan is refused until a fresh discovery. The target disk stays bound by its own pin. Whether a machine
+is *known*, so that the stick offers it no other bundle, does not depend on the form: one value in common counts,
+whatever the machine shows now (a card of the input, the serial or UUID, a component serial; `identity.recognizes`), so a
+machine installed once stays known after a firmware reset leaves placeholders, or the reverse.
+A machine with a usable serial or UUID keeps its identity, its salt and its plan's digest. The output says which form
+identified the machine (`identified by …`), in words; the wrapper prints only the ends of the values.
+The synthetic tests use the documentation range `00:00:5e:00:53:xx` (RFC 7042), because a locally administered
+address does not count.
+
 **`doku.first-boot-report/1` is a claim, not a proof** (the lead's comment 5493): anyone holding the stick can write one, so the controller never marks a host installed or operational from it alone; the verification over SSH with the pinned key stays the proof, and the report's host-key fingerprints are compared with the key SSH presents (`claim_check`), never used to skip a check. The result is built from what SSH read only (`build` refuses the stick's report); with the stick's report, the verification has one more check, `stick.report_agrees`, failed with both values on any difference (#1236, comment 5510). Each entry is at most 65536 characters, the file read at most `REPORT_FILE_MAX` bytes. It holds the six files of the report as text (status, done, cluster, host-keys, hostname, pveversion), each empty when missing, and nothing else: no secret, no serial.
 
 What `doku.authorization-envelope/1` binds and opens (#1235, the lead's comment 5292). It binds one base deployment

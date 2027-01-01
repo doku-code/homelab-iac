@@ -683,6 +683,35 @@ class OnsiteStick(Stick):
                 self.assertTrue(any("this machine was installed from this stick already (used/" in line
                                     for line in said), said)
 
+    def test_a_known_machine_whose_identity_changed_form_blocks(self):
+        """#1294 review 5612, finding 1, both directions through offered(): a machine installed once whose firmware now
+        shows placeholders (its input named it by its serial) is still known by its card; a machine whose input names
+        it by its components, now with a usable serial, is still known by a memory module's serial. A machine sharing
+        nothing is not."""
+        placeholders = copy.deepcopy(one_nvme())
+        placeholders["identity"]["system"].update(serial="Default string", uuid=None)
+        by_components = {"wired_macs": ["00:00:5e:00:53:41"], "memory_serials": [SEEN["memory"]["modules"][0]["serial"]],
+                         "disk_serials": []}
+        for seen, identity, cards, known in ((placeholders, {"system_serial": "SYN-OLD-0001"}, None, True),
+                                             (one_nvme(), by_components, "02:00:00:00:99:01", True),
+                                             (one_nvme(), dict(by_components, memory_serials=["SYN-DIMM-0999"]),
+                                              "02:00:00:00:99:01", False)):
+            with self.subTest(identity=identity, known=known):
+                shutil.rmtree(self.data / "bundle", ignore_errors=True)
+                self.onsite_bundle()
+                self.host.seen = seen
+                base = copy.deepcopy(self.base)
+                base["host"]["hostname"] = "syn-pve-05"
+                base["target"]["identity"] = identity
+                if cards:
+                    for card in base["network"]["interfaces"]:
+                        card["mac"] = cards
+                (self.data / "bundle" / "syn-pve-05").mkdir(parents=True)
+                (self.data / "bundle" / "syn-pve-05" / "input.json").write_text(json.dumps(base))
+                _, said = self.boot_once()
+                blocked = f"{media.MARK} bundles: syn-pve-05 names this machine: no on-site bundle is offered to it"
+                self.assertEqual(blocked in said, known, said)
+
     def test_the_inputs_observation_digest_is_a_kept_reading(self):
         self.onsite_bundle()
         self.host.seen = one_nvme()

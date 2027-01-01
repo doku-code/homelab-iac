@@ -331,6 +331,8 @@ class Universal(Stick):
     def test_a_bundle_for_another_machine_is_not_offered(self):
         other = copy.deepcopy(self.base)
         other["target"]["identity"] = {"system_serial": "SYN-OTHER-0001"}
+        for card in other["network"]["interfaces"]:  # another machine shares no card either (#1294 review 5612, 1)
+            card["mac"] = "02:00:00:00:99:" + card["mac"][-2:]
         self.bundle(other)
         _, said = self.boot_once(CONFIRM)
         self.assertIn(f"{media.MARK} bundles: none names this machine: review and report only", said)

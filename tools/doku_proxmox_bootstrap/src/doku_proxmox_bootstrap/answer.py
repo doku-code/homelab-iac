@@ -16,6 +16,7 @@ import re
 import subprocess
 
 from . import Refused
+from . import identity as machine
 from .deployment_input import filters
 
 FILESYSTEMS = ("ext4", "xfs", "zfs")
@@ -81,8 +82,7 @@ def check_profiles(profiles):
 def salt(document):
     """16 crypt-alphabet characters from the asset: unique per host, stable across runs (a salt need not be secret)."""
     target = document["target"]
-    seed = "\0".join(["doku-proxmox-bootstrap/salt/1", target["asset_tag"],
-                      target["identity"].get("system_serial", ""), target["identity"].get("system_uuid", "")])
+    seed = "\0".join(["doku-proxmox-bootstrap/salt/1", target["asset_tag"], *machine.salt_seed(target["identity"])])
     return base64.b64encode(hashlib.sha256(seed.encode()).digest(), altchars=b"./").decode()[:16]
 
 

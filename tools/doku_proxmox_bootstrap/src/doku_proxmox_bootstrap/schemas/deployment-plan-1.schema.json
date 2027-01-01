@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://doku.invalid/schemas/doku.deployment-plan/1",
   "title": "doku.deployment-plan/1",
-  "description": "DeploymentPlan: what the operator reads and authorizes, made by the generator (plan.build) from a doku.deployment-input/1. digest is the SHA-256 of the canonical JSON of schema, generator, bound, digests and valid_until (not created): the authorization names it, the iso stage recomputes it.",
+  "description": "DeploymentPlan: what the operator reads and authorizes, made by the generator (plan.build) from a doku.deployment-input/1. digest is the SHA-256 of the canonical JSON of schema, generator, bound, digests and valid_until (not created): the authorization names it, the iso stage recomputes it. Identity (#1294): the system serial or UUID when the firmware gives a usable one; otherwise the components form, wired_macs (the permanent, globally administered addresses of the wired cards on the PCI bus) with memory_serials and disk_serials (memory modules, fixed disks), each sorted, at least one card address and one component serial. A consumer refuses a mix of the two forms and an empty identity (contracts.errors), which this schema's subset cannot state.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -56,6 +56,27 @@
             "system_uuid": {
               "type": "string",
               "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            },
+            "wired_macs": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"
+              }
+            },
+            "memory_serials": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]{1,64}$"
+              }
+            },
+            "disk_serials": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]{1,64}$"
+              }
             }
           }
         },

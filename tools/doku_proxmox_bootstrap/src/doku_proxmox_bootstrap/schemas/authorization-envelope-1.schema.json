@@ -2,7 +2,7 @@
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "$id": "https://doku.invalid/schemas/doku.authorization-envelope/1",
  "title": "doku.authorization-envelope/1",
- "description": "AuthorizationEnvelope: what the operator's decision for one machine allows to be installed on it, made by controller-side code only (envelope.build) from a checked doku.deployment-input/1, the base input. It binds the base input by its SHA-256, the plan the operator authorized for it by its digest, and opens three choices on the machine's console: which candidate disk is the target (with that candidate's fingerprints approved for destruction, copied from here), a candidate kept out, and the management card among management_macs. Every other field of the base input is fixed: a different value is a change for the controller, which makes a new envelope. Valid from created to expires by the reader's clock. digest is the SHA-256 of the canonical JSON of every other property. It holds serials and disk identities: private, never committed.",
+ "description": "AuthorizationEnvelope: what the operator's decision for one machine allows to be installed on it, made by controller-side code only (envelope.build) from a checked doku.deployment-input/1, the base input. It binds the base input by its SHA-256, the plan the operator authorized for it by its digest, and opens three choices on the machine's console: which candidate disk is the target (with that candidate's fingerprints approved for destruction, copied from here), a candidate kept out, and the management card among management_macs. Every other field of the base input is fixed: a different value is a change for the controller, which makes a new envelope. Valid from created to expires by the reader's clock. digest is the SHA-256 of the canonical JSON of every other property. It holds serials and disk identities: private, never committed. Identity (#1294): the system serial or UUID when the firmware gives a usable one; otherwise the components form, wired_macs (the permanent, globally administered addresses of the wired cards on the PCI bus) with memory_serials and disk_serials (memory modules, fixed disks), each sorted, at least one card address and one component serial. A consumer refuses a mix of the two forms and an empty identity (contracts.errors), which this schema's subset cannot state.",
  "type": "object",
  "additionalProperties": false,
  "required": [
@@ -58,6 +58,27 @@
       "system_uuid": {
        "type": "string",
        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      },
+      "wired_macs": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"
+       }
+      },
+      "memory_serials": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9._-]{1,64}$"
+       }
+      },
+      "disk_serials": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9._-]{1,64}$"
+       }
       }
      }
     }

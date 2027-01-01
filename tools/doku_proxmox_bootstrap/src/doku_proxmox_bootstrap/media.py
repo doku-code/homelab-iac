@@ -50,6 +50,7 @@ import sys
 from pathlib import Path
 
 from . import Refused, answer, collector, deployment_input, envelope, observation, plan, stick
+from . import identity as machine
 from .cli import FIRST_BOOT, check_settings
 from .tui import model
 
@@ -448,7 +449,7 @@ def bundles(found):
 
 
 def named_by(seen, base):
-    """Whether the observed machine is the one the input names (the system serial and UUID)."""
+    """Whether the observed machine is the one the input names: its identity, by the one rule (identity.py), equal."""
     try:
         return observation.identity(seen) == base["target"]["identity"]
     except (Refused, KeyError, TypeError):
@@ -456,14 +457,16 @@ def named_by(seen, base):
 
 
 def maybe_named_by(seen, base):
-    """Whether the input may name the observed machine: one value of its identity (serial or UUID) the same. What
-    blocks a bundle or an on-site selection (#1236 review 5565, M2): a changed UUID or serial does not make a known
-    machine a new one."""
+    """Whether the input may name the observed machine: one value the same (a serial, the UUID, a card address of its
+    identity or of its cards, a component serial), whatever form either shows (identity.recognizes, #1294 review 5612,
+    finding 1). What blocks a bundle or an on-site selection (#1236 review 5565, M2): a changed UUID, serial, card or
+    module, or placeholders after a firmware reset, do not make a known machine a new one."""
     try:
-        mine, theirs = observation.identity(seen), base["target"]["identity"]
-        return any(value is not None and theirs.get(key) == value for key, value in mine.items())
-    except (Refused, KeyError, TypeError, AttributeError):
+        theirs = base["target"]["identity"]
+        cards = [c["mac"] for c in base["network"]["interfaces"]]
+    except (KeyError, TypeError):
         return False
+    return machine.recognizes(seen, theirs, cards)
 
 
 def context_host(context):
