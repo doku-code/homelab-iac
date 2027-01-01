@@ -115,6 +115,47 @@ def declared_device(inventory, device):
     return entry
 
 
+def held_elsewhere(inventory, device, address):
+    """The inventory's other holders of the address: another device's port or facts address, an address entry that is
+    not this device's reservation (review 5565, W3)."""
+    ip, holders = ipaddress.ip_interface(address).ip, []
+    for other in inventory.get("devices") or []:
+        for port in other.get("ports") or []:
+            if port.get("address") and ipaddress.ip_interface(port["address"]).ip == ip and \
+                    not (other.get("name") == device and port.get("primary")):
+                holders.append(f"{other.get('name')} port {port.get('name')}")
+        if other.get("facts") and ipaddress.ip_interface(other["facts"]).ip == ip:
+            holders.append(f"{other.get('name')}'s facts address")
+    for entry in inventory.get("addresses") or []:
+        if ipaddress.ip_interface(entry["address"]).ip == ip and entry.get("reserved_for") != device:
+            holders.append(f"the address entry {entry['address']} ({entry.get('status')}"
+                           f"{', reserved for ' + entry['reserved_for'] if entry.get('reserved_for') else ''})")
+    return holders
+
+
+def netbox_holders(api, device, address):
+    """NetBox's IP records of the address that are not this device's: one assigned to another device's or a virtual
+    machine's interface, or an unassigned one that is not a reservation (review 5565, W3)."""
+    ip, holders = ipaddress.ip_interface(address).ip, []
+    for record in api.list("ipam/ip-addresses", {"address": str(ip)}):
+        try:
+            if ipaddress.ip_interface(record.get("address")).ip != ip:
+                continue
+        except ValueError:
+            continue
+        status = record.get("status")
+        status = status.get("value") if isinstance(status, dict) else status
+        assigned = record.get("assigned_object") or None
+        owner = ((assigned or {}).get("device") or {}).get("name") \
+            if record.get("assigned_object_type") == "dcim.interface" else None
+        if (assigned is None and status == "reserved") or (assigned is not None and owner == device):
+            continue
+        holders.append(f"NetBox IP record {record.get('id')} ({status}, "
+                       + (f"assigned to {owner or (assigned or {}).get('name') or record.get('assigned_object_type')}"
+                          if assigned else "not assigned") + ")")
+    return holders
+
+
 def management_address(inventory, entry):
     device = entry["name"]
     ported = [p["address"] for p in entry.get("ports") or [] if p.get("primary") and p.get("address")]
@@ -213,8 +254,11 @@ def intent_for(device, inventory, settings, record, locale, keys):
 def answering(address, run=subprocess.run, connect=socket.create_connection):
     """What answers at the address: a ping, or a TCP port of PORTS. Nothing answering is what installing needs."""
     heard = []
-    if run(["ping", "-c", "2", "-W", "1", "-q", str(address)], capture_output=True, timeout=10).returncode == 0:
+    code = run(["ping", "-c", "2", "-W", "1", "-q", str(address)], capture_output=True, timeout=10).returncode
+    if code == 0:
         heard.append("ping")
+    elif code != 1:  # 1: no reply; anything else (2: an error) says nothing about the address (review 5565, W3)
+        raise Refused(f"{address}: ping ended with exit {code}: whether the address is in use is unknown")
     for port in PORTS:
         try:
             connect((str(address), port), timeout=1).close()
@@ -269,8 +313,6 @@ def authorized_pairs(values, devices):
         device, sep, digest = value.partition("=")
         if not sep or device not in devices or device in pairs or not DIGEST.fullmatch(digest):
             raise Refused(f"--authorized {value!r}: DEVICE=DIGEST, once for each device named, the 64-hex digest")
-    for value in values:
-        device, _, digest = value.partition("=")
         pairs[device] = digest
     if pairs and set(pairs) != set(devices):
         raise Refused(f"--authorized: a digest for every device or none (missing: "
@@ -294,6 +336,10 @@ def run(args, api, helpers, run_command=subprocess.run, probe=answering, out=pri
         management_address(inventory, entry), profile_of(settings, entry)  # the declaration first, then NetBox
         intent = intent_for(device, inventory, settings, netbox_record(api, device, entry), locale, keys)
         address = ipaddress.ip_interface(intent["network"]["address"]).ip
+        holders = held_elsewhere(inventory, device, intent["network"]["address"]) + \
+            netbox_holders(api, device, intent["network"]["address"])
+        if holders:
+            raise Refused(f"{device}: {address} is held elsewhere ({'; '.join(holders)}): one of them is wrong")
         heard = probe(address)
         if heard:
             raise Refused(f"{device}: {address} answers on the network ({', '.join(heard)}): the address is in use")
@@ -301,6 +347,10 @@ def run(args, api, helpers, run_command=subprocess.run, probe=answering, out=pri
         bootstrap.iso.write_private(paths[device], (json.dumps(intent, indent=2, sort_keys=True) + "\n").encode())
         out(f"{device}: intent {shown(paths[device])} (profile {intent['profile']}, {intent['network']['address']}, "
             f"NetBox {intent['target']['lifecycle']}; {address} does not answer)")
+    image = WORK / f"{args.name}.img"
+    if image.is_file() and not image.is_symlink():  # an earlier image and its crypts: never written by mistake (W2)
+        image.unlink()
+        out(f"{shown(image)}: the earlier image is removed")
     stage = ["onsite-bundle", "--settings", str(SETTINGS), "--workdir", str(WORK), "--decision", args.decision,
              "--valid-hours", str(args.valid_hours)]
     if not pairs:
@@ -322,20 +372,22 @@ def run(args, api, helpers, run_command=subprocess.run, probe=answering, out=pri
     need, free = needed_bytes(settings, ready, iso_path, live_path), shutil.disk_usage(WORK).free
     if free < need:
         raise Refused(f"{WORK}: {free >> 20} MiB free, {need >> 20} MiB needed: nothing made")
+    # The release first, and every pending authorization kept until the image exists (review 5565, W1): a failure of
+    # the release, a bundle or the stick costs the operator no new authorization.
+    if not ready and bootstrap.main(["release", "--settings", str(SETTINGS), "--workdir", str(WORK),
+                                     "--source-iso", str(iso_path)]) != 0:
+        raise Refused("the release stage was refused (above); no bundle and no stick made")
     env = runner_env(os.environ)
     bundles = []
     try:
         for device in devices:
+            bundles.append(WORK / "bundle" / device)  # removed in the finally, even after a stage that failed (W4)
             # -P: the working directory is not put on sys.path; PYTHONPATH (runner_env) names the package alone.
             argv = [sys.executable, str(SECRETS), "run", f"/hosts/{device}", "--", sys.executable, "-P", "-m",
                     "doku_proxmox_bootstrap"] + stage + ["--intent", str(paths[device]),
-                                                         "--authorized-digest", pairs[device]]
+                                                         "--authorized-digest", pairs[device], "--keep-pending"]
             if run_command(argv, env=env, cwd=ROOT).returncode != 0:
                 raise Refused(f"{device}: its bundle was not made (above); no stick made")
-            bundles.append(WORK / "bundle" / device)
-        if not ready and bootstrap.main(["release", "--settings", str(SETTINGS), "--workdir", str(WORK),
-                                         "--source-iso", str(iso_path)]) != 0:
-            raise Refused("the release stage was refused (above); no stick made")
         if bootstrap.main(["media-stick", "--settings", str(SETTINGS), "--workdir", str(WORK), "--release",
                            str(release), "--live-iso", str(live_path), "--name", args.name]
                           + [part for b in bundles for part in ("--bundle", str(b))]) != 0:
@@ -344,8 +396,9 @@ def run(args, api, helpers, run_command=subprocess.run, probe=answering, out=pri
     finally:
         for b in bundles:
             shutil.rmtree(b, ignore_errors=True)
-    image = WORK / f"{args.name}.img"
     image.chmod(0o600)
+    for device in devices:  # the image exists: the authorizations are used
+        (WORK / "onsite" / f"{device}-pending.json").unlink(missing_ok=True)
     out(f"{shown(image)}: {image.stat().st_size} bytes, sha256 {sha256_file(image)}, mode 0600; on-site "
         f"bundles {', '.join(devices)}; valid until {expiry} (the earliest)")
     out("The bundles' directories are removed: the image is the one copy of their crypts. Nothing is approved by it: "

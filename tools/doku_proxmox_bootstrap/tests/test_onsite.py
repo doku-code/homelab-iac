@@ -423,6 +423,20 @@ class Minors(unittest.TestCase):
         (marked,) = [line for line in shown.split("\n") if line.startswith(" > ")]
         self.assertIn(screens.observed_name(state, state.derived["disks"][last]), marked)
         self.assertIn("PgUp/PgDn", shown)
+        # review 5565, M5: PgDn from the first disk reaches the end of the body, and PgUp climbs back from the line
+        # shown; moving the cursor follows it again
+        env = type("Env", (), {"clock": staticmethod(lambda: NOW), "void": staticmethod(lambda: None)})()
+        body = screens.body_lines(state, screens.View(screen=4))
+        view = screens.View(screen=4)
+        for _ in range(len(body)):
+            state, view, _ = app.handle(state, view, curses.KEY_NPAGE, env)
+        self.assertIn(body[-1].strip(), "\n".join(screens.render(state, view, 24, 80)))
+        _, height, top = screens.layout(state, view, 24, 80)
+        self.assertEqual(top, len(body) - (height - 1))  # the last shown line is the scroll note
+        state, up, _ = app.handle(state, view, curses.KEY_PPAGE, env)
+        self.assertEqual(screens.layout(state, up, 24, 80)[2], max(0, top - (24 - 10)))
+        state, moved, _ = app.handle(state, up, curses.KEY_DOWN, env)
+        self.assertTrue(moved.follow)
 
     def test_no_card_chosen_matches_no_card_without_a_mac(self):
         seen = copy.deepcopy(SEEN)
@@ -479,10 +493,14 @@ class OnsiteStick(Stick):
         self.assertIn(f"{media.MARK} bundle {HOST}: its crypt was removed", said)
         self.env.write_bytes(stick.grubenv(False))
         self.host.events.clear()
+        self.other_onsite("syn-pve-02")  # another host's on-site bundle still on the stick (review 5565, scenario c)
+        self.host.answers = ("syn-pve-02",)
         _, said = self.boot_once(self.KEYS, at=LATER)
         # used/ names this machine: no bundle at all, on-site or known (#1236 review 5559, finding 1, scenario c)
         self.assertTrue(any(line.startswith(f"{media.MARK} bundles: this machine was installed from this stick "
                                             "already (used/") for line in said), said)
+        self.assertFalse(any(": offered" in line for line in said), said)
+        self.assertNotIn("ask", self.host.events)
         self.assertFalse(self.handoff().exists())
         self.assertEqual(self.host.events, ["sync", "poweroff"])
         self.assert_never_said(said)
@@ -613,12 +631,57 @@ class OnsiteStick(Stick):
                 for kept in ("refused", "used"):
                     shutil.rmtree(self.data / kept, ignore_errors=True)
 
-    def test_an_expired_authorizations_crypt_is_dropped(self):
-        directory = self.onsite_bundle(authorization(created=NOW - datetime.timedelta(hours=2), hours=1))
+    def test_an_expired_authorization_is_reported_and_refused_and_its_crypt_stays(self):
+        """Review 5565, M3: a clock that runs ahead must not cost the next machines their crypts."""
+        made = authorization(created=NOW - datetime.timedelta(hours=2), hours=1)
+        directory = self.onsite_bundle(made)
         _, said = self.boot_once()
-        self.assertFalse((directory / media.CRYPT_FILE).exists())
-        self.assertIn(f"{media.MARK} housekeeping: {HOST}: the authorization expired by this clock; its crypt is "
-                      "removed", said)
+        self.assertTrue((directory / media.CRYPT_FILE).exists(), "the crypt stays")
+        self.assertIn(f"{media.MARK} bundle {HOST}: its authorization expired at {made['expires']} by this clock: not "
+                      "offered (the crypt stays on the stick)", said)
+        (directory / media.CRYPT_FILE).unlink()
+        _, said = self.boot_once()
+        self.assertIn(f"{media.MARK} bundle {HOST}: its authorization expired at {made['expires']} by this clock: not "
+                      "offered (it holds no crypt)", said)
+        self.assertIn(f"{media.MARK} bundles: none names this machine: review and report only", said)
+
+    def test_an_unreadable_input_blocks_every_on_site_bundle(self):
+        """Review 5565, M1: a bundle whose input.json cannot be read may name this machine."""
+        self.onsite_bundle()
+        known = self.bundle(name="syn-pve-05")
+        (known / "input.json").write_text("{not json")
+        _, said = self.boot_once()
+        self.assertIn(f"{media.MARK} bundles: the input of syn-pve-05 cannot be read, so it may name this machine: no "
+                      "on-site bundle is offered", said)
+        self.assertFalse(any("offered for on-site selection" in line for line in said), said)
+
+    def test_one_matching_value_of_the_identity_blocks(self):
+        """Review 5565, M2: the same serial with another UUID (and the other way round) is still a known machine, for a
+        bundle's input and for a used/ handoff."""
+        system = SEEN["identity"]["system"]
+        for kept in ("system_serial", "system_uuid"):
+            with self.subTest(kept=kept):
+                shutil.rmtree(self.data / "bundle", ignore_errors=True)
+                shutil.rmtree(self.data / "used", ignore_errors=True)
+                self.onsite_bundle()
+                base = copy.deepcopy(self.base)
+                base["host"]["hostname"] = "syn-pve-05"
+                base["target"]["identity"] = {"system_serial": "SYN-OTHER-0009",
+                                              "system_uuid": "00000000-0000-4000-8000-000000000999"}
+                base["target"]["identity"][kept] = system["serial" if kept == "system_serial" else "uuid"]
+                (self.data / "bundle" / "syn-pve-05").mkdir(parents=True)
+                (self.data / "bundle" / "syn-pve-05" / "input.json").write_text(json.dumps(base))
+                _, said = self.boot_once()
+                self.assertIn(f"{media.MARK} bundles: syn-pve-05 names this machine: no on-site bundle is offered to "
+                              "it", said)
+                self.assertFalse(any("offered for on-site selection" in line for line in said), said)
+                shutil.rmtree(self.data / "bundle" / "syn-pve-05")
+                used = self.data / "used" / "20270101T000000Z-syn-pve-05"
+                used.mkdir(parents=True)
+                (used / "input.json").write_text(json.dumps(base))
+                _, said = self.boot_once()
+                self.assertTrue(any("this machine was installed from this stick already (used/" in line
+                                    for line in said), said)
 
     def test_the_inputs_observation_digest_is_a_kept_reading(self):
         self.onsite_bundle()

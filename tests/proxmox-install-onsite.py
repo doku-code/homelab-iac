@@ -51,15 +51,17 @@ INVENTORY = {
 
 
 class NetBox:
-    def __init__(self, records=None):
+    def __init__(self, records=None, ips=()):
         self.records = records if records is not None else {
             name: {"id": 900 + i, "name": name, "last_updated": "2026-12-31T05:46:12.345678Z",
                    "status": {"value": "planned"}, "asset_tag": f"SYN-{i:04d}", "cluster": None}
             for i, name in enumerate(("syn-rack", "syn-node-01", "syn-node-02", "syn-live", "syn-odd",
                                       "pve-rack", "pve-k3s-01"), 1)}
-        self.asked = []
+        self.asked, self.ips = [], list(ips)  # the IP records (ipam/ip-addresses), none by default
 
     def list(self, path, query):
+        if path == "ipam/ip-addresses":  # NetBox's address filter: the host part, whatever the mask
+            return [copy.deepcopy(r) for r in self.ips if r["address"].split("/")[0] == query["address"]]
         assert path == "dcim/devices", path
         self.asked.append(query["name"])
         return [copy.deepcopy(self.records[query["name"]])] if query["name"] in self.records else []
@@ -98,7 +100,7 @@ def world(inventory=INVENTORY):
         def main(argv):
             calls.append(list(argv))
             if argv[0] == "release":
-                Path(argv[argv.index("--workdir") + 1], "release").mkdir()
+                Path(argv[argv.index("--workdir") + 1], "release").mkdir(exist_ok=True)
                 return 0
             if argv[0] == "media-stick":
                 work = Path(argv[argv.index("--workdir") + 1])
@@ -207,7 +209,9 @@ def test_the_second_run_makes_the_bundles_and_one_stick():
         assert all(r[0][1].endswith("scripts/secrets.py") for r in runs)
         assert all("NETBOX_READ_TOKEN" not in env and env["PYTHONPATH"].endswith("tools/doku_proxmox_bootstrap/src")
                    for _, env in runs)
-        assert [c[0] for c in calls[2:]] == ["onsite-bundle", "onsite-bundle", "release", "media-stick"]
+        # the release first (review 5565, W1), then the bundles, then the stick
+        assert [c[0] for c in calls[2:]] == ["release", "onsite-bundle", "onsite-bundle", "media-stick"]
+        assert all("--keep-pending" in r[0] for r in runs)
         stick = calls[-1]
         assert [Path(stick[i + 1]).name for i, a in enumerate(stick) if a == "--bundle"] == devices
         assert image == tmp / "work/onsite-stick.img" and image.stat().st_mode & 0o777 == 0o600
@@ -215,7 +219,7 @@ def test_the_second_run_makes_the_bundles_and_one_stick():
                          r"syn-rack, syn-node-01; valid until \S+Z \(the earliest\)", lines[-2]), lines[-2]
         assert not (tmp / "work/bundle/syn-rack").exists() and not (tmp / "work/bundle/syn-node-01").exists()
         assert PASSWORD not in printed + "".join(lines)
-        assert not list((tmp / "work/onsite").iterdir())  # both pending authorizations consumed
+        assert not list((tmp / "work/onsite").iterdir())  # both pending authorizations consumed, once the image exists
 
 
 def test_a_reused_release_is_not_built_again():
@@ -273,6 +277,78 @@ def test_refusals():
         Args(["syn-rack", "syn-node-01"], authorized=["syn-rack=" + "a" * 64]))
     assert "DEVICE=DIGEST" in refusal(Args(["syn-rack"], authorized=["syn-rack=short"]))
     assert "once" in refusal(Args(["syn-rack", "syn-rack"]))
+    assert "once for each device" in refusal(Args(["syn-rack"], authorized=["syn-rack=" + "a" * 64,
+                                                                           "syn-rack=" + "b" * 64]))  # W5
+
+
+def test_a_failure_costs_no_authorization_and_leaves_no_crypt():
+    """Review 5565: W1, a failed release or stick keeps every pending authorization (the same digests work again);
+    W4, a bundle stage that fails after writing its files leaves no bundle; W2, a new first run removes an earlier
+    image of ours."""
+    for failing in ("release", "media-stick", "bundle"):
+        with world() as (tmp, calls, helpers):
+            devices = ["syn-rack", "syn-node-01"]
+            _, _, printed = quiet(ns["run"], Args(devices), NetBox(), helpers, probe=silent)
+            pairs = [f"{d}={g}" for d, g in zip(devices, digests(printed))]
+            real_main = ns["bootstrap"].main
+
+            def main(argv):
+                if argv[0] == failing:
+                    return 1
+                code = real_main(argv)
+                if failing == "bundle" and argv[0] == "onsite-bundle" and "--authorized-digest" in argv \
+                        and "syn-node-01" in argv[argv.index("--intent") + 1]:
+                    return 1  # its files written, then a failure
+                return code
+            ns["bootstrap"].main = main
+            try:
+                quiet(ns["run"], Args(devices, authorized=pairs), NetBox(), helpers, run_command=secret_runner([]),
+                      probe=silent)
+                raise AssertionError("not refused")
+            except Refused as error:
+                assert "no stick made" in str(error) or "was refused" in str(error), error
+            finally:
+                ns["bootstrap"].main = real_main
+            pending = sorted(p.name for p in (tmp / "work/onsite").iterdir())
+            assert pending == ["syn-node-01-pending.json", "syn-rack-pending.json"], (failing, pending)
+            assert not (tmp / "work/bundle").exists() or not list((tmp / "work/bundle").iterdir()), failing
+            if failing == "release":
+                assert "onsite-bundle" not in [c[0] for c in calls[2:]], "no bundle before the release"
+            image, _, _ = quiet(ns["run"], Args(devices, authorized=pairs), NetBox(), helpers,
+                                run_command=secret_runner([]), probe=silent)
+            assert image.is_file(), "the same digests work again"
+            _, lines, _ = quiet(ns["run"], Args(devices), NetBox(), helpers, probe=silent)
+            assert not image.exists() and f"{ns['shown'](image)}: the earlier image is removed" in lines
+
+
+def test_an_address_held_elsewhere_or_an_unknown_ping_is_refused():
+    """Review 5565, W3: another inventory entry or NetBox record holding the address refuses; so does a ping that
+    ends with an error (only exit 1 is silence)."""
+    dup = copy.deepcopy(INVENTORY)
+    dup["devices"][2]["ports"] = [{"name": "eno1", "address": "192.0.2.17/24"}]
+    assert "is held elsewhere (syn-node-02 port eno1)" in refusal(Args(["syn-node-01"]), inventory=dup)
+    dup = copy.deepcopy(INVENTORY)
+    dup["addresses"].append({"address": "192.0.2.17/24", "status": "active", "description": "synthetic"})
+    assert "the address entry 192.0.2.17/24 (active)" in refusal(Args(["syn-node-01"]), inventory=dup)
+    other = {"id": 71, "address": "192.0.2.17/24", "status": {"value": "active"},
+             "assigned_object_type": "dcim.interface", "assigned_object": {"name": "eno1", "device": {"name": "syn-x"}}}
+    assert "NetBox IP record 71 (active, assigned to syn-x)" in refusal(Args(["syn-node-01"]), api=NetBox(ips=[other]))
+    loose = {"id": 72, "address": "192.0.2.17/32", "status": {"value": "active"}, "assigned_object": None}
+    assert "NetBox IP record 72 (active, not assigned)" in refusal(Args(["syn-node-01"]), api=NetBox(ips=[loose]))
+    own = [{"id": 73, "address": "192.0.2.17/24", "status": {"value": "reserved"}, "assigned_object": None},
+           {"id": 74, "address": "192.0.2.12/24", "status": {"value": "active"}, "assigned_object_type": "dcim.interface",
+            "assigned_object": {"name": "vmbr0", "device": {"name": "syn-rack"}}}]
+    with world() as (tmp, calls, helpers):
+        quiet(ns["run"], Args(["syn-node-01", "syn-rack"]), NetBox(ips=own), helpers, probe=silent)
+    done = lambda code: type("Done", (), {"returncode": code})()  # noqa: E731
+    closed = lambda *a, **k: (_ for _ in ()).throw(OSError("refused"))  # noqa: E731
+    assert ns["answering"]("192.0.2.17", run=lambda *a, **k: done(1), connect=closed) == []
+    assert ns["answering"]("192.0.2.17", run=lambda *a, **k: done(0), connect=closed) == ["ping"]
+    try:
+        ns["answering"]("192.0.2.17", run=lambda *a, **k: done(2), connect=closed)
+        raise AssertionError("not refused")
+    except Refused as error:
+        assert "ping ended with exit 2" in str(error)
 
 
 def test_a_changed_digest_or_a_short_disk_makes_nothing():

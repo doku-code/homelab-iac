@@ -474,7 +474,8 @@ def command_onsite_bundle(args):
     iso.write_private(target / "settings.json", (json.dumps(settings, indent=2, sort_keys=True) + "\n").encode())
     iso.write_private(target / stick.CRYPT_FILE, (crypt + "\n").encode())
     stick.check_bundle(target, settings, now, first_boot)
-    pending_path.unlink()
+    if not args.keep_pending:  # kept, the caller removes it once what it builds from the bundle exists
+        pending_path.unlink()
     print(f"{target}: on-site bundle for {name}, authorization {made['digest']}, valid until {made['expires']}; "
           "sensitive: the root password's crypt, deleted from the stick once used or refused")
 
@@ -574,6 +575,8 @@ def parser():
     s.add_argument("--decision", required=True, help="where the operator's decision is recorded")
     s.add_argument("--valid-hours", type=int, default=int(envelope.ONSITE_DEFAULT.total_seconds() // 3600))
     s.add_argument("--authorized-digest", help="the authorization digest the operator authorized (the second step)")
+    s.add_argument("--keep-pending", action="store_true",
+                   help="keep the pending authorization after the bundle is made (the caller removes it)")
     s = sub.add_parser("media-stick")
     s.add_argument("--settings", required=True, type=Path)
     s.add_argument("--workdir", required=True, type=Path)

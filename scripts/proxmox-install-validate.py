@@ -2969,10 +2969,16 @@ class SingleMedia(StorageProtection):
             f"no refusal of the boot step within {MEDIA_BOOT_WAIT} s (console-control-{case}.txt)"))
         self.verdict(result, f"{case}.no_installer", validation.check(
             STICK_FOUND not in text, "no line of the installer" if STICK_FOUND not in text else "the installer started"))
-        removed = offered and NO_CREDENTIAL in text
+        # the refusal removed the crypt (its line), and the stick then offers the bundle without one (stale) or, its
+        # authorization expired, refuses it and says it holds no crypt (#1236 review 5565, M3)
+        dropped = f"{MARK} bundle {self.name}: its crypt was removed" in text
+        after = NO_CREDENTIAL in text if case == "stale" else re.search(
+            rf"{MARK} bundle {re.escape(self.name)}: its authorization expired at \S+ by this clock: not offered "
+            r"\(it holds no crypt\)", text) is not None
+        removed = offered and dropped and after
         self.verdict(result, f"{case}.crypt_removed", validation.check(
-            removed, "its bundle offered without a credential after the refusal" if removed else
-            "the bundle still holds its credential, or was not offered"))
+            removed, "the refusal removed its crypt, and the stick holds none for it afterwards" if removed else
+            f"crypt removed by the refusal: {dropped}; none afterwards: {after}"))
         self.unchanged(case, before, self.slot_digests(vmid, ()))
         self.free_stick(self.name, vmid, up, case)
 

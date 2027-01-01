@@ -101,8 +101,13 @@ class FakeHost:
         self.mounted.append((device, where.name, fstype))
 
     def collect(self):
+        """A fresh reading, as the collector gives one: the same machine, a new session id each time (#1236 review
+        5565, M4: a digest then names one reading only)."""
         self.collections += 1
-        return copy.deepcopy(self.seen)
+        seen = copy.deepcopy(self.seen)
+        if isinstance(seen.get("session"), dict):
+            seen["session"]["id"] = f"{seen['session'].get('id')}-{self.collections}"
+        return seen
 
     def sync(self):
         self.events.append("sync")

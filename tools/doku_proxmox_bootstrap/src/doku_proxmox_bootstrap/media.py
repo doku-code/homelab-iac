@@ -355,23 +355,6 @@ def private(path):
 # ── Housekeeping ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 
-def drop_expired(found, say, now):
-    """The crypt of each bundle whose authorization expired by this clock, neither used nor refused (#1236 review
-    5559); after the boot step, which refuses an expired one with its own reasons. An offline clock that runs ahead
-    only removes a crypt early."""
-    expired = []
-    for d in bundles(found):
-        try:
-            if envelope.parse(read_json(d / "envelope.json")["expires"]) < now and crypt_in(d) is not None:
-                expired.append(d.name)
-        except Exception:  # noqa: BLE001 an unreadable bundle is refused when offered
-            pass
-    if expired:
-        drop_crypt(found, expired, say)
-        say(f"{MARK} housekeeping: {', '.join(expired)}: the authorization expired by this clock; its crypt is "
-            "removed")
-
-
 def housekeeping(found, say):
     """No answer file and no one-time flag survive into a live boot, nor a handoff the console did not finish writing."""
     directory = handoff_dir(found)
@@ -457,6 +440,17 @@ def named_by(seen, base):
         return False
 
 
+def maybe_named_by(seen, base):
+    """Whether the input may name the observed machine: one value of its identity (serial or UUID) the same. What
+    blocks a bundle or an on-site selection (#1236 review 5565, M2): a changed UUID or serial does not make a known
+    machine a new one."""
+    try:
+        mine, theirs = observation.identity(seen), base["target"]["identity"]
+        return any(value is not None and theirs.get(key) == value for key, value in mine.items())
+    except (Refused, KeyError, TypeError, AttributeError):
+        return False
+
+
 def context_host(context):
     return (context.envelope["intent"] if model.onsite(context) else context.base)["host"]["hostname"]
 
@@ -469,7 +463,7 @@ def used_here(found, seen):
     named = []
     for kept in sorted(root.iterdir()):
         try:
-            if kept.is_dir() and not kept.is_symlink() and named_by(seen, read_json(kept / "input.json")):
+            if kept.is_dir() and not kept.is_symlink() and maybe_named_by(seen, read_json(kept / "input.json")):
                 named.append(kept.name)
         except Exception:  # noqa: BLE001 an unreadable one names no machine
             pass
@@ -477,19 +471,33 @@ def used_here(found, seen):
 
 
 def known_here(directories, seen):
-    """The bundles whose input names the observed machine, read on their own: usable or not (#1236 review 5559,
-    finding 1), so a malformed known bundle never leaves the machine to an on-site one."""
-    named = []
+    """(named, unreadable): the bundles whose input may name the observed machine (one value of its identity the same,
+    maybe_named_by), usable or not (#1236 review 5559, finding 1), and those whose input.json is there but cannot be
+    read (review 5565, M1: it may name this machine, so it blocks the on-site bundles as well)."""
+    named, unreadable = [], []
     for directory in directories:
+        path = directory / "input.json"
+        if not (path.exists() or path.is_symlink()):
+            continue  # an on-site selection's bundle holds no input
         try:
-            if named_by(seen, read_json(directory / "input.json")):
+            if maybe_named_by(seen, read_json(path)):
                 named.append(directory.name)
-        except Exception:  # noqa: BLE001 no input (an on-site bundle) or an unreadable one
-            pass
-    return named
+        except Exception:  # noqa: BLE001
+            unreadable.append(directory.name)
+    return named, unreadable
 
 
-def offered(found, seen, say, ask=None):
+def expired(directory, now):
+    """The bundle's authorization's expiry when it is past by this clock, else None (an unreadable one: None, refused
+    when offered)."""
+    try:
+        ends = envelope.parse(read_json(directory / "envelope.json")["expires"])
+    except Exception:  # noqa: BLE001
+        return None
+    return ends if now is not None and ends < now else None
+
+
+def offered(found, seen, say, ask=None, now=None):
     """The bundle the console uses, or None (then review and report only). A machine a used/ handoff names was
     installed from this stick: review only. A machine a bundle's input names, usable or not, is that bundle's alone:
     no on-site bundle is offered to it (#1236 review 5559, finding 1). Otherwise the on-site selections' bundles: one
@@ -505,14 +513,27 @@ def offered(found, seen, say, ask=None):
         say(f"{MARK} bundles: this machine was installed from this stick already (used/{installed[0]}): no bundle is "
             "offered, review and report only")
         return None
-    known = known_here(directories, seen)
+    known, unreadable = known_here(directories, seen)
     if known:
         say(f"{MARK} bundles: {', '.join(known)} names this machine: no on-site bundle is offered to it")
+    if unreadable:
+        say(f"{MARK} bundles: the input of {', '.join(unreadable)} cannot be read, so it may name this machine: no "
+            "on-site bundle is offered")
+    blocked = known or unreadable
     for directory in directories:
+        ends = expired(directory, now)
+        if ends is not None:  # reported and refused; a crypt stays, removed at the workstation (review 5565, M3)
+            try:
+                kept = "the crypt stays on the stick" if crypt_in(directory) is not None else "it holds no crypt"
+            except Exception:  # noqa: BLE001
+                kept = "its crypt file is not one crypt"
+            say(f"{MARK} bundle {directory.name}: its authorization expired at {envelope.stamp(ends)} by this clock: "
+                f"not offered ({kept})")
+            continue
         try:
             context = bundle_context(directory, found.value)
             if model.onsite(context):
-                if not known:
+                if not blocked:
                     onsite.append(context)
             elif named_by(seen, context.base):
                 matches.append(context)
@@ -523,7 +544,7 @@ def offered(found, seen, say, ask=None):
         return None
     usable = matches + onsite
     if not usable:
-        say(f"{MARK} bundles: " + (f"{', '.join(known)} is not usable" if known else "none names this machine")
+        say(f"{MARK} bundles: " + (f"{', '.join(blocked)} is not usable" if blocked else "none names this machine")
             + ": review and report only")
         return None
     if len(usable) == 1:
@@ -834,8 +855,8 @@ def discover(found, host, now, say):
 
 
 def keep_reading(found, reading, now):
-    """The console's re-read, kept on the stick as it is (links included): the handoff's fresh reading is one, so the
-    digest a deployment input carries (source.observation) is that of a kept file (#1236 review 5559)."""
+    """A reading the console uses, kept on the stick as it is (links included): the start reading and each re-read,
+    so the digest a deployment input carries (source.observation) is that of a kept file (#1236 reviews 5559, 5565)."""
     base = private(found.data / "observations")
     path, n = base / f"{stamp(now)}-console.json", 1
     while path.exists() or path.is_symlink():
@@ -933,16 +954,15 @@ def main(host=None, clock=plan.utcnow, loop=None, say=print, mounts=MOUNTS):
     if handoff_dir(found).exists() or handoff_dir(found).is_symlink():
         if boot_step(found, host, clock(), say):  # armed, and the restart asked for (arm_and_restart)
             return 0
-    drop_expired(found, say, clock())
     read_results(found, say)
     seen = discover(found, host, clock(), say)
-    context = offered(found, seen, say, host.ask) or universal_context(found)
+    context = offered(found, seen, say, host.ask, clock()) or universal_context(found)
     links = host.read_links()
     say(f"{MARK} links, each card up for a moment with IPv6 off and no address: {links_line(links)}")
 
     def observe():  # the console's re-read: the collector, then the links again
         return keep_reading(found, with_links(host.collect(), host.read_links()), clock())
-    handed = console(found, context, with_links(seen, links), host, clock, loop, say,
+    handed = console(found, context, keep_reading(found, with_links(seen, links), clock()), host, clock, loop, say,
                      observe)
     host.sync()
     if handed:

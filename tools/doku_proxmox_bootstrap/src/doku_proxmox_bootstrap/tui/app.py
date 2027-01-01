@@ -74,7 +74,7 @@ def handle(session, view, key, env, rows=screens.MIN_ROWS, cols=screens.MIN_COLS
                 return dataclasses.replace(after, handed_banner=""), view, False
             return session, view, False
         return session, view, key == "q"
-    after, view, done = step(session, view, key, env, rows)
+    after, view, done = step(session, view, key, env, rows, cols)
     if session.confirmed and not after.confirmed:
         if env.void:
             env.void()
@@ -82,7 +82,7 @@ def handle(session, view, key, env, rows=screens.MIN_ROWS, cols=screens.MIN_COLS
     return after, view, done
 
 
-def step(session, view, key, env, rows):
+def step(session, view, key, env, rows, cols=screens.MIN_COLS):
     now = env.clock
     if view.prompting:
         if key in ENTER:
@@ -130,10 +130,11 @@ def step(session, view, key, env, rows):
     if key in (curses.KEY_UP, curses.KEY_DOWN):
         limit = cursor_limit(session, view.screen)
         step = -1 if key == curses.KEY_UP else 1
-        return session, dataclasses.replace(view, cursor=max(0, min(view.cursor + step, limit - 1))), False
-    if key in (curses.KEY_NPAGE, curses.KEY_PPAGE):
+        return session, dataclasses.replace(view, cursor=max(0, min(view.cursor + step, limit - 1)), follow=True), False
+    if key in (curses.KEY_NPAGE, curses.KEY_PPAGE):  # from the line shown, then freely (review 5565, M5)
         step = rows - 10 if key == curses.KEY_NPAGE else -(rows - 10)
-        return session, dataclasses.replace(view, scroll=max(0, view.scroll + step)), False
+        shown = screens.layout(session, view, rows, cols)[2]
+        return session, dataclasses.replace(view, scroll=max(0, shown + step), follow=False), False
     if key in ENTER and view.screen in (1, 4):
         return session, dataclasses.replace(view, details=not view.details), False
     if key == "r" and view.screen == 1:

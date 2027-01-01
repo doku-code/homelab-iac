@@ -47,6 +47,7 @@ class View:
     screen: int = 1
     cursor: int = 0
     scroll: int = 0
+    follow: bool = True       # the body keeps the cursor's line in view; PgUp/PgDn scroll freely (review 5565, M5)
     details: bool = False
     typing: str = ""          # the host name being typed on screen 7
     prompt: str = ""          # a request being typed ("field value"), when not empty
@@ -358,6 +359,22 @@ def body_lines(session, view, cols=MIN_COLS):
     return wrapped(BODIES[view.screen](session, view), cols)
 
 
+def layout(session, view, rows, cols):
+    """(body, height, top): the body's lines, how many fit, and the first one shown. Following the cursor, its line
+    and the one after it (a disk's serial) stay in view (review 5559); after PgUp/PgDn, the scroll alone decides, so
+    the whole body, the details below the disks included, can be reached (review 5565, M5)."""
+    banner = 1 if session.handed_banner else 0
+    height = rows - 9 - banner
+    body = body_lines(session, view, cols)
+    room = height - 1 if len(body) > height else height  # a body that scrolls: its last shown line is the note
+    top = max(0, min(view.scroll, len(body) - room))  # so the body's last line can be reached (review 5565, M5)
+    marked = [i for i, line in enumerate(body) if line.startswith(" > ")]
+    if view.follow and marked and len(body) > height:
+        top = max(0, min(top, marked[0]))
+        top = max(top, marked[0] + 2 - room)
+    return body, height, top
+
+
 def render(session, view, rows, cols):
     """The terminal's lines: exactly `rows` of exactly `cols` characters (padded)."""
     if rows < MIN_ROWS or cols < MIN_COLS:
@@ -374,14 +391,7 @@ def render(session, view, rows, cols):
     header = (f" doku-proxmox-bootstrap   {name}   {session.context.mode}   plan "
               f"{short(session.plan['digest']) if session.plan else '-'}   {state(session)}")
     banner = [f" {session.handed_banner}"] if session.handed_banner else []  # #1236 review 2, finding 4
-    height = rows - 9 - len(banner)
-    body = body_lines(session, view, cols)
-    top = max(0, min(view.scroll, max(0, len(body) - height)))
-    marked = [i for i, line in enumerate(body) if line.startswith(" > ")]
-    if marked and len(body) > height:  # the line under the cursor and the one after it (a disk's serial) stay in view
-        room = height - 1  # the last shown line is the scroll note
-        top = max(0, min(top, marked[0], len(body) - room))
-        top = max(top, marked[0] + 2 - room)
+    body, height, top = layout(session, view, rows, cols)
     shown = body[top:top + height]
     if len(body) > height:
         shown = body[top:top + height - 1]

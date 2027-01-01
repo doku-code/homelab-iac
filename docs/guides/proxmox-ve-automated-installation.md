@@ -551,8 +551,9 @@ them, valid 24 hours by default and at most 72 (several machines racked over mor
   not typed here.
 - A known machine is never offered an on-site bundle (review 5559, finding 1): when a bundle's input names this
   machine, usable or not, only that bundle is offered (an unusable one: review only), without a question. A machine a
-  `used/` handoff names was installed from this stick already: no bundle at all, review only. The console says which
-  applies. With more than one on-site bundle and none naming the machine, the launcher asks for the host name of the
+  `used/` handoff names was installed from this stick already: no bundle at all, review only. For both, one value of
+  the identity (the serial or the UUID) is enough; a bundle whose input cannot be read may name the machine, so no
+  on-site bundle is offered either (review 5565). The console says which applies. With more than one on-site bundle and none naming the machine, the launcher asks for the host name of the
   one to use; anything else, or no bundle, is review and report only.
 - The approval screen shows every signature kind of the target in full, the machine's serial and UUID, and, for an
   LVM, ZFS or RAID member, `THIS DISK HOLDS AN EXISTING INSTALLATION`. On site such a disk is confirmed with the host
@@ -561,25 +562,29 @@ them, valid 24 hours by default and at most 72 (several machines racked over mor
 - From the plan on nothing differs from a known machine: the typed confirmation bound to the plan's digest, the 15
   minutes, the boot step's rechecks (the authorization's digest and window, the settings and first-boot script it
   binds, every field of the intent), the one-time flag, the crypt removed after use or refusal. A refused handoff that
-  is unreadable or does not name this machine removes every on-site crypt (which one it came from is unknown); an
-  authorization expired by the stick's clock loses its crypt at the next live boot. The stick keeps each re-read the
-  console takes (`observations/*-console.json`), the handoff's fresh reading among them, so the input's observation
+  is unreadable or does not name this machine removes every on-site crypt (which one it came from is unknown). An
+  authorization expired by the stick's clock is reported and not offered; its crypt stays (a clock that runs ahead
+  must not cost the next machines theirs): it goes with the image at the workstation. The stick keeps each reading
+  the console uses (`observations/*-console.json`: the start reading and each re-read), so the input's observation
   digest names a kept file.
-- The site's stick, for the three P340 first (pve-rack is installed from the official stick, and the wrapper refuses it
-  until its repurpose plan is applied): `make proxmox-install-onsite-stick PROXMOX_DEVICES="pve-k3s-01 pve-k3s-02
-  pve-k3s-03" PROXMOX_DECISION='<work package and comment>' PROXMOX_COUNTRY=.. PROXMOX_TIMEZONE=.. PROXMOX_KEYBOARD=..`
-  (the keyboard the operator types on; the three are required, the repository declares none) (`scripts/proxmox-install-onsite.py`) makes
-  each host's intent from what the repository declares (the site's network context, the device's primary port or the
-  address whose `reserved_for` names it, the one deployment profile of its type's hardware profile, the keys the
-  workstation trusts, `retired_in` for a repurposed device) and the device's NetBox record (read-only token: id, last
-  change, status planned or staged, asset tag). It refuses a device the inventory declares in use, one NetBox records
-  as active or in a cluster, and a management address that answers (ping, SSH, the Proxmox port). The first run prints
-  each authorization and its digest; with `PROXMOX_ONSITE_DIGESTS='<device>=<digest> ...'`, once the operator has
-  authorized them, it checks the free space, makes each bundle (the crypt under the secret store's runner for
-  `/hosts/<device>`, key `PROXMOX_ROOT_PASSWORD`, the password reaching openssl on standard input only) and one image,
-  `.local/proxmox-install/onsite/onsite-stick.img` (0600), with its SHA-256, size and earliest expiry; the bundles'
-  directories are then removed. One stick per set of machines: a second stick from the same authorization within its
-  window needs its own confirmation at a machine, nothing more (the lead's decision, #1236 comment 5559).
+- The site's stick, for the three P340 first (pve-rack is installed from the official stick, and the wrapper refuses
+  it until its repurpose plan is applied): `make proxmox-install-onsite-stick PROXMOX_DEVICES="pve-k3s-01 pve-k3s-02
+  pve-k3s-03" PROXMOX_DECISION='<work package and comment>' PROXMOX_COUNTRY=.. PROXMOX_TIMEZONE=..
+  PROXMOX_KEYBOARD=..` (the keyboard the operator types on; the three are required, the repository declares none)
+  (`scripts/proxmox-install-onsite.py`) makes each host's intent from what the repository declares (the site's network
+  context, the device's primary port or the address whose `reserved_for` names it, the one deployment profile of its
+  type's hardware profile, the keys the workstation trusts, `retired_in` for a repurposed device) and the device's
+  NetBox record (read-only token: id, last change, status planned or staged, asset tag). It refuses a device the
+  inventory declares in use, one NetBox records as active or in a cluster, one without an asset tag in NetBox, a
+  management address another inventory entry or NetBox IP record holds, and one that answers (ping, SSH, the Proxmox
+  port; a ping that ends with an error refuses too). The first run prints each authorization and its digest; with
+  `PROXMOX_ONSITE_DIGESTS='<device>=<digest> ...'`, once the operator has authorized them, it removes an earlier image
+  of its own, checks the free space, builds the release first, makes each bundle (the crypt under the secret store's
+  runner for `/hosts/<device>`, key `PROXMOX_ROOT_PASSWORD`, the password reaching openssl on standard input only) and
+  one image, `.local/proxmox-install/onsite/onsite-stick.img` (0600), with its SHA-256, size and earliest expiry; the
+  bundles' directories are then removed, and the pending authorizations only once the image exists (a failure on the
+  way: the same digests work again). One stick per set of machines: a second stick from the same authorization within
+  its window needs its own confirmation at a machine, nothing more (the lead's decision, #1236 comment 5559).
 - To the Mac and onto the stick, with the manual guide's checks of the stick's device: `scp
   ubuntu@<workstation>:repos/homelab-iac/.local/proxmox-install/onsite/onsite-stick.img .`, compare `shasum -a 256` with
   the printed SHA-256, then `diskutil unmountDisk /dev/diskN` and `sudo dd if=onsite-stick.img of=/dev/rdiskN bs=4m`.
