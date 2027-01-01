@@ -529,6 +529,12 @@ if [ -n "$bytes" ]; then head -c "$bytes" -- "$path" | sha256sum | cut -d' ' -f1
 HOST_FREE_NVME = r"""set -euo pipefail
 vmid="$1"
 [[ "$vmid" =~ ^90[1-4]$ ]] || { echo "refused" >&2; exit 2; }
+code=0; status="$(qm status "$vmid" 2>&1)" || code=$?
+case "$code:$status" in
+  "0:status: stopped") ;;
+  [1-9]*"Configuration file '"*"/qemu-server/$vmid.conf' does not exist"*) ;;
+  *) echo "refused: VM $vmid is neither stopped nor absent: $status" >&2; exit 2 ;;
+esac
 """ + NVME_PATH + r"""failed=0
 for n in 1 2; do
   path="$(nvme_path "$n")"
@@ -1517,6 +1523,10 @@ class Installation(Run):
             self.generated = f"not removed: {error}"
         return self.generated
 
+    def host_made(self):
+        """Whether the run put something on the host that its teardown removes (review of comment 5378, finding 2)."""
+        return self.uploaded
+
     def free_owned(self):
         """The generated installers off the host only while the slot is still this run's: once another lease holds
         it, files named for its VM id may be that run's."""
@@ -1524,7 +1534,7 @@ class Installation(Run):
             self.own(self.name, self.up)
         except (dv.Failure, *dv.TOOL_ERRORS) as error:
             self.free_local()
-            self.generated = f"not removed: {error}" if self.uploaded else "none uploaded"
+            self.generated = f"not removed: {error}" if self.host_made() else "none uploaded"
             return self.generated
         return self.free_generated()
 
@@ -1877,22 +1887,24 @@ class SingleStick(Installation):
     def free_generated(self):
         """Called right after an ownership check only: the args and files it removes on the host are this VM's."""
         self.free_local()
-        if not self.stick_uploaded or self.vmid is None:
+        if not self.host_made() or self.vmid is None:
             self.generated = "none uploaded"
             return self.generated
         # Each removal is tried even when the other fails (security review, finding 1): an image whose args could not
-        # be removed (a read-back that differed, an SSH error) still leaves `local`.
+        # be removed (a read-back that differed, an SSH error) still leaves `local`. The args also go when only NVMe
+        # images were made (review of comment 5378, finding 3).
         errors = []
         try:
             self.host.script("unstick", self.vmid, self.up["lease"])
         except dv.Failure as error:
             errors.append(f"args: {error}")
-        try:
-            out = self.host.script("free-stick", self.vmid)
-            if out.strip().splitlines()[-1:] != ["done"]:
-                errors.append(f"images: unexpected answer {out[-200:]!r}")
-        except dv.Failure as error:
-            errors.append(f"images: {error}")
+        if self.stick_uploaded:
+            try:
+                out = self.host.script("free-stick", self.vmid)
+                if out.strip().splitlines()[-1:] != ["done"]:
+                    errors.append(f"images: unexpected answer {out[-200:]!r}")
+            except dv.Failure as error:
+                errors.append(f"images: {error}")
         self.generated = "removed" if not errors else "not removed: " + "; ".join(errors)
         return self.generated
 
@@ -1923,6 +1935,14 @@ class SingleStick(Installation):
             raise Failure(dv.EXIT_GUARD, f"pve-lab holds stick leftovers ({seen}); remove them first: qm set <vmid> "
                                          "--delete args, pvesm free local:iso/doku-validation-<vmid>-stick-<case>.img "
                                          "(and -nvme-<n>.img)")
+
+    def host_made(self):
+        return super().host_made() or self.stick_uploaded
+
+    def state(self):
+        """A teardown that stopped at the ownership check reads the leftovers again (review of comment 5378, finding
+        2): what before_up read says nothing of what this run put there."""
+        return {**super().state(), "stick_leftovers": self.read_leftovers()}
 
     def read_leftovers(self):
         try:
@@ -2315,6 +2335,26 @@ class StorageProtection(SingleStick):
 
     def local_directories(self):
         return [self.work / "release"] + [self.work / f"case-{c}" for c in self.cases]
+
+    def host_made(self):
+        return super().host_made() or self.nvme_made
+
+    def kept(self):
+        kept = super().kept()
+        if self.nvme_made:  # free-nvme refuses a VM that runs: QEMU holds the images
+            kept["nvme"] = (f"the kept VM runs with its NVMe images, which remain: on pve-lab, qm stop {self.vmid}, then "
+                            f"pvesm free local:iso/doku-validation-{self.vmid}-nvme-1.img and -nvme-2.img")
+        return kept
+
+    def left(self, teardown):
+        text = super().left(teardown)
+        generated = teardown.get("generated", self.generated)
+        if self.nvme_made and generated not in ("removed", "none uploaded"):
+            text += (f"; NVMe images: once VM {self.vmid} is stopped or destroyed, on pve-lab, pvesm free "
+                     f"local:iso/doku-validation-{self.vmid}-nvme-<n>.img (n 1, 2)")
+        if teardown.get("status") == "kept" and teardown.get("nvme"):
+            text += "; " + teardown["nvme"]
+        return text
 
     def free_generated(self):
         """SingleStick's removals, then the NVMe images (each tried even when another failed)."""

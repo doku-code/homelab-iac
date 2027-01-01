@@ -379,7 +379,8 @@ FAKES = {
     "qm": r"""#!/bin/bash
 echo "qm $*" >> "$STATE/log"
 case "$1" in
-  status) echo "status: $(cat "$STATE/status")" ;;
+  status) [ -e "$STATE/absent" ] && { echo "Configuration file 'nodes/syn/qemu-server/$2.conf' does not exist" >&2; exit 2; }
+          echo "status: $(cat "$STATE/status")" ;;
   config)
     # $STATE/config-fails-at-<n>: the n-th `qm config` of the script fails (pmxcfs did not answer), the others answer.
     n=$(( $(cat "$STATE/config-calls" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STATE/config-calls"
@@ -2319,6 +2320,16 @@ def test_nvme_host_scripts():
         assert code == 0 and out.splitlines() == ["removed 1", "removed 2", "done"] and files == [other[0]], (out, files)
         code, out, err, log, files = host("free-nvme", "902", local=stored, free_fails=(nvme[1],))
         assert code == 1 and out.splitlines() == ["not removed 1", "removed 2"] and files == [nvme[1]], (code, out, files)
+        # Only from a VM that is stopped or absent (review of comment 5378, finding 3): QEMU holds a running VM's images.
+        for status in ("running", "paused"):
+            code, out, err, log, files = host("free-nvme", "902", local=stored, status=status)
+            assert code == 2 and "neither stopped nor absent" in err and files == sorted(nvme.values()), (status, err)
+            assert not [line for line in log if line.startswith("pvesm free")], log
+        code, out, err, log, files = host("free-nvme", "902", local=stored, marks=("absent",))
+        assert code == 0 and out.splitlines() == ["removed 1", "removed 2", "done"] and not files, (code, out, err)
+        code, out, err, log, files = host("free-nvme", "902", local=stored, marks=("config-fails-at-1",),
+                                          text=pv.HOST_SCRIPTS["free-nvme"].replace('qm status "$vmid"', 'qm statusx "$vmid"'))
+        assert code == 2 and "neither stopped nor absent" in err and files == sorted(nvme.values()), (code, err)
 
         # stick-leftovers reads the NVMe images too.
         text = pv.HOST_SCRIPTS["stick-leftovers"].replace("/etc/pve/qemu-server", f"{state}/conf")
@@ -2361,6 +2372,7 @@ class ProtectWorld(World):
         self.dirty = set()  # disks whose first bytes are not zeros though no signature shows
         self.stripe, self.hidden, self.refusal_writes, self.order_ignored = False, set(), False, False
         self.refusal_touches, self.refusal_renames = set(), False  # what changes on the disks while a stage refuses
+        self.tools_fail, self.unstick_running = False, 0  # the tools' installation fails; unstick on a running VM
 
     def tick(self):
         if self.stops_at is not None and self.clock() >= self.stops_at:
@@ -2403,6 +2415,8 @@ class ProtectWorld(World):
             self.images, self.disks["nvme1"], self.disks["nvme2"] = True, "blank", "blank"
             return "made\n"
         if name == "free-nvme":
+            if status != "stopped":  # QEMU holds the images (review of comment 5378, finding 3)
+                raise dv.Failure(dv.EXIT_ERROR, f"refused: VM {args[0]} is neither stopped nor absent: status: {status}")
             had, self.images = self.images, False
             return ("removed 1\nremoved 2\n" if had else "") + "done\n"
         if name == "boot-nvme":
@@ -2429,8 +2443,8 @@ class ProtectWorld(World):
             assert args[1] == UP["lease"]
             if name == "stop":
                 self.proxmox.status, self.stops_at = "stopped", None
-            else:
-                assert status == "stopped", "args are removed from a stopped VM"
+            elif status != "stopped":  # a pending change: only a kept VM's teardown does that
+                self.unstick_running += 1
             self.args = None
             return "done\n" if name == "unstick" else ""
         if name == "free-stick":
@@ -2438,6 +2452,8 @@ class ProtectWorld(World):
             return ("removed install\n" if removed else "") + "done\n"
         if name == "stick-leftovers":
             self.leftovers_read += 1
+            if self.images:  # what the real check lists of this VM's images
+                return "".join(f"image doku-validation-902-nvme-{n}.img\n" for n in (1, 2)) + (self.leftover and self.leftover + "\n")
             return (self.leftover or "none") + "\n"
         raise AssertionError(name)
 
@@ -2535,6 +2551,8 @@ class ProtectWorld(World):
         assert ip == "192.168.0.242" and self.proxmox.status == "running" and self.boot == "debian", (self.boot,)
         self.guest_calls.append((script, args))
         if script == validation.PROTECT_TOOLS:
+            if self.tools_fail:
+                return 100, "", "E: Unable to locate package zfs-dkms"
             return 0, "seconds_base 40\n" + ("zfs 2.3.2-1\nseconds_zfs 310\n" if args == ("yes",) else "") + "tools ready\n", ""
         if script == validation.FOREIGN:
             kind, slot = args
@@ -2853,6 +2871,42 @@ def test_the_storage_protection_runs():
         code, result = protection(w, "mirror")
         assert code == dv.EXIT_VERIFY and "mirror.scsi2.blank_before" in failed_checks(result), failed_checks(result)
         assert not [s for s in w.scripts if s[0] == "put-stick"]
+
+    # Normal ends remove the args from a stopped VM only.
+    with install_world(ProtectWorld) as w:
+        code, result = protection(w, "nvme")
+        assert code == 0 and w.unstick_running == 0
+
+    # The teardown's ownership check fails (review of comment 5378, finding 2): the NVMe images count as made, the
+    # leftovers are read again, and what is left names them.
+    with install_world(ProtectWorld) as w:
+        original = w.ownership
+
+        def ownership(name, owner):  # every case done: the next check is the teardown's
+            if (w.run_object.work / "listing-ambiguous-after.txt").exists():
+                raise OSError("connection reset")
+            return original(name, owner)
+        w.ownership = ownership
+        code, result = protection(w, "nvme")
+        teardown = result.get("teardown")
+        assert teardown and teardown["status"] == "failed" and teardown["generated"] == "not removed: connection reset", result
+        assert teardown["stick_leftovers"] == "image doku-validation-902-nvme-1.img; image doku-validation-902-nvme-2.img", teardown
+        assert "-nvme-<n>.img" in result["leftovers"] and "leftovers on pve-lab: image doku-validation-902-nvme-1.img" in \
+            result["leftovers"], result["leftovers"]
+        assert "stick images: not removed" in result["leftovers"], "not 'none uploaded' (finding 2)"
+        assert w.scripts[-1][0] == "stick-leftovers"
+
+    # Kept on a failure before any stick (finding 3): the args removed as a pending change, the images not removed
+    # while QEMU holds them, and the kept message says so.
+    with install_world(ProtectWorld) as w:
+        w.tools_fail = True
+        code, result = protection(w, "nvme", keep=True)
+        teardown = result["teardown"]
+        assert code != 0 and teardown["status"] == "kept", teardown
+        assert w.unstick_running == 1 and w.args is None and w.images, (w.unstick_running, w.args, w.images)
+        assert "NVMe images not removed: refused: VM 902 is neither stopped nor absent" in teardown["generated"], teardown
+        assert "qm stop 902, then pvesm free local:iso/doku-validation-902-nvme-1.img" in teardown["nvme"], teardown
+        assert "qm stop 902, then pvesm free" in result["leftovers"], result["leftovers"]
 
 
 def test_storage_protection_entry_and_target():
