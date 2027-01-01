@@ -2758,6 +2758,28 @@ def test_protection_package_parts():
         assert done.returncode == 2 and "refused" in done.stderr, (argv, done.returncode, done.stderr)
 
 
+def test_blank_probe():
+    """Review of comment 5378, finding 8: blank only when blkid -p exits 2 with nothing printed and the disk has no
+    partition; an ambivalent probe, a read or usage error, any output, or a partition is not blank."""
+    bash = shutil.which("bash")
+    assert validation.BLANK in validation.FOREIGN and validation.BLANK in validation.WIPE
+    with tempfile.TemporaryDirectory() as base:
+        bin_dir = Path(base)
+        (bin_dir / "blkid").write_text('#!/bin/bash\nprintf "%s" "$BLKID_OUT"; exit "$BLKID_CODE"\n')
+        (bin_dir / "lsblk").write_text('#!/bin/bash\nfor ((i = 0; i < LSBLK_LINES; i++)); do echo sdx; done\n')
+        (bin_dir / "wc").write_text('#!/bin/bash\nexec /usr/bin/wc "$@"\n')
+        for name in ("blkid", "lsblk", "wc"):
+            (bin_dir / name).chmod(0o755)
+        for code, out, lines, blank in ((2, "", 1, True), (0, "/dev/sdx: TYPE=\"ext4\"", 1, False), (8, "", 1, False),
+                                        (4, "", 1, False), (1, "", 1, False), (2, "error: /dev/sdx: Input/output error", 1, False),
+                                        (2, "", 2, False), (2, "", 0, False)):
+            done = subprocess.run([bash, "-c", "set -euo pipefail\nshopt -s inherit_errexit\n" + validation.BLANK +
+                                   'if blank /dev/sdx; then echo blank; else echo "not blank"; fi'],
+                                  capture_output=True, text=True, timeout=30,
+                                  env={"PATH": str(bin_dir), "BLKID_CODE": str(code), "BLKID_OUT": out, "LSBLK_LINES": str(lines)})
+            assert done.returncode == 0 and done.stdout.strip() == ("blank" if blank else "not blank"), (code, out, lines, done)
+
+
 def test_the_storage_protection_runs():
     # refusals: three cases on one VM, each refused at the input stage for its signature, nothing made after the input.
     with install_world(ProtectWorld) as w:
@@ -3008,7 +3030,8 @@ def main():
                  test_install_network_matches_the_root, test_install_entry_point, test_install_host_scripts, test_host_transport,
                  test_real_stage_and_installed, test_workstation_space, test_the_single_stick_run, test_single_stick_failures,
                  test_stick_host_scripts, test_nvme_host_scripts, test_protection_package_parts,
-                 test_the_storage_protection_runs, test_storage_protection_entry_and_target, test_secret_lines, test_stage_detail, test_single_stick_entry_and_target,
+                 test_blank_probe, test_the_storage_protection_runs, test_storage_protection_entry_and_target,
+                 test_secret_lines, test_stage_detail, test_single_stick_entry_and_target,
                  test_ppm_to_png):
         test()
         print(f"ok {test.__name__}")

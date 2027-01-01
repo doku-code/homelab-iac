@@ -494,6 +494,17 @@ fi
 echo "tools ready"
 """
 
+# A disk is blank when blkid's low-level probe found nothing (exit 2, nothing printed) and it has no partition: any other
+# answer, an ambivalent result (8), a usage or read error (4, 1) or any output, is not blank (review of comment 5378,
+# finding 8).
+BLANK = r"""
+blank() {
+  local out code=0
+  out="$(blkid -p "$1" 2>&1)" || code=$?
+  [ "$code" = 2 ] && [ -z "$out" ] && [ "$(lsblk -nro NAME "$1" | wc -l)" = 1 ]
+}
+"""
+
 # Foreign metadata on one blank disk that is no target: ext4 with a marker file, or a one-disk pool of that name,
 # exported. (A `pve` volume group: live.OLD_DISK, a former Proxmox VE layout.)
 FOREIGN_KINDS = ("ext4", "rpool", "dokuforeign")
@@ -501,9 +512,9 @@ FOREIGN = r"""set -euo pipefail
 shopt -s inherit_errexit
 kind="$1"; slot="$2"
 [[ "$kind" =~ ^(ext4|rpool|dokuforeign)$ ]] || { echo "refused: $kind" >&2; exit 2; }
-""" + PROTECT_DISK + r"""disk="$(disk_of "$slot")"
+""" + PROTECT_DISK + BLANK + r"""disk="$(disk_of "$slot")"
 unused "$disk"
-if blkid -p "$disk" >/dev/null 2>&1 || [ "$(lsblk -nro NAME "$disk" | wc -l)" != 1 ]; then
+if ! blank "$disk"; then
   echo "refused: $disk ($slot) is not blank" >&2; exit 2
 fi
 case "$kind" in
@@ -524,12 +535,12 @@ echo "foreign $kind ready"
 # One disk that is no target zeroed whole between two refusal cases on the same VM (each case its own metadata only).
 WIPE = r"""set -euo pipefail
 shopt -s inherit_errexit
-""" + PROTECT_DISK + r"""disk="$(disk_of "$1")"
+""" + PROTECT_DISK + BLANK + r"""disk="$(disk_of "$1")"
 unused "$disk"
 blkdiscard -f -z "$disk"
 blockdev --rereadpt "$disk"
 udevadm settle
-if blkid -p "$disk" >/dev/null 2>&1 || [ "$(lsblk -nro NAME "$disk" | wc -l)" != 1 ]; then
+if ! blank "$disk"; then
   echo "$disk ($1) is not blank after the wipe" >&2; exit 1
 fi
 echo "wiped"
