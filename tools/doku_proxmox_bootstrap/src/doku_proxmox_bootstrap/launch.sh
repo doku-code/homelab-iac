@@ -9,14 +9,21 @@ set -uo pipefail
 mark="DOKU-MEDIA"
 
 console() {  # the kernel's last console=: ttyS0 on a stick built for a serial console, tty1 otherwise. A serial console
-  # that cannot be opened (no such port on this machine) falls back to tty1 (review 1, finding 10): the flow and the
-  # shell stay on a screen someone can see. Arguments for the tests only: the command line's file and /dev.
-  local cmdline="${1:-/proc/cmdline}" dev="${2:-/dev}" found="" word
+  # without its port on this machine falls back to tty1 (review 1, finding 10; review 2, finding 9): the flow and the
+  # shell stay on a screen someone can see. The port must open (read-only: that creates nothing) and, where the serial
+  # driver lists its ports, have a UART ("uart:unknown" is a port the driver reserved without hardware: its open works,
+  # nothing reaches a screen). Arguments for the tests only: the command line's file, /dev, the driver's list.
+  local cmdline="${1:-/proc/cmdline}" dev="${2:-/dev}" driver="${3:-/proc/tty/driver/serial}" found="" word uart
   for word in $(cat "$cmdline"); do
     case "$word" in console=*) found="${word#console=}"; found="${found%%,*}" ;; esac
   done
   case "$found" in
-    ttyS[0-9]) if { : <"$dev/$found"; } 2>/dev/null; then echo "$dev/$found"; return; fi ;;  # read-only: creates nothing
+    ttyS[0-9])
+      if { : <"$dev/$found"; } 2>/dev/null; then
+        uart=""
+        [ -r "$driver" ] && uart="$(sed -n "s/^${found#ttyS}: uart:\([^ ]*\).*/\1/p" "$driver")"
+        if [ ! -r "$driver" ] || { [ -n "$uart" ] && [ "$uart" != unknown ]; }; then echo "$dev/$found"; return; fi
+      fi ;;
   esac
   echo "$dev/tty1"
 }

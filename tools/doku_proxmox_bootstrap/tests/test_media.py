@@ -1010,17 +1010,22 @@ class Launcher(unittest.TestCase):
         (line,) = [l for l in log.splitlines() if l.startswith("SigIgn:")]
         self.assertTrue(int(line.split()[1], 16) & (1 << (2 - 1)), line)
 
-    def console_of(self, cmdline, ports=()):
-        """The launcher's console() on a stand-in command line and a stand-in /dev holding the ports given."""
+    def console_of(self, cmdline, ports=(), driver=None):
+        """The launcher's console() on a stand-in command line, a stand-in /dev holding the ports given and, when given,
+        the serial driver's list of ports (/proc/tty/driver/serial); without it, a list that cannot be read."""
         dev = self.dir / "dev"
         dev.mkdir(exist_ok=True)
         for port in ports:
             (dev / port).write_text("")
         (self.dir / "cmdline").write_text(cmdline + "\n")
+        (self.dir / "serial").unlink(missing_ok=True)
+        if driver is not None:
+            (self.dir / "serial").write_text(driver)
         text = (self.doku / "launch").read_text()
         function = text[text.index("console() {"):text.index("\n}\n", text.index("console() {")) + 3]
-        done = subprocess.run([shutil.which("bash"), "-c", function + '\nconsole "$1" "$2"', "-",
-                               str(self.dir / "cmdline"), str(dev)], capture_output=True, text=True, timeout=30)
+        done = subprocess.run([shutil.which("bash"), "-c", function + '\nconsole "$1" "$2" "$3"', "-",
+                               str(self.dir / "cmdline"), str(dev), str(self.dir / "serial")],
+                              capture_output=True, text=True, timeout=30, env={"PATH": "/usr/bin:/bin"})
         self.assertEqual(done.stderr, "")
         return done.stdout.strip().removeprefix(str(dev) + "/")
 
@@ -1035,6 +1040,19 @@ class Launcher(unittest.TestCase):
         """Review 1, finding 10: a stick built for a serial console, on a machine without that port."""
         self.assertEqual(self.console_of("console=ttyS1,115200n8", ["ttyS0", "tty1"]), "tty1")
         self.assertFalse((self.dir / "dev" / "ttyS1").exists(), "the test opens, never creates")
+
+    def test_a_serial_port_without_a_uart_falls_back_to_tty1(self):
+        """Review 2, finding 9: the driver reserves ttyS0 to ttyS3 whether or not the machine has them; their open works."""
+        driver = ("serinfo:1.0 driver revision:\n"
+                  "0: uart:16550A port:000003F8 irq:4 tx:0 rx:0\n"
+                  "1: uart:unknown port:000002F8 irq:3\n")
+        ports = ["ttyS0", "ttyS1", "tty1"]
+        self.assertEqual(self.console_of("console=ttyS0,115200n8", ports, driver), "ttyS0")
+        self.assertEqual(self.console_of("console=ttyS1,115200n8", ports, driver), "tty1")
+        self.assertEqual(self.console_of("console=ttyS2,115200n8", ports + ["ttyS2"], driver), "tty1", "not listed")
+        self.assertEqual(self.console_of("console=ttyS1", ports, driver + "11: uart:16550A port:000002E8 irq:3\n"),
+                         "tty1", "port 11's line is not port 1's")
+        self.assertEqual(self.console_of("console=ttyS1", ports), "ttyS1", "no list to read: the open decides")
 
     def test_a_flow_that_stops_leaves_a_shell(self):
         done, log = self.launch(flow_exit=1)
