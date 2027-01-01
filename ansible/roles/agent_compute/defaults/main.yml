@@ -34,6 +34,9 @@ agent_compute_apt:
   # Base
   - acl # lets Ansible become the unprivileged users
   - age
+  - dosfstools # with e2fsprogs and fdisk: the on-site stick's layout test (#1236)
+  - e2fsprogs
+  - fdisk
   - git
   - make
   - python3-venv

@@ -55,6 +55,9 @@ validation_guest_packages:
   - age
   - ca-certificates
   - curl
+  - dosfstools # with e2fsprogs and fdisk: the on-site stick's layout test (#1236)
+  - e2fsprogs
+  - fdisk
   - file
   - git
   - jq
