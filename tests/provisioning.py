@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Network boot (#1107), offline: what the menu may start, what the server serves, and how a release is published.
 
-- The menu: no entry starts alone, no automated installation, the default entry leaves the machine as it is.
+- The menu: no entry starts alone, no automated installation, the default entry only reads the machine.
 - iPXE's first script returns to the firmware when the server does not answer.
 - The server: no DHCP anywhere in the role, HTTP serves only the named boot files, the firewall admits the LAN only, the
   catalogue's key only reads its bucket and appears in no served file.
@@ -11,18 +11,21 @@
 Nothing here reaches a host or a network.
 """
 import hashlib
+import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import jinja2
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "tests/fixtures"))
 import reaper  # noqa: E402
 
@@ -45,10 +48,13 @@ def test_menu():
     menu = code(render("boot.ipxe.j2"))
     assert menu.startswith("#!ipxe\n")
     (choose,) = re.findall(r"^choose .*$", menu, re.M)
-    assert "--default local" in choose and "--timeout" not in choose, choose
+    assert "--default discovery" in choose and "--timeout" not in choose, choose
     assert "proxmox-start-auto-installer" not in menu and "answer" not in menu.lower()
     labels, items = set(re.findall(r"^:(\w+)$", menu, re.M)), re.findall(r"^item (?!--gap)(\w+)", menu, re.M)
-    assert items[0] == "local" and set(items) <= labels, (items, labels)
+    assert items[0] == "discovery" and set(items) <= labels, (items, labels)
+    (live,) = re.findall(r"^kernel \$\{live\}/vmlinuz (.*?) \|\|", menu, re.M)
+    assert "fetch=${live}/filesystem.squashfs" in live and "hooks=http://192.0.2.57/discovery/hook" in live, "whole in memory, our hook"
+    assert not re.search(r"\b(persistence|swap|findiso|toram|live-media)\b", live), "nothing that looks at a local disk"
     assert re.search(r"^:local\nexit 1$", menu, re.M)
     assert set(re.findall(r"goto (\w+)", menu)) <= labels
     for name in ("vmlinuz", "initrd.img", "pve.iso proxmox.iso"):
@@ -59,14 +65,18 @@ def test_menu():
 
 
 def test_server():
-    role = "\n".join(p.read_text() for p in sorted(ROLE.rglob("*")) if p.is_file())
+    role = "\n".join(p.read_text() for p in sorted(ROLE.rglob("*")) if p.is_file() and p.suffix != ".pyc")
     assert not re.search(r"dnsmasq|isc-dhcp|kea|dport[^\n]*\b67\b", role), "no DHCP server here"
     firewall = code(render("firewall.nft.j2"))
     assert "policy drop" in firewall
     assert all("ip saddr 192.168.0.0/24" in line for line in firewall.splitlines() if "dport" in line)
     nginx = code(render("nginx.conf.j2"))
-    (allowed,) = re.findall(r"location ~ (\S+) \{", nginx)
+    (files, allowed) = re.findall(r"location ~ (\S+) \{", nginx)
+    assert re.search(files, "/discovery/hook") and not re.search(files, "/discovery/other")
+    assert nginx.count("limit_except GET { deny all; }") == 3 and nginx.count("limit_except POST { deny all; }") == 1
+    assert "client_max_body_size 1m;" in nginx
     for path, served in (("/catalog/proxmox-ve/9.3-1/pve.iso", True), ("/catalog/proxmox-ve/9.3-1/vmlinuz", True),
+                         ("/catalog/debian-live/13.8.0/filesystem.squashfs", True), ("/catalog/debian-live/13.8.0/release.json", False),
                          ("/catalog/proxmox-ve/9.3-1/answer.toml", False), ("/catalog/proxmox-ve/../x/pve.iso", False),
                          ("/catalog/proxmox-ve/9.3-1/release.json", False)):
         assert bool(re.search(allowed, path)) == served, path
@@ -155,6 +165,32 @@ def test_publish():
         assert done.returncode == 3 and (objects / "vmlinuz").read_bytes() == b"kernel" and not order, done.stderr
 
 
+def test_discovery():
+    """The receiver keeps well-formed observations only, each once, never replaces one, and stops when full."""
+    spec = importlib.util.spec_from_file_location("receiver", ROLE / "files/provisioning-receiver.py")
+    receiver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(receiver)
+    schema = json.loads((ROOT / "tools/doku_proxmox_bootstrap/src/doku_proxmox_bootstrap/schemas/hardware-observation-1.schema.json").read_text())
+    assert receiver.SCHEMA == schema["properties"]["schema"]["const"]
+    now = time.gmtime(0)
+    with tempfile.TemporaryDirectory() as tmp:
+        box = Path(tmp)
+        good = json.dumps({"schema": receiver.SCHEMA, "disks": []}).encode()
+        for bad in (b"", b"{", b"[]", b'{"schema": "other/1"}', b"[" * 100000):
+            assert receiver.store(box, bad, now)[0] == 400, bad[:20]
+        assert not list(box.iterdir())
+        code_, digest = receiver.store(box, good, now)
+        assert code_ == 201 and [p.name for p in box.iterdir()] == [f"19700101T000000Z-{digest}.json"]
+        assert receiver.store(box, good, time.gmtime(99)) == (200, digest) and len(list(box.iterdir())) == 1
+        receiver.KEEP = 1
+        assert receiver.store(box, good + b" ", now)[0] == 507 and len(list(box.iterdir())) == 1
+    hook = code(render("discovery-hook.sh.j2"))
+    assert not re.search(r"\b(mount|mkfs|dd|wipefs|sfdisk|sgdisk|parted|vgchange)\b", hook), "it touches no disk"
+    subprocess.run(["sh", "-n"], input=hook, text=True, check=True)
+    for name in ("send.py", "provisioning-receiver.py"):
+        compile((ROLE / "files" / name).read_text(), name, "exec")
+
+
 def test_make_targets():
     for target, variable in (("provisioning-plan", "PROVISIONING_ALLOCATION_REVIEWED"), ("provisioning-apply", "PROVISIONING_APPLY_APPROVED"),
                              ("provisioning-configure", "PROVISIONING_CONFIGURE_APPROVED"),
@@ -165,7 +201,7 @@ def test_make_targets():
 
 
 if __name__ == "__main__":
-    for test in (test_menu, test_server, test_publish, test_make_targets):
+    for test in (test_menu, test_server, test_discovery, test_publish, test_make_targets):
         test()
         print(f"ok {test.__name__}")
     print("provisioning: all checks passed")

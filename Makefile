@@ -1273,8 +1273,10 @@ PROVISIONING_DIR := terraform/stacks/provisioning
 PROVISIONING_PLAN := provisioning.tfplan
 # The official release prepared by doku_proxmox_bootstrap's release stage (guide), with its SHA256SUMS and release.json.
 PROVISIONING_RELEASE_DIR ?= .local/proxmox-install/pxe/release
+PROVISIONING_LIVE_DIR ?= .local/proxmox-install/pxe/live
+PROVISIONING_LIVE_ISO ?= .local/proxmox-install/iso/debian-live-13.8.0-amd64-standard.iso
 
-.PHONY: provisioning-check provisioning-plan provisioning-apply provisioning-hostkeys provisioning-configure provisioning-publish provisioning-status
+.PHONY: provisioning-check provisioning-plan provisioning-apply provisioning-hostkeys provisioning-configure provisioning-live-release provisioning-publish provisioning-status provisioning-observations
 
 provisioning-check:
 	@set -euo pipefail; $(call TOFU_CHECK_CACHE,provisioning); d="$(DEPLOY_RUNNER_CHECK_DATA)/provisioning"; mkdir -p "$$d"; \
@@ -1323,10 +1325,22 @@ provisioning-configure:
 provisioning-publish:
 	@test "$(PROVISIONING_PUBLISH_APPROVED)" = yes || (echo "Approve publishing the boot files to the catalogue with PROVISIONING_PUBLISH_APPROVED=yes" >&2; exit 1)
 	@scripts/provisioning-publish.sh "$(PROVISIONING_RELEASE_DIR)"
+	@scripts/provisioning-publish.sh "$(PROVISIONING_LIVE_DIR)"
 
-# Read-only: what a machine would fetch, over TFTP and HTTP, and that the checksums are those of the local release.
+# The discovery's live system out of the pinned Debian image, for the network; reads and writes .local/ only.
+provisioning-live-release:
+	@PYTHON=$(VENV)/bin/python scripts/provisioning-live-release.sh "$(PROVISIONING_LIVE_ISO)" "$(PROVISIONING_LIVE_DIR)"
+
+# Read-only: what a machine would fetch, over TFTP and HTTP, and that the checksums are those of the local releases.
 provisioning-status:
-	@$(VENV)/bin/python scripts/provisioning-status.py --full "$$($(TOFU) -chdir=$(PROVISIONING_DIR) output -json addresses | jq -r '.[]')" "$(PROVISIONING_RELEASE_DIR)"
+	@address="$$($(TOFU) -chdir=$(PROVISIONING_DIR) output -json addresses | jq -r '.[]')"; \
+	$(VENV)/bin/python scripts/provisioning-status.py --full "$$address" "$(PROVISIONING_RELEASE_DIR)" && \
+	$(VENV)/bin/python scripts/provisioning-status.py --full --variable live "$$address" "$(PROVISIONING_LIVE_DIR)"
+
+# The observations machines sent in discovery, to .local/ (private), each checked. Claims from the LAN, not facts.
+provisioning-observations:
+	@PYTHON=$(VENV)/bin/python scripts/provisioning-observations.sh \
+	  "debian@$$($(TOFU) -chdir=$(PROVISIONING_DIR) output -json addresses | jq -r '.[]')" .local/proxmox-install/observations
 
 # Approval of a runner plan happens here, over SSH, never in a Forgejo job (whose logs are public and whose
 # code any branch can change). Review shows the saved plan from the runner itself; approve writes the

@@ -3,16 +3,27 @@
 # last confirmation. No automated installation here. The menu waits for a person: no entry starts alone, so that a
 # machine whose old disk must not start on this network stays here.
 set catalog http://{{ provisioning_address }}/catalog/proxmox-ve/{{ provisioning_proxmox_release }}
+set live http://{{ provisioning_address }}/catalog/debian-live/{{ provisioning_live_release }}
 set params ro ramdisk_size=16777216 rw quiet
 
 :menu
-menu DokuLab network boot   ${manufacturer} ${product}   ${net0/mac}   ${net0/ip}
+menu DokuLab network boot   ${manufacturer} ${product}   ${netX/mac}   ${netX/ip}
 item --gap Nothing starts by itself. Nothing is erased from this menu.
+item discovery Hardware discovery: reads this machine, writes nothing
 item local     Leave: back to the firmware, which may start this machine's own disk
 item graphical Proxmox VE {{ provisioning_proxmox_release }}: official installer, graphical
 item text      Proxmox VE {{ provisioning_proxmox_release }}: official installer, text
+item restart   Restart
 item off       Power off
-choose --default local target && goto ${target} || goto menu
+choose --default discovery target && goto ${target} || goto menu
+
+# The stock Debian live system, whole in memory (fetch=): it does not look at the local disks for itself.
+:discovery
+echo Loading the discovery system (1.4 GB)
+imgfree
+kernel ${live}/vmlinuz boot=live components ip=dhcp BOOTIF=01-${netX/mac:hexhyp} fetch=${live}/filesystem.squashfs hooks=http://{{ provisioning_address }}/discovery/hook noeject initrd=initrd.img || goto failed
+initrd ${live}/initrd.img || goto failed
+boot || goto failed
 
 :graphical
 set mode splash=silent
@@ -31,9 +42,12 @@ boot || goto failed
 
 :failed
 imgfree
-echo The installer could not be loaded (is Garage up?). Nothing was changed.
+echo It could not be loaded (is Garage up?). Nothing was changed.
 prompt Press a key for the menu
 goto menu
+
+:restart
+reboot || goto menu
 
 :off
 poweroff || goto menu

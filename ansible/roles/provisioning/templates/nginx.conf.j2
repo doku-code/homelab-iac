@@ -9,11 +9,18 @@ server {
     default_type application/octet-stream;
     add_header Cache-Control "no-store";
 
-    if ($request_method !~ ^(GET|HEAD)$) { return 405; }
 
-    location = /boot.ipxe { default_type text/plain; }
+    location = /boot.ipxe { limit_except GET { deny all; } default_type text/plain; }
+    location ~ ^/discovery/(hook|collector\.py|send\.py)$ { limit_except GET { deny all; } default_type text/plain; }
+    # The one thing a machine may send: its hardware observation, 1 MiB at most, kept for a person (no reading back).
+    location = /observations {
+        limit_except POST { deny all; }
+        client_max_body_size 1m;
+        proxy_pass http://127.0.0.1:{{ provisioning_receiver_port }};
+    }
     location = /health { default_type text/plain; return 200 "ok\n"; }
-    location ~ ^/catalog/proxmox-ve/[0-9.]+-[0-9]+/(vmlinuz|initrd\.img|pve\.iso|SHA256SUMS)$ {
+    location ~ ^/catalog/(proxmox-ve/[0-9.]+-[0-9]+/(pve\.iso|vmlinuz|initrd\.img|SHA256SUMS)|debian-live/[0-9.]+/(filesystem\.squashfs|vmlinuz|initrd\.img|SHA256SUMS))$ {
+        limit_except GET { deny all; }
         rewrite ^/catalog(/.*)$ $1 break;
         proxy_pass http://127.0.0.1:{{ provisioning_catalog_port }};
         proxy_max_temp_file_size 0;   # the image is streamed, never written to this VM's disk

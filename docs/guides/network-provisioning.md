@@ -87,6 +87,21 @@ Changing pfSense is the operator's decision, each time.
   without the cable: the old system must not start. If it does, disconnect the disk for the first test. In the menu, do
   not choose **Leave**.
 
+## Hardware discovery
+
+The menu's first entry loads the stock Debian live system whole into memory (at least 4 GB), runs the project's collector
+and sends the observation to the VM. It writes to no disk. The console shows `DISCOVERY SENT` and a digest.
+
+```sh
+make provisioning-live-release        # once per Debian release, before publishing
+make provisioning-observations        # brings them to .local/ and checks each one
+```
+
+An observation is a claim: anyone on the LAN can send one, and nothing acts on it by itself. Compare its identity with
+the machine's label, then copy it to `.local/proxmox-install/<device>/observation.json`. From there the existing steps
+apply: the NetBox plan (`make netbox-repurpose`, shown before it is applied) and the installation plan. The VM keeps at
+most 200 and never replaces one.
+
 ## When a part is down
 
 | Down | Effect |

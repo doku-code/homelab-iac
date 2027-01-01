@@ -5,7 +5,6 @@ The iPXE loader and its first script over TFTP, the menu over HTTP, and the size
 files are read whole and compared with the local release's SHA256SUMS. Exit 0 when everything a boot needs is served."""
 import argparse
 import hashlib
-import json
 import re
 import socket
 import struct
@@ -37,30 +36,34 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("server")
     parser.add_argument("release", type=Path, help="the local prepared release")
-    parser.add_argument("--full", action="store_true", help="read the image files whole and compare their SHA-256")
+    parser.add_argument("--variable", default="catalog", choices=("catalog", "live"), help="the menu's variable naming the catalogue")
+    parser.add_argument("--full",action="store_true", help="read the image files whole and compare their SHA-256")
     args = parser.parse_args(argv)
-    record = json.loads((args.release / "release.json").read_text())
+    wanted = {}
+    for line in (args.release / "SHA256SUMS").read_text().splitlines():
+        digest, name = line.split("  ", 1)
+        if "/" not in name:  # the loaders beside the installer are not served
+            wanted[name] = {"sha256": digest, "bytes": (args.release / name).stat().st_size}
     bad = []
 
     def say(ok, text):
         print(("ok      " if ok else "FAILED  ") + text)
         if not ok:
             bad.append(text)
-    for name, wanted in (("snponly.efi", b"MZ"), ("ipxe.efi", b"MZ"), ("autoexec.ipxe", b"#!ipxe")):
+    for name, magic in (("snponly.efi", b"MZ"), ("ipxe.efi", b"MZ"), ("autoexec.ipxe", b"#!ipxe")):
         try:
             data = tftp(args.server, name)
-            say(data.startswith(wanted), f"tftp {name}: {len(data)} bytes")
+            say(data.startswith(magic),f"tftp {name}: {len(data)} bytes")
         except OSError as error:
             say(False, f"tftp {name}: {error}")
     try:
         menu = urllib.request.urlopen(f"http://{args.server}/boot.ipxe", timeout=10).read().decode()
         say(menu.startswith("#!ipxe"), f"http boot.ipxe: {len(menu)} bytes")
-        catalog = re.search(r"^set catalog (\S+)$", menu, re.M).group(1)
+        catalog = re.search(rf"^set {args.variable} (\S+)$", menu, re.M).group(1)
     except (OSError, AttributeError) as error:
         say(False, f"http boot.ipxe: {error}")
         return 1
-    for name in ("vmlinuz", "initrd.img", "pve.iso"):
-        want = record["files"][name]
+    for name, want in wanted.items():
         request = urllib.request.Request(f"{catalog}/{name}", method="GET" if args.full else "HEAD")
         try:
             with urllib.request.urlopen(request, timeout=60) as answer:

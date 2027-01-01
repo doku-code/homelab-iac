@@ -27,3 +27,10 @@ provisioning_catalog_port: 8081
 
 # What the menu offers: a release published by `make provisioning-publish` (catalogue path proxmox-ve/<release>).
 provisioning_proxmox_release: "9.3-1"
+
+# Hardware discovery: the pinned stock Debian live system (services/proxmox-install/settings.yaml, live), whole in memory,
+# and the collector of tools/doku_proxmox_bootstrap. What a machine sends is untrusted and waits for a person.
+provisioning_live_release: "13.8.0"
+provisioning_collector: "{{ playbook_dir }}/../../tools/doku_proxmox_bootstrap/src/doku_proxmox_bootstrap/collector.py"
+provisioning_receiver_port: 8082
+provisioning_observations: /var/lib/provisioning-observations

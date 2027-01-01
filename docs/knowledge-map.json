@@ -8203,6 +8203,7 @@
         "Publish a Proxmox VE release",
         "DHCP: one machine at a time",
         "The machine",
+        "Hardware discovery",
         "When a part is down",
         "Later"
       ],
