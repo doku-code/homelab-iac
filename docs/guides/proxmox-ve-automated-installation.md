@@ -371,6 +371,8 @@ one file per fact, each recorded with its exit status. It configures one thing: 
 fails (#1107, review 2, decision 3); the console and the web interface keep the password. It joins nothing and sends
 nothing: the post-installation verification and the Ansible handoff read it over SSH (later steps).
 
+Its last step writes the report onto the provisioning stick, when exactly one is attached (#1236, comments 5488 and 5493): a whole disk that is removable or on USB, with one partition labelled PROVBOOT and one PROVDATA, whose PROVDATA holds the stick's manifest (`stick.json`, contract `doku.provisioning-stick/1`). PROVDATA is mounted `nosuid,nodev,noexec,nosymfollow` for the write only; the report goes to `results/<host>-<time>.json` (`doku.first-boot-report/1`), created exclusively (an existing file is never overwritten). It runs once (its log, `/root/doku-install-report/stick`, marks it), each command bounded to 20 s, and every error is logged and ignored: it can neither fail nor hold up the first boot. Two such disks: none is used; none: nothing changes. Nothing on the stick is executed, and only its manifest is read. The file is a claim, not a proof: the controller compares it with what the verification reads over SSH and never marks a host installed from it alone.
+
 ## The single stick (#1236, to be proven on a VM)
 
 One USB stick for discovery and the installation, instead of a live stick and a host-specific installer ISO (the

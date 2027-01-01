@@ -9732,7 +9732,7 @@
     {
       "id": "GUIDE-provisioning-data-contracts",
       "title": "Provisioning data contracts",
-      "summary": "The provisioning documents (observation, host intent, input, plan, envelope, installation result): ids, producers, consumers, schemas, compatibility policy, how to change one.",
+      "summary": "The provisioning documents (observation, host intent, input, plan, envelope, installation result, first-boot report): ids, producers, consumers, schemas, compatibility policy, how to change one.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [],

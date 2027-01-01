@@ -51,6 +51,11 @@ Stages, each a separate command (`python -m doku_proxmox_bootstrap <stage> --set
   reconciliation reads it. `tests/fixtures/installation-result.json` is what the producer makes of the synthetic plan
   and `tests/fixtures/installed-system.json`, kept current by a test.
 
+- the first-boot report from the stick: `first-boot.sh` writes its report onto the one provisioning stick attached as
+  `doku.first-boot-report/1` (`results/<host>-<time>.json`); `installation_result.read_report` reads it in the shape
+  `build` takes, and `installation_result.claim_check` compares it with what the verification reads over SSH: a claim,
+  never a proof. `tests/fixtures/first-boot-report.json` is what the script writes from the installed-system fixture.
+
 - `live`: the live-stick discovery route proven on a VM (#1107 step 3): the scripts that prepare an old Proxmox VE
   disk and the collector's stick, the operator's lines at the live console (`OPERATOR`), the serial-console dialogue
   (GRUB's command line, then the shell) over any byte transport, and the verdicts read from its transcript. The site's

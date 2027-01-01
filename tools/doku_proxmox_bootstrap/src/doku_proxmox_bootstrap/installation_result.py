@@ -146,6 +146,31 @@ def report_of(observed):
             "pveversion": observed["report_pveversion"]}
 
 
+FIRST_BOOT_REPORT = "doku.first-boot-report/1"
+REPORT_ENTRIES = ("status", "done", "cluster", "host-keys", "hostname", "pveversion")
+
+
+def read_report(document):
+    """A doku.first-boot-report/1, as first boot wrote it onto the provisioning stick (#1236, comment 5493), in the
+    shape build() and report_of() use {file name: text}. A claim, not a proof: anyone holding the stick can write one;
+    nothing is marked installed from it alone (claim_check compares it with what SSH shows)."""
+    contracts.check(document, FIRST_BOOT_REPORT, "the first-boot report from the stick")
+    return {name: document[name] for name in REPORT_ENTRIES}
+
+
+def claim_check(claimed, observed, pinned_key):
+    """stick.report_agrees: the report the stick carries (read_report) is the one the verification read over SSH, entry
+    by entry, and it lists the key SSH presented (pinned before the connection). An additional check beside
+    REQUIRED_CHECKS, never one of them and never a reason to skip one."""
+    seen = report_of(observed)
+    differs = [name for name in REPORT_ENTRIES if claimed.get(name) != seen.get(name)]
+    listed = validation.fingerprint(pinned_key) in {k["fingerprint"] for k in host_keys(claimed.get("host-keys"))}
+    return validation.check(not differs and listed,
+                            ("the stick's report agrees with the installed system's" if not differs else
+                             f"the stick's report differs in {', '.join(differs)}")
+                            + ("; it lists the pinned key" if listed else "; it does NOT list the pinned key"))
+
+
 def detail_text(value):
     """A check's detail as the result carries it: one printable line (text from the installed system can hold control
     characters or be long), at most DETAIL_MAX characters, never empty."""

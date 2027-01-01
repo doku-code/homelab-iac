@@ -1,0 +1,9 @@
+{
+ "cluster": "standalone\n",
+ "done": "2026-12-31T12:30:00Z\n",
+ "host-keys": "256 SHA256:9arUHHjToUVVPtOD1sWotmAO8EFJFDBknnvLiSHGSEM root@syn-pve-01 (ED25519)\n",
+ "hostname": "syn-pve-01.example.test\n",
+ "pveversion": "proxmox-ve: 9.3.1 (running kernel: 6.17.2-1-pve)\npve-manager: 9.3.1 (running version: 9.3.1/0000000000000000)\n",
+ "schema": "doku.first-boot-report/1",
+ "status": "hostname 0\npveversion 0\ndisks 0\naddresses 0\nhost-keys 0\nroot-login 0\n"
+}

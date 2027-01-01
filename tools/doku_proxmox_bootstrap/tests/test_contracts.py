@@ -32,6 +32,7 @@ FIXTURE_OF = {
     "doku.deployment-plan/1": "deployment-plan.json",
     "doku.installation-result/1": "installation-result.json",
     "doku.authorization-envelope/1": "authorization-envelope.json",
+    "doku.first-boot-report/1": "first-boot-report.json",
 }
 # Synthetic only: documentation and loopback addresses, locally administered MACs, reserved domain names.
 SYNTHETIC_NETS = [ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "127.0.0.0/8")]
@@ -387,6 +388,76 @@ class InstallationResult(unittest.TestCase):
                                             "2026-12-31T13:00:00Z"), lines)
         self.assertIn("syn-pve-01.example.test, 192.0.2.10/24, Proxmox VE 9.3-1 (proxmox-ve 9.3.1), standalone", lines[1])
         self.assertTrue(lines[2].endswith("1 host key(s); every check passed"), lines)
+
+
+def produced_report():
+    """What first-boot.sh's step 4 writes onto a stick from the installed-system fixture's first-boot report: the
+    script's own step, run with the stand-ins of test_first_boot_stick."""
+    import shutil
+    import tempfile
+    from test_first_boot_stick import World
+    base = tempfile.mkdtemp(prefix="doku-contract-report-")
+    try:
+        world = World(base)
+        data = world.stick()
+        world.reports(installation_result.report_of(INSTALLED["observed"]))
+        code, out, _ = world.run_step()
+        (path,) = list((data / "results").iterdir())
+        return json.loads(path.read_text())
+    finally:
+        shutil.rmtree(base)
+
+
+class FirstBootReport(unittest.TestCase):
+    """doku.first-boot-report/1 (#1236, comment 5493): produced by first-boot.sh onto the stick, read by
+    installation_result.read_report; a claim the verification over SSH is compared with, never a proof."""
+    def test_the_committed_fixture_is_what_the_producer_makes(self):
+        made = text(produced_report())
+        if os.environ.get(WRITE_ENV) == "1":
+            (FIXTURES / "first-boot-report.json").write_text(made)
+        self.assertEqual((FIXTURES / "first-boot-report.json").read_text(), made,
+                         f"regenerate with {WRITE_ENV}=1 and review the difference")
+
+    def test_the_six_entries_only(self):
+        found = contracts.schema(installation_result.FIRST_BOOT_REPORT)
+        self.assertEqual(sorted(found["properties"]), sorted(["schema", *installation_result.REPORT_ENTRIES]))
+        self.assertEqual(sorted(found["required"]), sorted(found["properties"]))
+        self.assertEqual(tuple(installation_result.REPORT_ENTRIES), tuple(installation_result.report_of(INSTALLED["observed"])))
+        self.assertIn("A claim, not a proof", found["description"])
+        document = json.loads((FIXTURES / "first-boot-report.json").read_text())
+        for change, words in (({"serial": "SYN-SYS-0001"}, "unknown key serial"), ({"done": None}, "$.done: must be")):
+            with self.subTest(words):
+                with self.assertRaises(Refused) as caught:
+                    installation_result.read_report({**document, **change})
+                self.assertIn(words, str(caught.exception))
+        missing = dict(document)
+        del missing["host-keys"]
+        with self.assertRaisesRegex(Refused, "host-keys is missing"):
+            installation_result.read_report(missing)
+
+    def test_the_consumer_reads_what_the_verification_reads(self):
+        """read_report gives what report_of gives for the same installed system, and build() makes the same result."""
+        claimed = installation_result.read_report(json.loads((FIXTURES / "first-boot-report.json").read_text()))
+        self.assertEqual(claimed, installation_result.report_of(INSTALLED["observed"]))
+        document, observed = fixture_input(), INSTALLED["observed"]
+        checks = installation_result.verification(document, observed, INSTALLED["pinned_host_key"])
+        self.assertEqual(installation_result.build(fixture_plan(), document, claimed, checks, verified=VERIFIED),
+                         fixture_result())
+
+    def test_a_claim_compared_never_trusted(self):
+        claimed = installation_result.read_report(json.loads((FIXTURES / "first-boot-report.json").read_text()))
+        observed, key = INSTALLED["observed"], INSTALLED["pinned_host_key"]
+        self.assertTrue(installation_result.claim_check(claimed, observed, key)["ok"])
+        other = {**claimed, "hostname": "syn-pve-02.example.test\n"}
+        found = installation_result.claim_check(other, observed, key)
+        self.assertEqual((found["ok"], found["detail"]), (False, "the stick's report differs in hostname; it lists the "
+                                                                  "pinned key"))
+        line = "256 SHA256:" + "B" * 43 + " root@syn-pve-01 (ED25519)\n"
+        forged = {**claimed, "host-keys": line}
+        found = installation_result.claim_check(forged, {**observed, "host_keys": line}, key)
+        self.assertFalse(found["ok"], "a report listing another key than SSH presented")
+        self.assertIn("does NOT list the pinned key", found["detail"])
+        self.assertNotIn("stick.report_agrees", installation_result.REQUIRED_CHECKS, "never one of the required checks")
 
 
 if __name__ == "__main__":
