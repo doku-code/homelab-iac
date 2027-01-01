@@ -13,4 +13,4 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-doku_proxmox_bootstrap = ["schemas/*.json", "first-boot.sh"]
+doku_proxmox_bootstrap = ["schemas/*.json", "first-boot.sh", "launch.sh"]

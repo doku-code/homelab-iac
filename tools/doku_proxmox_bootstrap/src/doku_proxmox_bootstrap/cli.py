@@ -41,8 +41,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import yaml
-
 from . import Refused, answer, collector, deployment_input, envelope, hardware, iso, observation, plan, stick, validation
 
 FIRST_BOOT = Path(__file__).resolve().parent / "first-boot.sh"
@@ -97,6 +95,7 @@ def check_live(live):
 
 
 def load_settings(path):
+    import yaml  # here only: the stick's live system has no PyYAML and reads the settings as JSON (media.py)
     return check_settings(yaml.safe_load(Path(path).read_text()))
 
 

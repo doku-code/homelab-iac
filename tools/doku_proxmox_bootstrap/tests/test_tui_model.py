@@ -293,7 +293,7 @@ class Handoff(unittest.TestCase):
             model.handoff(session, copy.deepcopy(SEEN), LATER, model.FileHandoff(out))
             self.assertEqual(stat.S_IMODE(out.stat().st_mode), 0o700)
             names = sorted(p.name for p in out.iterdir())
-            self.assertEqual(names, ["answer.toml", "input.json", "plan.json", "report.txt"])
+            self.assertEqual(names, ["answer.toml", "input.json", "observation.json", "plan.json", "report.txt"])
             for path in out.iterdir():
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600, path.name)
             self.assertEqual(json.loads((out / "plan.json").read_text())["digest"], session.confirmed)

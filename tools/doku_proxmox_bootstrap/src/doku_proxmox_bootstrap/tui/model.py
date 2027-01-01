@@ -407,11 +407,13 @@ def confirm(session, typed):
 
 @dataclasses.dataclass(frozen=True)
 class Approved:
-    """What a handoff receives: the checked derived input, its answer and plan, and the report of the session."""
+    """What a handoff receives: the checked derived input, its answer and plan, the report of the session, and the
+    fresh observation it was checked against (the stick's boot step compares its own fresh one with it, #1236)."""
     document: dict
     answer_text: str
     plan: dict
     report: str
+    observation: Optional[dict] = None
 
 
 def report(session):
@@ -448,7 +450,7 @@ def handoff(session, fresh, now, deliver: Callable[[Approved], object]):
     plan.verify(session.plan, again.plan, now)
     envelope.read(again.context.envelope, again.context.base, now)
     return deliver(Approved(document=again.derived, answer_text=again.answer_text, plan=again.plan,
-                            report=report(again)))
+                            report=report(again), observation=again.seen))
 
 
 class FileHandoff:
@@ -459,7 +461,7 @@ class FileHandoff:
     are written into a private temporary sibling, which is renamed to the directory last; clear() removes it and any
     partial sibling, and the console calls it at start and whenever a confirmation is voided."""
     PARTIAL = ".partial-"
-    FILES = ("input.json", "answer.toml", "plan.json", "report.txt")
+    FILES = ("input.json", "answer.toml", "plan.json", "report.txt", "observation.json")
 
     def __init__(self, directory):
         self.directory = Path(directory)
@@ -495,7 +497,8 @@ class FileHandoff:
             files = {"input.json": json.dumps(approved.document, indent=2, sort_keys=True) + "\n",
                      "answer.toml": approved.answer_text,
                      "plan.json": json.dumps(approved.plan, indent=2, sort_keys=True) + "\n",
-                     "report.txt": approved.report}
+                     "report.txt": approved.report,
+                     "observation.json": json.dumps(approved.observation, indent=2, sort_keys=True) + "\n"}
             for name in self.FILES:
                 write_private(staging / name, files[name].encode())
             staging.rename(self.directory)  # the last step: before it, no handoff directory exists at all

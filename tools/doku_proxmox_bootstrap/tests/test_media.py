@@ -1,0 +1,430 @@
+"""The single-media flow on the stick's live system (#1236 increment 3; the lead's decisions, comment 5488), offline.
+
+A fake live system (FakeHost) stands for the commands; three directories stand for the stick's mounted partitions.
+The console is driven by keys through app.handle, as an operator would: one change of the proposed target among the
+envelope's candidates before the confirmation (point 4). Each boot of the stick is one call of media.main.
+"""
+import copy
+import curses
+import datetime
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SRC = HERE.parent / "src"
+sys.path.insert(0, str(SRC))
+sys.path.insert(0, str(HERE))
+
+from doku_proxmox_bootstrap import Refused, envelope, media, stick  # noqa: E402
+from doku_proxmox_bootstrap.tui import app  # noqa: E402
+from test_envelope import base_plan  # noqa: E402
+from test_generator import NOW, PASSWORD, SETTINGS, hashed  # noqa: E402
+from test_tui_cli import driven  # noqa: E402
+from test_tui_model import NVME, PROFILES, SATA, SEEN, STICK, base_input  # noqa: E402
+
+CONFIRM = ["4", curses.KEY_DOWN, " ", "7", *"syn-pve-01", "\r", "h", app.ESC, "q"]  # the SATA disk instead of the NVMe
+LATER = NOW + datetime.timedelta(minutes=10)
+
+
+class FakeHost:
+    """The live system's commands: the stick sdb, its partitions and their mounts, the collector, the power."""
+
+    def __init__(self, root):
+        self.root, self.seen, self.events, self.mounted = root, copy.deepcopy(SEEN), [], []
+        self.source, self.labels = "/dev/sdb3", dict(media.LABELS)
+        self.properties = {"ID_SERIAL": STICK}
+        self.collections = 0
+
+    def source_of(self, path):
+        assert path == media.FINDISO
+        return self.source
+
+    def disk_of(self, partition):
+        return "/dev/sdb"
+
+    def partitions(self, disk):
+        assert disk == "/dev/sdb"
+        return {n: (f"/dev/sdb{n}", label) for n, label in self.labels.items()}
+
+    def udev(self, disk):
+        return dict(self.properties)
+
+    def mount(self, device, where, fstype):
+        assert where.parent == self.root and where.name in ("boot", "answer", "data"), where
+        assert (device, fstype) in (("/dev/sdb1", "vfat"), ("/dev/sdb4", "vfat"), ("/dev/sdb5", "ext4")), (device, fstype)
+        self.mounted.append((device, where.name, fstype))
+
+    def collect(self):
+        self.collections += 1
+        return copy.deepcopy(self.seen)
+
+    def sync(self):
+        self.events.append("sync")
+
+    def reboot(self):
+        self.events.append("reboot")
+
+    def poweroff(self):
+        self.events.append("poweroff")
+
+
+class Stick(unittest.TestCase):
+    """A stick image's three partitions as directories, a bundle for the synthetic machine, and its boots."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="doku-media-"))
+        self.addCleanup(shutil.rmtree, self.root)
+        self.boot, self.answer, self.data = (self.root / n for n in ("boot", "answer", "data"))
+        (self.boot / "EFI" / "debian").mkdir(parents=True)
+        self.answer.mkdir()
+        self.data.mkdir()
+        self.env = self.boot / "EFI" / "debian" / "grubenv"
+        self.env.write_bytes(stick.grubenv(False))
+        (self.data / "settings.json").write_text(json.dumps(SETTINGS))
+        self.host = FakeHost(self.root)
+        self.base = base_input()
+        self.crypt = hashed(self.base)
+
+    def bundle(self, base=None, name="syn-pve-01", created=NOW, hours=24, crypt=True):
+        base = base or self.base
+        made = envelope.build(base, PROFILES, SETTINGS, base_plan=base_plan(base), decision="#1236 comment 5488",
+                              created=created, expires=created + datetime.timedelta(hours=hours),
+                              candidates=[{"id": SATA, "approved": []}])
+        directory = self.data / "bundle" / name
+        directory.mkdir(parents=True)
+        for file, value in (("input.json", base), ("envelope.json", made), ("settings.json", SETTINGS)):
+            (directory / file).write_text(json.dumps(value))
+        if crypt:
+            (directory / media.CRYPT_FILE).write_text(hashed(base) + "\n")
+        return directory
+
+    def boot_once(self, keys=("q",), at=NOW):
+        said = []
+        code = media.main(host=self.host, clock=lambda: at, loop=driven(list(keys)), say=said.append, mounts=self.root)
+        return code, said
+
+    def handoff(self):
+        return self.data / "session" / "handoff"
+
+    def assert_never_said(self, said):
+        for line in said:
+            self.assertNotIn(self.crypt, line)
+            self.assertNotIn(PASSWORD, line)
+
+
+class Identify(Stick):
+    def test_the_stick_by_its_own_partition(self):
+        found = media.identify(self.host, self.root)
+        self.assertEqual((found.disk, found.value), ("/dev/sdb", STICK))
+        media.mount(self.host, found)
+        self.assertEqual(self.host.mounted, [("/dev/sdb1", "boot", "vfat"), ("/dev/sdb4", "answer", "vfat"),
+                                             ("/dev/sdb5", "data", "ext4")])
+        self.assertEqual(media.OPTIONS["ext4"], "nosuid,nodev,noexec")
+        self.assertTrue(media.OPTIONS["vfat"].startswith("nosuid,nodev,noexec,"))
+
+    def test_anything_else_is_refused_before_a_mount(self):
+        for change, words in ((lambda h: h.labels.update({5: "OTHER"}), "is not a provisioning stick"),
+                              (lambda h: h.labels.pop(2), "is not a provisioning stick"),
+                              (lambda h: setattr(h, "source", "/dev/sdb2"), "not on the stick's PROVLIVE"),
+                              (lambda h: setattr(h, "source", ""), "is not known"),
+                              (lambda h: setattr(h, "source", "/dev/sdb3 x"), "is not known"),
+                              (lambda h: setattr(h, "properties", {"ID_PATH": "pci-0"}), "cannot be named")):
+            host = FakeHost(self.root)
+            change(host)
+            with self.assertRaises(Refused) as caught:
+                media.main(host=host, clock=lambda: NOW, loop=driven(["q"]), say=lambda _: None, mounts=self.root)
+            self.assertIn(words, str(caught.exception))
+            self.assertEqual(host.mounted, [], words)
+
+    def test_the_package_imports_without_pyyaml(self):
+        """The live image has no PyYAML: the flow never imports it."""
+        code = ("import sys; sys.modules['yaml'] = None; sys.path.insert(0, sys.argv[1]); "
+                "import doku_proxmox_bootstrap.media, doku_proxmox_bootstrap.tui.app; print('ok')")
+        done = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(SRC)], capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, "ok"), done.stderr)
+
+
+class Universal(Stick):
+    def test_no_bundle_discovers_and_reports_only(self):
+        code, said = self.boot_once(["7", "q"])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.host.events, ["sync", "poweroff"])
+        self.assertIn(f"{media.MARK} bundles: none names this machine: review and report only", said)
+        (kept,) = list((self.data / "observations").iterdir())
+        self.assertEqual(json.loads(kept.read_text())["identity"], SEEN["identity"])
+        self.assertEqual(stat.S_IMODE(kept.stat().st_mode), 0o600)
+        (line,) = [s for s in said if s.startswith(f"{media.MARK} stick {STICK}:")]
+        self.assertIn("1 disk(s), signatures ", line)
+        self.assertIn("nothing handed off", said[-1])
+        self.assertFalse(self.handoff().exists())
+        self.assertFalse((self.answer / "answer.toml").exists())
+
+    def test_a_bundle_for_another_machine_is_not_offered(self):
+        other = copy.deepcopy(self.base)
+        other["target"]["identity"] = {"system_serial": "SYN-OTHER-0001"}
+        self.bundle(other)
+        _, said = self.boot_once(CONFIRM)
+        self.assertIn(f"{media.MARK} bundles: none names this machine: review and report only", said)
+        self.assertFalse(self.handoff().exists(), "nothing can be installed from the universal stick")
+        self.assertEqual(self.host.events[-1], "poweroff")
+
+    def test_two_bundles_for_this_machine_offer_none(self):
+        self.bundle()
+        twin = copy.deepcopy(self.base)
+        twin["host"]["hostname"] = "syn-pve-02"
+        self.bundle(twin, name="syn-pve-02")
+        _, said = self.boot_once(CONFIRM)
+        self.assertIn(f"{media.MARK} bundles: 2 name this machine: none is offered", said)
+        self.assertFalse(self.handoff().exists())
+
+    def test_a_bundle_whose_input_names_another_host_is_not_usable(self):
+        self.bundle(name="syn-pve-09")
+        _, said = self.boot_once(CONFIRM)
+        self.assertTrue(any("bundle syn-pve-09: not usable: bundle syn-pve-09: its input is for another host" in s
+                            for s in said), said)
+        self.assertFalse(self.handoff().exists())
+
+
+class Flow(Stick):
+    def test_discovery_confirmation_boot_step_installer_and_no_second_install(self):
+        directory = self.bundle()
+        # Boot 1: discovery, the bundle offered, the target changed to the SATA disk (point 4), confirmed, handed off.
+        _, said = self.boot_once(CONFIRM)
+        self.assertIn(f"{media.MARK} bundle syn-pve-01: offered", said)
+        self.assertEqual(self.host.events, ["sync", "reboot"])
+        self.assertTrue(self.handoff().is_dir())
+        self.assertEqual(sorted(p.name for p in self.handoff().iterdir()),
+                         ["answer.toml", "input.json", "observation.json", "plan.json", "report.txt"])
+        confirmed = json.loads((self.handoff() / "plan.json").read_text())
+        self.assertEqual(confirmed["bound"]["target_disks"], [{"property": "ID_SERIAL", "value": SATA}])
+        self.assertEqual(stick.flag_of(self.env.read_bytes()), None, "the console arms nothing")
+        self.assertFalse((self.answer / "answer.toml").exists())
+        # Boot 2: the boot step, everything read again; armed.
+        self.host.events.clear()
+        _, said = self.boot_once(["q"], at=LATER)
+        self.assertIn(f"{media.MARK} boot-step armed: plan {confirmed['digest']}; the machine restarts into the installer, "
+                      "once", said)
+        self.assertEqual(self.host.events, ["sync", "reboot"])
+        self.assertEqual(stick.flag_of(self.env.read_bytes()), "install")
+        written = (self.answer / "answer.toml").read_text()
+        self.assertIn(SATA, written)
+        self.assertNotIn(NVME, written.split("[disk-setup]")[1].split("\n\n")[0])
+        self.assertFalse(self.handoff().exists())
+        (used,) = list((self.data / "used").iterdir())
+        self.assertTrue(used.name.endswith(confirmed["digest"][:12]))
+        self.assertEqual(sorted(p.name for p in used.iterdir()), ["input.json", "observation.json", "plan.json", "report.txt"])
+        self.assertFalse((directory / media.CRYPT_FILE).exists(), "the used machine's crypt is removed")
+        self.assertIn(f"{media.MARK} bundle syn-pve-01: its crypt was removed", said)
+        self.assert_never_said(said)
+        for path in self.data.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(PASSWORD, path.read_text(errors="replace"), path)
+                self.assertNotIn(self.crypt, path.read_text(errors="replace"), path)
+        # The installer entry clears the flag itself (the menu); boot 3, the stick still attached: no second install.
+        self.env.write_bytes(stick.grubenv(False))
+        self.host.events.clear()
+        _, said = self.boot_once(CONFIRM, at=LATER)
+        self.assertIn(f"{media.MARK} housekeeping: an answer file left from an earlier plan was removed", said)
+        self.assertFalse((self.answer / "answer.toml").exists())
+        self.assertIn(f"{media.MARK} bundle syn-pve-01: offered (no credential left: review only)", said)
+        self.assertFalse(self.handoff().exists(), "no credential: nothing can be confirmed again")
+        self.assertEqual(self.host.events, ["sync", "poweroff"])
+
+    def test_a_flag_still_set_at_a_live_boot_is_cleared_with_the_answer(self):
+        self.env.write_bytes(stick.grubenv(True))
+        (self.answer / "answer.toml").write_text("left")
+        _, said = self.boot_once()
+        self.assertIn(f"{media.MARK} housekeeping: the one-time flag was still set at a live boot: cleared", said)
+        self.assertEqual(stick.flag_of(self.env.read_bytes()), None)
+        self.assertFalse((self.answer / "answer.toml").exists())
+
+    def test_an_unfinished_handoff_is_removed_and_never_read(self):
+        partial = self.data / "session" / "handoff.partial-x"
+        partial.mkdir(parents=True)
+        (partial / "plan.json").write_text("{}")
+        _, said = self.boot_once()
+        self.assertFalse(partial.exists())
+        self.assertIn(f"{media.MARK} housekeeping: an unfinished handoff was removed", said)
+        self.assertFalse(any("boot-step" in s for s in said))
+
+
+class Refusals(Stick):
+    """Point 12: the boot step itself refuses a stale or altered plan; nothing is armed, no disk is written, the handoff
+    is moved aside, the machine's crypt removed."""
+
+    def confirmed(self, **bundle):
+        self.directory = self.bundle(**bundle)
+        self.boot_once(CONFIRM)
+        self.assertTrue(self.handoff().is_dir())
+        self.host.events.clear()
+
+    def refused(self, at=LATER, *words):
+        _, said = self.boot_once(["q"], at=at)
+        self.assertIn(f"{media.MARK} boot-step refused: nothing was armed and no disk was written", said)
+        reasons = " | ".join(s for s in said if s.startswith(f"{media.MARK} boot-step reason: "))
+        for word in words:
+            self.assertIn(word, reasons)
+        self.assertEqual(stick.flag_of(self.env.read_bytes()), None)
+        self.assertFalse((self.answer / "answer.toml").exists())
+        self.assertFalse(self.handoff().exists())
+        (moved,) = list((self.data / "refused").iterdir())
+        self.assertFalse((moved / "answer.toml").exists(), "the refused handoff's answer file is deleted")
+        self.assertFalse((self.directory / media.CRYPT_FILE).exists(), "the refused machine's crypt is removed")
+        self.assertEqual(self.host.events[-1], "poweroff", "no restart into an installer")
+        self.assert_never_said(said)
+        return reasons
+
+    def edit(self, name, change):
+        path = self.handoff() / name
+        value = json.loads(path.read_text())
+        change(value)
+        path.write_text(json.dumps(value))
+
+    def test_an_expired_envelope(self):
+        self.confirmed(hours=1)
+        self.refused(NOW + datetime.timedelta(hours=2), "envelope: the envelope expired")
+
+    def test_a_stale_plan(self):
+        """Past the plan's own expiry (the observation's time plus plan_validity_days), the envelope expired with it."""
+        self.confirmed()
+        until = json.loads((self.handoff() / "plan.json").read_text())["valid_until"]
+        after = datetime.datetime.strptime(until, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+        reasons = self.refused(after + datetime.timedelta(minutes=1), "older than plan_validity_days")
+        self.assertIn("the envelope expired", reasons)
+
+    def test_a_clock_before_the_envelope(self):
+        self.confirmed()
+        self.refused(NOW - datetime.timedelta(hours=1), "envelope: the clock is before the envelope was made")
+
+    def test_a_plan_altered_after_the_confirmation(self):
+        self.confirmed()
+        self.edit("plan.json", lambda p: p.update(valid_until="2099-01-01T00:00:00Z"))
+        self.refused(LATER, "plan: the saved plan was altered after it was made")
+
+    def test_a_plan_replaced_with_its_digest_recomputed(self):
+        self.confirmed()
+        from doku_proxmox_bootstrap import plan as planning
+
+        def swap(p):
+            p["bound"]["target_disks"] = [{"property": "ID_SERIAL", "value": NVME}]
+            p["digest"] = planning.plan_digest(p)
+        self.edit("plan.json", swap)
+        reasons = self.refused(LATER, "plan: the plan changed since it was made")
+        self.assertIn("the handed-off plan is not the one confirmed on the console", reasons)
+
+    def test_an_input_altered_to_a_disk_outside_the_envelope(self):
+        self.confirmed()
+        self.edit("input.json", lambda d: [x.update(role="target") for x in d["disks"] if x["udev"].get("ID_SERIAL") == STICK])
+        reasons = self.refused(LATER, "the provisioning stick is the target")
+        self.assertIn("not a candidate of the envelope", reasons)
+
+    def test_an_answer_file_altered(self):
+        self.confirmed()
+        path = self.handoff() / "answer.toml"
+        path.write_text(path.read_text().replace(SATA, NVME))
+        self.refused(LATER, "the handed-off answer file is not the one this plan renders")
+
+    def test_a_report_of_another_confirmation(self):
+        self.confirmed()
+        path = self.handoff() / "report.txt"
+        path.write_text(path.read_text().replace("confirmed: ", "confirmed: " + "0" * 64 + "\nwas: "))
+        self.refused(LATER, "the handed-off plan is not the one confirmed on the console")
+
+    def test_the_hardware_changed_since_the_confirmation(self):
+        self.confirmed()
+        self.host.seen["storage"] = [d for d in self.host.seen["storage"] if d["udev"].get("ID_SERIAL") != NVME]
+        self.refused(LATER, "the storage differ from what was confirmed")
+
+    def test_a_handoff_file_that_is_a_link(self):
+        self.confirmed()
+        (self.handoff() / "plan.json").unlink()
+        (self.handoff() / "plan.json").symlink_to(self.data / "settings.json")
+        self.refused(LATER, "plan.json: not readable")
+
+    def test_a_handoff_without_its_bundle(self):
+        self.confirmed()
+        shutil.move(str(self.directory), str(self.root / "elsewhere"))
+        self.directory = self.root / "elsewhere"
+        (self.directory / media.CRYPT_FILE).unlink()
+        self.refused(LATER, "bundle 'syn-pve-01': not a bundle directory")
+
+    def test_the_crypt_of_the_observed_machine_goes_even_when_the_handoff_names_another(self):
+        self.confirmed()
+        self.edit("input.json", lambda d: d["host"].update(hostname="syn-pve-77"))
+        self.refused(LATER, "bundle 'syn-pve-77': not a bundle directory")
+
+
+class Launcher(unittest.TestCase):
+    """The launcher's check of itself and the package before any of it runs; a failure leaves a shell, never goes on."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="doku-launch-"))
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.doku, self.bin = self.dir / "doku", self.dir / "bin"
+        (self.doku / "pkg" / "doku_proxmox_bootstrap").mkdir(parents=True)
+        self.bin.mkdir()
+        shutil.copy(media.LAUNCHER, self.doku / "launch")
+        (self.doku / "pkg" / "doku_proxmox_bootstrap" / "media.py").write_text("# stand-in\n")
+        bash = shutil.which("bash")
+        # python3 stands in for the flow: it records its arguments and exits with the code asked for.
+        (self.bin / "python3").write_text(f"#!{bash}\necho \"python3 $*\" >> \"$LOG\"\nexit \"${{FLOW_EXIT:-0}}\"\n")
+        (self.bin / "python3").chmod(0o755)
+        self.sums()
+
+    def sums(self):
+        files = sorted(p for p in self.doku.rglob("*") if p.is_file() and p.name != "SHA256SUMS")
+        import hashlib
+        lines = [f"{hashlib.sha256(p.read_bytes()).hexdigest()}  ./{p.relative_to(self.doku)}" for p in files]
+        (self.doku / "SHA256SUMS").write_text("\n".join(lines) + "\n")
+
+    def launch(self, flow_exit=0):
+        env = {"PATH": f"{self.bin}:/usr/bin:/bin", "LOG": str(self.dir / "log"), "FLOW_EXIT": str(flow_exit),
+               "HOME": str(self.dir)}
+        done = subprocess.run([shutil.which("bash"), str(self.doku / "launch"), "--on-console"], capture_output=True,
+                              text=True, timeout=60, env=env, stdin=subprocess.DEVNULL)
+        log = (self.dir / "log").read_text() if (self.dir / "log").exists() else ""
+        return done, log
+
+    def test_a_checked_copy_runs_the_flow(self):
+        done, log = self.launch()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("DOKU-MEDIA launcher: 2 files checked against SHA256SUMS", done.stdout)
+        self.assertIn(f"python3 -I -B -c ", log)
+        self.assertIn(f"{self.doku}/pkg", log)
+        self.assertNotIn("a shell follows", done.stdout)
+
+    def test_each_damage_stops_before_the_flow_with_a_shell(self):
+        cases = (
+            (lambda: (self.doku / "pkg" / "doku_proxmox_bootstrap" / "media.py").write_text("# changed\n"),
+             "a file beside the launcher does not match SHA256SUMS"),
+            (lambda: (self.doku / "pkg" / "extra.py").write_text(""), "the files beside the launcher are not the ones SHA256SUMS lists"),
+            (lambda: (self.doku / "SHA256SUMS").unlink(), "SHA256SUMS is missing beside the launcher"),
+            (lambda: (self.doku / "pkg" / "link").symlink_to("/etc/hostname"), "a link beside the launcher"),
+            (lambda: (self.doku / "SHA256SUMS").write_text((self.doku / "SHA256SUMS").read_text() + "junk\n"),
+             "SHA256SUMS has a line that is not 'digest  ./path'"),
+            (lambda: (self.doku / "pkg" / "doku_proxmox_bootstrap" / "media.py").unlink(),
+             "the files beside the launcher are not the ones SHA256SUMS lists"),
+        )
+        for damage, words in cases:
+            self.setUp()
+            damage()
+            done, log = self.launch()
+            self.assertIn(f"DOKU-MEDIA launcher: {words}: nothing more is started; a shell follows", done.stdout, words)
+            self.assertEqual(log, "", f"the flow never started: {words}")
+
+    def test_a_flow_that_stops_leaves_a_shell(self):
+        done, log = self.launch(flow_exit=1)
+        self.assertIn("python3 -I -B", log)
+        self.assertIn("DOKU-MEDIA launcher: the single-media flow stopped (exit 1): nothing more is started; a shell "
+                      "follows", done.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
