@@ -9,13 +9,13 @@ tags:
 - installation
 - bare-metal
 editor: markdown
-date: '2026-12-31T00:00:00.000Z'
+date: '2027-01-01T00:00:00.000Z'
 dateCreated: '2026-12-30T00:00:00.000Z'
 ---
 
 # Proxmox VE automated installation
 
-> **ID:** GUIDE-proxmox-ve-automated-installation · **Type:** guide · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [be407813ba82](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/be407813ba822a4dd47cfb4c4b3decfded68c8a8/docs/guides/proxmox-ve-automated-installation.md) · `docs/guides/proxmox-ve-automated-installation.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-ve-automated-installation.md)
+> **ID:** GUIDE-proxmox-ve-automated-installation · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [4e36ec7f7daf](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/4e36ec7f7dafe28592a02eeaf5c67f47825b7496/docs/guides/proxmox-ve-automated-installation.md) · `docs/guides/proxmox-ve-automated-installation.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-ve-automated-installation.md)
 >
 > **Related:** [Proxmox VE 9.3: automated installation (pins and the behaviour the generator relies on)](/docs/reference/external/proxmox-ve-9-3-automated-installation) · [Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side](/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba) · [ThinkStation P340 Tiny with Intel AMT: operator procedure, phases A to M](/docs/guides/operator-procedure-p340-amt) · [Beelink mini PC (`pve-rack`, former `pve-infra`): operator procedure, phases A to M](/docs/guides/operator-procedure-pve-rack) · [Discovery and installation USB sticks: preparation on the Mac](/docs/guides/operator-media-preparation-mac)
 
@@ -374,8 +374,9 @@ is built in files, without root, in the pinned assistant container (`stick.py`):
 
 - `release` (once per Proxmox release and first-boot script; no secret):
   `python -m doku_proxmox_bootstrap release --settings S --workdir R --source-iso ISO` runs `prepare-iso --fetch-from
-  partition --on-first-boot <script> --pxe` on the official ISO, reads it back with `inspect-iso`, takes Proxmox's own
-  signed shim and GRUB from it, and writes `R/release/` with its `SHA256SUMS` and `release.json`.
+  partition --on-first-boot <script> --pxe` on the official ISO, reads it back with the container's xorriso (the mode
+  and label, the product and release, the first-boot script's digest, no answer file; `inspect-iso` cannot read a `--pxe`
+  output), takes Proxmox's own signed shim and GRUB from it, and writes `R/release/` with its `SHA256SUMS` and `release.json`.
 - `stick` (per approved plan): `... stick --settings S --input I --workdir W --release R/release --live-iso L
   --authorized-digest D [--serial-console]` passes the iso stage's gate (the saved plan, unaltered, not expired, its
   digest the authorized one) and writes `W/<target>-stick.img` (mode 0600) and its manifest: GPT with `PROVBOOT`

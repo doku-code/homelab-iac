@@ -11,13 +11,13 @@ tags:
 - usb
 - secure-boot
 editor: markdown
-date: '2026-12-31T00:00:00.000Z'
+date: '2027-01-01T00:00:00.000Z'
 dateCreated: '2026-12-31T00:00:00.000Z'
 ---
 
 # Single provisioning stick: feasibility of one USB medium for discovery and the Proxmox VE installation
 
-> **ID:** INV-single-provisioning-stick-feasibility-of-one-usb-medium-for · **Type:** investigation · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [aca1349c22ff](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/aca1349c22ff1c6f7147645b0d336b3e772619ce/docs/investigations/single-provisioning-stick-feasibility-of-one-usb-medium-for.md) · `docs/investigations/single-provisioning-stick-feasibility-of-one-usb-medium-for.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/investigations/single-provisioning-stick-feasibility-of-one-usb-medium-for.md)
+> **ID:** INV-single-provisioning-stick-feasibility-of-one-usb-medium-for · **Type:** investigation · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [4e36ec7f7daf](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/4e36ec7f7dafe28592a02eeaf5c67f47825b7496/docs/investigations/single-provisioning-stick-feasibility-of-one-usb-medium-for.md) · `docs/investigations/single-provisioning-stick-feasibility-of-one-usb-medium-for.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/investigations/single-provisioning-stick-feasibility-of-one-usb-medium-for.md)
 >
 > **Related:** [Proxmox VE 9.3: automated installation (pins and the behaviour the generator relies on)](/docs/reference/external/proxmox-ve-9-3-automated-installation) · [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation)
 
@@ -67,6 +67,22 @@ until experiment 1 passes. The obvious layout, the prepared ISO written into one
   \[verified in source\]. With `--pxe`, `--output` must be an existing directory; the ISO is written there as
   `<input stem>-auto-from-partition.iso` beside `vmlinuz` and `initrd.img` (worker, `main.rs`). `inspect-iso` prints
   `Fetch mode:    partition`, and a `Partition label:` line only for a label other than the default (worker).
+- **Limitation: the official `inspect-iso` (9.2.14) cannot read back the official `--pxe` output** \[observed: run 1 of
+  #1236, 2027-01-01, comments 5245 and 5246\]. `--pxe` removes `/boot`, but the El Torito catalogue still names its
+  boot image, now past the end of the shortened image. xorriso 1.5.6 then reports `SORRY : Read start address … larger
+  than number of readable blocks …` and exits 32. It has extracted the file all the same, yet `inspect-iso` takes any
+  non-zero exit as an error. Read with `xorriso -return_with FAILURE 32 -osirrox on -indev pve.iso -extract …`, the
+  same read exits 0 and restores `/auto-installer-mode.toml`, `/proxmox-first-boot` and `/.disk/info`; a file that
+  is not in the image still exits 5. The release stage therefore proves the image itself with that one tolerant call:
+  - the fetch mode `partition` with the default label and no HTTP setting;
+  - product `pve` and the pinned release from `/.disk/info` (the cd builder's `KEY='value'` lines, as the assistant
+    reads them);
+  - the planned first-boot script by digest;
+  - no `/answer.toml`;
+  - no SORRY in xorriso's log other than that one.
+
+  `inspect-iso` stays in use for the per-host ISO of the two-stick path, which keeps `/boot`. The offline tests fake
+  the assistant, so they could not show this.
 
 ### B. Answer from a partition
 
