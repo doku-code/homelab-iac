@@ -607,6 +607,15 @@ class Installed:
         return done.returncode, done.stdout.decode("utf-8", "replace"), done.stderr.decode("utf-8", "replace")
 
 
+def stage_detail(stderr):
+    """The report's detail of a failed stage: the stage's own refusal line (`refused: …`, the last one), never the
+    container's raw output that precedes it (run 1 of #1236 quoted the assistant's lines); the log keeps the rest."""
+    refusals = [line for line in stderr.splitlines() if line.startswith("refused: ")]
+    if refusals:
+        return observed.printable(refusals[-1].removeprefix("refused: "))[:300]
+    return "no refusal line from the stage; its output is in the log"
+
+
 class Tools:
     """The stages of doku_proxmox_bootstrap as the operator runs them (`python -m doku_proxmox_bootstrap`), in a child
     whose environment holds the session and the throw-away root password only; the negative installers through the
@@ -657,7 +666,7 @@ class Tools:
         print(done.stdout[-4000:] + done.stderr[-4000:], file=sys.stderr, end="")
         if done.returncode != 0:
             raise Failure(dv.EXIT_GUARD if done.returncode == 1 else dv.EXIT_ERROR,
-                          f"the {args[0]} stage exited {done.returncode}: {observed.printable(done.stderr.strip()[-300:])}")
+                          f"the {args[0]} stage exited {done.returncode}: {stage_detail(done.stderr)}")
         return done.stdout
 
     def stop_container(self, name):

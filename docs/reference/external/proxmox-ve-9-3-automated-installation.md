@@ -11,7 +11,7 @@ source: https://enterprise.proxmox.com/iso/SHA256SUMS ; https://git.proxmox.com/
 source_authority: official
 verified: 2026-12-30
 created: 2026-12-30
-updated: 2026-12-31
+updated: 2027-01-01
 tags: [reference, external, cli, proxmox, installation]
 related_tasks: []
 related_milestones: []
@@ -88,7 +88,7 @@ step 3). The answer file's keys and the assistant's subcommands are those of the
 |---------|---------|-------|
 | `proxmox-auto-install-assistant validate-answer /work/answer.toml` | syntax and semantic check of the answer file | in the pinned container, before `prepare-iso` |
 | `proxmox-auto-install-assistant prepare-iso <iso> --fetch-from iso --answer-file answer.toml --on-first-boot first-boot.sh --output out.iso --tmp /work` | embeds the answer file and the first-boot script | the official ISO is mounted read-only. `--tmp <dir>`: where it stages its copy of the input ISO (`<output>.tmp`) and `auto-installer-mode.toml`, by default the input ISO's directory (9.2.14's `proxmox-auto-install-assistant/src/main.rs`, read 2026-12-31): with the input read-only and no `--tmp` it fails with "Read-only file system (os error 30)" (#1107, a real run) |
-| `proxmox-auto-install-assistant prepare-iso <iso> --fetch-from partition --on-first-boot first-boot.sh --pxe --output <dir> --tmp /work` | the single stick's release (#1236): no answer in it, the answer read from the partition labelled `proxmox-ais` | `inspect-iso` prints `Fetch mode:    partition` (and `Partition label:` only for another label) |
+| `proxmox-auto-install-assistant prepare-iso <iso> --fetch-from partition --on-first-boot first-boot.sh --pxe --output <dir> --tmp /work` | the single stick's release (#1236): no answer in it, the answer read from the partition labelled `proxmox-ais` | not readable by `inspect-iso` (9.2.14 exits on xorriso's SORRY for the removed `/boot`); read with `xorriso -return_with FAILURE 32`: `auto-installer-mode.toml` `mode = "partition"`, `partition_label = "proxmox-ais"` [observed: #1236 run 1] |
 | `proxmox-auto-install-assistant inspect-iso out.iso --show-sensitive` | prints the embedded answer, secrets included | read back and compared with the planned answer; the output is deleted at once |
 | `openssl passwd -6 -salt <salt> -stdin` | SHA-512 crypt of the root password | the password on standard input only; the salt from the asset |
 
@@ -101,6 +101,7 @@ scripts/secrets.py run <the input's secret path> -- make proxmox-install-iso PRO
 
 ## Known limitations
 
+- `inspect-iso` (9.2.14) cannot read a `--pxe` output: `--pxe` removes `/boot`, the El Torito catalogue still names its boot image past the image's end, and xorriso's SORRY exit (32) fails the read although the file is extracted [observed: #1236 run 1, comments 5245 and 5246]. The single stick's release stage reads it back with xorriso itself.
 - One disk per answer file in the generator's profiles. Two exact identities can be named for a ZFS mirror, by two
   different keys (above; corrected on 2026-12-31 from "cannot be named"); the generator does not do it yet, and it is
   unproven on two disks (#1234, experiment 7). For ext4 and XFS exactly one identity key.

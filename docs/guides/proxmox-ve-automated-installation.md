@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-30
-updated: 2026-12-31
+updated: 2027-01-01
 tags: [guide, proxmox, installation, bare-metal]
 related: [REF-proxmox-ve-9-3-automated-installation, REF-proxmox-backup-server-4-2-unattended-installation-proxmox-ba, GUIDE-operator-procedure-p340-amt, GUIDE-operator-procedure-pve-rack, GUIDE-operator-media-preparation-mac]
 ---
@@ -368,8 +368,9 @@ is built in files, without root, in the pinned assistant container (`stick.py`):
 
 - `release` (once per Proxmox release and first-boot script; no secret):
   `python -m doku_proxmox_bootstrap release --settings S --workdir R --source-iso ISO` runs `prepare-iso --fetch-from
-  partition --on-first-boot <script> --pxe` on the official ISO, reads it back with `inspect-iso`, takes Proxmox's own
-  signed shim and GRUB from it, and writes `R/release/` with its `SHA256SUMS` and `release.json`.
+  partition --on-first-boot <script> --pxe` on the official ISO, reads it back with the container's xorriso (the mode
+  and label, the product and release, the first-boot script's digest, no answer file; `inspect-iso` cannot read a `--pxe`
+  output), takes Proxmox's own signed shim and GRUB from it, and writes `R/release/` with its `SHA256SUMS` and `release.json`.
 - `stick` (per approved plan): `... stick --settings S --input I --workdir W --release R/release --live-iso L
   --authorized-digest D [--serial-console]` passes the iso stage's gate (the saved plan, unaltered, not expired, its
   digest the authorized one) and writes `W/<target>-stick.img` (mode 0600) and its manifest: GPT with `PROVBOOT`

@@ -2060,6 +2060,18 @@ def test_stick_host_scripts():
                 assert code != 0 and "qm start 902" not in log, (script, at, code, log)
 
 
+def test_stage_detail():
+    """A failed stage's detail in the report is its own refusal line, not the assistant's output before it (run 1 of
+    #1236: the stop note quoted xorriso's lines with `?` for their ends)."""
+    raw = ("Error: reading /.disk/info to identify ISO: Error extracting \"/.disk/info\"\n"
+           "libburn : SORRY : Read start address 882848s larger than number of readable blocks 835840\n"
+           "refused: an earlier refusal\nrefused: the assistant failed: no release is kept\n")
+    assert pv.stage_detail(raw) == "the assistant failed: no release is kept"
+    assert pv.stage_detail("libburn : SORRY : something\nTraceback …\n") == "no refusal line from the stage; its output is in the log"
+    assert pv.stage_detail("refused: " + "x" * 400 + "\x1b[31m\n") == "x" * 300
+    assert "\x1b" not in pv.stage_detail("refused: bad \x1b[31mcolour\n")
+
+
 def test_secret_lines():
     """Each half of SECRET_LINE drops a line on its own (security review: the one test line matched both), and the
     run's password in a line drops it too; a line of interest without either stays."""
@@ -2092,7 +2104,7 @@ def main():
                  test_host_scripts_refuse, test_make_target, test_the_install_run, test_install_failures,
                  test_install_network_matches_the_root, test_install_entry_point, test_install_host_scripts, test_host_transport,
                  test_real_stage_and_installed, test_the_single_stick_run, test_single_stick_failures,
-                 test_stick_host_scripts, test_secret_lines, test_single_stick_entry_and_target,
+                 test_stick_host_scripts, test_secret_lines, test_stage_detail, test_single_stick_entry_and_target,
                  test_ppm_to_png):
         test()
         print(f"ok {test.__name__}")

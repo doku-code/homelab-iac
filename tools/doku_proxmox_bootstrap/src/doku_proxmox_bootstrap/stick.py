@@ -32,6 +32,7 @@ import os
 import re
 import shutil
 import tempfile
+import tomllib
 from pathlib import Path
 
 from . import Refused, __version__
@@ -170,24 +171,85 @@ def pinned_stem(settings):
     return f"proxmox-ve_{settings['iso']['release']}"
 
 
+# What the release stage reads back from the prepared pve.iso, with the container's xorriso: the official inspect-iso
+# cannot read the --pxe output (run 1 of #1236, comments 5245 and 5246): --pxe removes /boot, the El Torito catalogue
+# still names its boot image past the shortened image's end, xorriso reports that as SORRY and exits 32, inspect-iso
+# fails. Read at the threshold FAILURE, the known SORRY passes and a missing or unreadable file does not (exit 5).
+READBACK = {"/auto-installer-mode.toml": "auto-installer-mode.toml", "/proxmox-first-boot": "proxmox-first-boot",
+            "/.disk/info": "disk-info"}
+KNOWN_SORRY = re.compile(r"libburn : SORRY : Read start address [0-9]+s larger than number of readable blocks [0-9]+")
+TOLERANT = "xorriso -return_with FAILURE 32 -osirrox on -indev /work/release/pve.iso"
+# Every exit of the recipe, a failed one and a signal included, hands the run's directory back to the host user: under
+# a rootful engine a failed release left root-owned files the stage could not remove (run 1, finding 7 again).
+HAND_BACK = ("trap 'chown -R \"$HOST_IDS\" /work 2>/dev/null || true' EXIT && trap 'exit 143' TERM && trap 'exit 129' HUP "
+             "&& trap 'exit 130' INT")
+
+
 def release_script(assistant, source, stem, staging=STAGING):
-    """Once per release: the partition-mode, PXE-ready files of the pinned ISO, read back; the two Proxmox loaders
-    taken from the official ISO itself (efi.img's shim, the disk GRUB); their checksums."""
-    steps = assistant_setup(assistant, ("ca-certificates", "curl", "xorriso", "mtools")) + [
-        "mkdir -p /work/release/loaders",
+    """Once per release: the partition-mode, PXE-ready files of the pinned ISO, read back (READBACK, by the container's
+    xorriso: the mode file, the first-boot script, the disk info; whether /answer.toml is there); the two Proxmox
+    loaders taken from the official ISO itself (efi.img's shim, the disk GRUB); their checksums."""
+    extract = " ".join(f"-extract {inside} /work/readback/{name}" for inside, name in READBACK.items())
+    steps = [HAND_BACK] + assistant_setup(assistant, ("ca-certificates", "curl", "xorriso", "mtools")) + [
+        "mkdir -p /work/release/loaders /work/readback",
         f"proxmox-auto-install-assistant prepare-iso {source} --fetch-from partition --on-first-boot /work/first-boot.sh "
         f"--pxe --output /work/release --tmp {staging}",
         f"mv /work/release/{stem}-auto-from-partition.iso /work/release/pve.iso",
-        "proxmox-auto-install-assistant inspect-iso /work/release/pve.iso > /work/inspected.txt",
+        f"{TOLERANT} {extract} 2> /work/readback/xorriso.log",
+        f"if {TOLERANT} -extract /answer.toml /work/readback/answer.toml 2>/dev/null; then echo present; else echo absent; fi "
+        "> /work/readback/answer",
         f"xorriso -osirrox on -indev {source} -extract /efi.img /work/efi.img "
         "-extract /boot/grubx64.efi.signed /work/release/loaders/grubx64.efi 2>/dev/null",
         "mcopy -n -i /work/efi.img ::/EFI/BOOT/BOOTX64.EFI /work/release/loaders/shimx64.efi",
         "rm -f /work/efi.img",
         "chmod -R u+w /work/release",
         "cd /work/release && sha256sum " + " ".join(RELEASE_FILES) + " > SHA256SUMS",
-        'chown -R "$HOST_IDS" /work/release /work/inspected.txt',
     ]
     return " && ".join(steps)
+
+
+def disk_info(text):
+    """/.disk/info as the cd builder writes it and the assistant reads it: shell-style KEY='value' lines."""
+    found = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        found[key.strip()] = value.strip().strip("'\"")
+    return found
+
+
+def check_readback(readback, settings, first_boot):
+    """The prepared pve.iso proves itself (READBACK): fetch mode partition with the default label and no HTTP
+    setting, the pinned product and release, the planned first-boot script by digest, no answer file; xorriso's log
+    holds no SORRY but the known one (anything worse already fails the read)."""
+    readback = Path(readback)
+    try:
+        log = (readback / "xorriso.log").read_text(errors="replace")
+        mode_text = (readback / "auto-installer-mode.toml").read_text()
+        info = disk_info((readback / "disk-info").read_text(errors="replace"))
+        script = (readback / "proxmox-first-boot").read_bytes()
+        answer = (readback / "answer").read_text().strip()
+    except OSError:
+        raise Refused("the prepared ISO was not read back in full: no release is kept") from None
+    sorry = [line.strip() for line in log.splitlines() if ": SORRY :" in line and not KNOWN_SORRY.search(line)]
+    if sorry or re.search(r": (FAILURE|FATAL|ABORT) :", log):
+        raise Refused("xorriso reported more than the known SORRY of a --pxe image while reading it back: no release is kept")
+    try:
+        mode = tomllib.loads(mode_text)
+    except tomllib.TOMLDecodeError:
+        raise Refused("auto-installer-mode.toml of the prepared ISO is not TOML: no release is kept") from None
+    if mode.get("mode") != "partition" or mode.get("partition_label", ANSWER_LABEL) != ANSWER_LABEL \
+            or set(mode) - {"mode", "partition_label", "http"} or mode.get("http", {}) != {}:
+        raise Refused("the prepared ISO's mode is not fetch mode partition with the default label: no release is kept")
+    release = f"{info.get('RELEASE')}-{info.get('ISORELEASE')}"
+    if info.get("PRODUCT") != "pve" or not info.get("PRODUCTLONG", "").startswith("Proxmox VE") or release != settings["iso"]["release"]:
+        raise Refused(f"the prepared ISO is not Proxmox VE {settings['iso']['release']} (its disk info): no release is kept")
+    if hashlib.sha256(script).hexdigest() != hashlib.sha256(first_boot).hexdigest():
+        raise Refused("the prepared ISO's first-boot script is not the planned one: no release is kept")
+    if answer != "absent" or (readback / "answer.toml").exists():
+        raise Refused("the prepared ISO holds an answer file: no release is kept")
 
 
 BUILD = "/tmp/doku-stick"  # in the container, not mounted
@@ -291,11 +353,7 @@ def build_release(settings, workdir, source_iso, first_boot, engine, run, env=No
         made = box / "release"
         if result.returncode != 0 or not all((made / f).is_file() for f in RELEASE_FILES):
             raise Refused("the assistant failed: no release is kept")
-        inspected = (box / "inspected.txt").read_text(errors="replace")
-        if not re.search(r"^Fetch mode:\s+partition\s*$", inspected, re.M) or re.search(r"^Partition label:", inspected, re.M):
-            raise Refused("inspect-iso does not show fetch mode partition with the default label: no release is kept")
-        if re.search(r"^Answer file", inspected, re.M):
-            raise Refused("the prepared ISO holds an answer file: no release is kept")
+        check_readback(box / "readback", settings, first_boot)
         files = {f: {"sha256": sha256_file(made / f), "bytes": (made / f).stat().st_size} for f in RELEASE_FILES}
         listed = {line.split(None, 1)[1].strip(): line.split()[0]
                   for line in (made / "SHA256SUMS").read_text().splitlines() if line.strip()}
@@ -310,6 +368,11 @@ def build_release(settings, workdir, source_iso, first_boot, engine, run, env=No
         final = workdir / "release"
         shutil.rmtree(final, ignore_errors=True)
         made.rename(final)
+    except Refused as refused:
+        shutil.rmtree(box, ignore_errors=True)
+        if box.exists():  # the message must not say that nothing is kept when the run's directory is still there
+            raise Refused(f"{refused}; the run's directory {box} is left: it could not be removed") from None
+        raise
     finally:
         shutil.rmtree(box, ignore_errors=True)
     return final, record
