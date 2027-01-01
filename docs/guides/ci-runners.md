@@ -15,7 +15,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # CI runners: the pool, the publication process, rebuild and capacity expansion
 
-> **ID:** GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa · **Type:** guide · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [689c70b419e2](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/689c70b419e22ebc9766e1e6d59ba852e4b19c48/docs/guides/ci-runners.md) · `docs/guides/ci-runners.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/ci-runners.md)
+> **ID:** GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa · **Type:** guide · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [812f5f453d8f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/812f5f453d8ffbd262a655e1ba19ac42ca92d4ed/docs/guides/ci-runners.md) · `docs/guides/ci-runners.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/ci-runners.md)
 >
 > **Related:** [ADR-025: CI execution architecture](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general) · [ADR-028 — Package and image publication credentials live in Phase and are used from the workstation](/docs/decisions/adr-028-package-and-image-publication-credentials-live-in-phase-and) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [forgejo-runner 13.0.0 configuration: capacity, timeouts, container options and limits, valid volumes, cache](/docs/reference/external/forgejo-runner-13-0-0-configuration-capacity-timeouts-contai) · [Forgejo 17 Actions: workflows of fork pull requests need approval](/docs/reference/external/forgejo-17-actions-workflows-of-fork-pull-requests-need-appr) · [Forgejo Actions 17: runs, jobs and tasks for CI metrics](/docs/reference/external/forgejo-actions-17-runs-jobs-and-runner-queues-for-ci-metric)
 
@@ -175,7 +175,7 @@ minutes.
    trusted label (ADR-025).
 2. **NetBox**: reserve VMID 304 and `192.168.0.34/24` for `ci-runner-02` (role CI runner). After the merge,
    `scripts/secrets.py run /netbox -- make netbox-plan` lists the range 192.168.0.33–.34 and root `ci-runner-pool`
-   as additions and nothing else; then `make netbox-apply NETBOX_APPLY_APPROVED=yes`.
+   as additions and nothing else; then `make netbox-apply NETBOX_APPLY_APPROVED=yes NETBOX_PLAN_DIGEST=<the digest it printed>`.
 3. **Registrations** (as in TASK-049: create, pipe UUID and token into Phase, never print). Name each runner record
    `<host>/<scope>`:
 

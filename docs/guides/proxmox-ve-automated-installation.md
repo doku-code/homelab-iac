@@ -15,7 +15,7 @@ dateCreated: '2026-12-30T00:00:00.000Z'
 
 # Proxmox VE automated installation
 
-> **ID:** GUIDE-proxmox-ve-automated-installation · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [c36d1b0d4899](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c36d1b0d4899137ee95956674d1bfc7213f390b4/docs/guides/proxmox-ve-automated-installation.md) · `docs/guides/proxmox-ve-automated-installation.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-ve-automated-installation.md)
+> **ID:** GUIDE-proxmox-ve-automated-installation · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [fdec88d614f7](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/fdec88d614f7f110f0b2667c48fe7d4feddecdd7/docs/guides/proxmox-ve-automated-installation.md) · `docs/guides/proxmox-ve-automated-installation.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-ve-automated-installation.md)
 >
 > **Related:** [Proxmox VE 9.3: automated installation (pins and the behaviour the generator relies on)](/docs/reference/external/proxmox-ve-9-3-automated-installation) · [Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side](/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba) · [ThinkStation P340 Tiny with Intel AMT: operator procedure, phases A to M](/docs/guides/operator-procedure-p340-amt) · [Beelink mini PC (`pve-rack`, former `pve-infra`): operator procedure, phases A to M](/docs/guides/operator-procedure-pve-rack) · [Discovery and installation USB sticks: preparation on the Mac](/docs/guides/operator-media-preparation-mac)
 
@@ -29,8 +29,8 @@ Not here yet: the resolve, secrets and reconcile stages and the input stage's de
 the first physical candidate (#1108): the former `pve-infra`, reinstalled as `pve-rack`: same machine, same NetBox
 device, 16 GiB, standalone permanently (#1099 comment 5007, #1189); its device directory is
 `.local/proxmox-install/pve-rack/` (#1148). NetBox still names the device `pve-infra`: the observation stage needs no
-NetBox name, and the device is renamed through the lifecycle (doku-netbox 0.5.0, #1104) before its deployment input is
-built, so the input's `target.name` is `pve-rack` when the later stages run. Nothing in this tooling wipes or installs a physical machine: that needs
+NetBox name, and the device is renamed through the lifecycle before its deployment input is built: `make netbox-repurpose`
+with that observation, then `make netbox-apply` with its plan (doku-netbox 0.5.0, #1104), so the input's `target.name` is `pve-rack` when the later stages run. Nothing in this tooling wipes or installs a physical machine: that needs
 the operator's confirmation on a decision work package.
 
 ## Stages

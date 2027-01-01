@@ -8,10 +8,226 @@ editor: markdown
 
 # Changelog
 
-> **Source:** doku-automation/doku-netbox-sdk · commit [9f332b17e268](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/commit/9f332b17e26884ec4400ebae2d23bf175b356bf8/CHANGELOG.md) · `CHANGELOG.md` · [on v0.2.1](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.2.1/CHANGELOG.md)
+> **Source:** doku-automation/doku-netbox-sdk · commit [98762c7648f9](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/commit/98762c7648f96b79bee9282f4e2e9ad4436a5933/CHANGELOG.md) · `CHANGELOG.md` · [on v0.5.0](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.5.0/CHANGELOG.md)
 
 All notable changes to this package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the package uses [Semantic Versioning](https://semver.org/).
+
+## \[0.5.0\] - 2026-12-31
+
+Host lifecycle (work package 1137). **Breaking:** the plan file format is `doku-netbox-plan/3` (it can hold conflicts and carries a `digest`);
+plan files made by 0.4.0 or earlier are refused and must be made again.
+
+### Changed
+- The release workflow (work package 1222) attaches the checked wheel and sdist to the repository's release for the tag, their
+  SHA-256 in the release notes, in a second job with the job's own write token and standard-library Python only
+  (`.forgejo/scripts/forgejo_release.py`; files already attached are read back and compared by SHA-256 before any write, and the
+  authenticated calls never follow a redirect); it no longer leaves the files for an upload to the package registry. Install from
+  the release URL pinned by hash; the registry keeps the versions published there.
+
+### Documentation
+- Quick start, versioning policy and supported versions in the README, and `CONTRIBUTING.md` for people (work package 1200).
+  Examples and test fixtures use documentation-range addresses and locally administered hardware addresses only.
+
+### Added
+- `doku.installation-result/1` (work package 1153, item 3): `schemas/installation-result-1.schema.json` and the contract's fixtures are
+  byte-identical copies with their SHA-256 beside them. `installation.load_installation_result` validates against the schema,
+  refuses another major version and applies the consumer rules (required checks listed once, status passed exactly when every check
+  is ok, no null fact and a host key and a first-boot fact in a passed result); `installation.reconcile_installation` and
+  `doku-netbox host installed --result FILE` plan the move of the device to `failed` for a failed result, nothing but review lines for a passed one (activation stays an explicit `host state`), or conflicts when the result does not fit the device (for a failed result a hostname that is not the device's is a review line, so the failure is still recorded); the guard of the move holds name, asset tag, serial and status. Review lines say when the device changed in NetBox after the result was verified and when NetBox holds neither serial nor system UUID.
+  The validator knows `minProperties`. The `hardware-observation-1` schema copy is the one with the `$id` base `https://doku.invalid/schemas/`.
+- Guards (work package 1153, review): an operation can carry `guard`, the facts the plan read and relied on without
+  writing them (`doku_netbox/guards.py`): an object that must still hold values (an address still assigned to the same
+  interface when it is activated; the device a hardware observation was bound to, still in its state) and the holders of
+  an identity (serial number, system UUID, hardware address, a part's serial) that must still be the ones the plan saw.
+  The guard is part of the plan and of its digest, checked in the preflight of `apply` and again just before the
+  operation writes; a message names the fact, never the value. A write landing between the last check and the write
+  remains possible. A guard ignores the ids an apply created only among the objects of its own path, is checked in the
+  preflight also for an operation that depends on a planned object, and is on every operation of a reconcile plan.
+  `plan_repurpose` guards the identity that selected the device. Hardware addresses are compared on their hex digits.
+  The lines of a plan and of a conflict carry no control character. The port review line of a lifecycle host appears
+  only when NetBox holds another primary hardware address.
+- `apply --plan FILE` needs `--digest` (the reviewed plan) or `--unreviewed`; `apply_host_plan`, `set_state` and
+  `reserve_addresses` take `expect_digest`; `host reserve|state --apply` say that the plan they write was made in the
+  same run and print what was written before a failure. Control characters in machine text are replaced in lines for
+  people; a schema keyword this version does not know and a document nested too deeply end with a message, not a traceback.
+- Fields the lifecycle owns are not written by the synchronization (work package 1153): a device entry with
+  `lifecycle: true` makes `compute_plan` leave `status`, `serial`, `asset_tag`, `local_context_data`, `primary_ip4`,
+  `primary_ip6` and `oob_ip` of the device, the `status` of its addresses and the parts recorded for it to the lifecycle
+  commands; the list is `plan.LIFECYCLE_OWNED`, applied in `Planner.ensure` and `Planner.primary`, and a difference is
+  a review line. The status of the addresses of such a host is its own whatever the path (a planned interface, an
+  address assigned by the plan), a new address is created `reserved`, the primary hardware address of its ports is owned
+  as well, an ambiguous device name raises `PlanError`, and an unmarked device held `planned` or `staged` gets a review line.
+- `doku.host-intent/1` (renamed from `doku.netbox-host-intent/1` before the first release: no tool name in a contract id),
+  with its closed JSON Schema `schemas/host-intent-1.schema.json`, authoritative here. The document has two named
+  sections and definitions, `physical_host` (`PhysicalHost`: device, type, role, site, platform, lifecycle state, cluster,
+  identity and whether one is held, parts) and `deployment_intent` (`DeploymentIntent`: profile, intended cluster,
+  management interface and addresses, network values, `secret_refs`), and `provenance`. `host_intent` validates what it
+  emits. The fixture `tests/fixtures/host-intent.json` is produced by the real code against the fake NetBox; a test fails
+  when it is out of date (`DOKU_NETBOX_REGENERATE_FIXTURES=1` writes it again).
+- `doku.hardware-observation/1` (authoritative in the collector's package): `schemas/hardware-observation-1.schema.json` and
+  the collector's committed fixture `tests/fixtures/hardware-observation.json` are byte-identical copies with their SHA-256
+  beside them (`*.sha256`) and in `tests/test_contracts.py`, which fails when a copy differs. The reader validates the
+  observation against the schema before anything else (`doku_netbox.jsonschema`, standard library only; it refuses a
+  schema keyword it does not know) and refuses another major version. The schema is closed, so `section_status` is no
+  longer accepted: every section is partial. A test runs the real fixture through the reader and a reconciliation.
+- The plan reviewed is the plan applied (work package 1153): a plan file carries the SHA-256 of its content (`Plan.digest()`);
+  a file changed afterwards or without one is refused when read; `apply --digest` and `apply_plan(expect_digest=)` refuse any
+  other plan than the one reviewed; `host reserve` and `host state` can save their plan with `--output`. Already there: the
+  validity (`max_age_hours`), the NetBox it was made for, stale snapshots, and the refusal of the whole plan when an
+  object it touches changed since.
+- The hardware observation reader takes the collector's shape of `doku.hardware-observation/1`: `cpu` is one object (one
+  part `CPU`; no part and a review line when the socket count is unknown), the firmware is `identity.bios`, a disk's serial
+  is `udev.ID_SERIAL_SHORT`, or `ID_SERIAL` when there is no short one and it is not the model, `management` is two flags
+  (`ipmi`, `mei`; a part only while true, a review line when null), there is no section status (every section is partial),
+  every anomaly is a review line (also when nothing binds), a disk is a part only when `removable` is false, a port without
+  a permanent hardware address is never recorded from the current one, and the schema name must be exactly
+  `doku.hardware-observation/1`.
+
+- `hosts`: `resolve_host`, `reserve_addresses` / `plan_reservation`, `set_state` / `plan_state`, `plan_repurpose`,
+  `host_intent` (`doku.host-intent/1`), `apply_host_plan`, and `REPRESENTATION` (what NetBox does not model
+  for a host and the smallest representation used).
+- `hardware`: `load_observation` (`doku.hardware-observation/1`), `bind_device`, `classify_hardware`,
+  `reconcile_observation`: fills what is empty, reports what differs, deletes nothing.
+- `models.Conflict` and `Plan.conflicts` (the last field of `Plan`): structured conflicts (kind, object, field, held,
+  observed), in the plan file under `conflicts` when there are any. `apply` refuses a plan file with conflicts
+  (exit 4) unless `--accept-conflicts`.
+- `redact.fingerprint` and `redact.shown`: identities (serial, UUID, WWN, asset tag) as a short stable hash in text for
+  people; hardware addresses stay shortened.
+- `allocation.address_holder`; an address assigned to an object of another kind (a virtual IP) is reported as such.
+- CLI: `host resolve|reconcile|classify|repurpose|reserve|state|intent`; `host reserve` and `host state` show their plan
+  and write only with `--apply`.
+- `host_intent` / `host intent` (`doku.host-intent/1`): NetBox's part of an installation's input, with its
+  list of what is missing; secret references are `{store, path, key}` objects (store `phase`).
+- `apply_plan(accept_conflicts=)`: a plan that holds conflicts is refused unless it is accepted.
+- Lifecycle: `planned`, `staged`, `active`, `offline`, `decommissioning`, `failed` with a table of allowed moves
+  (`hosts.LIFECYCLE_MOVES`; `offline` -> `active` is allowed); the move to `active` also activates the device's reserved addresses.
+- Placeholder serials and UUIDs are no identity; UUIDs match in both byte orders; one-sided evidence is `unknown`.
+- `compute_plan`: a device entry with `status: null` gets no status planned (its status belongs to the lifecycle commands);
+  a new one starts `planned`.
+- `dcim/inventory-items` is a path the planner may write; the plan's `local_context_data` is compared as JSON.
+
+## \[0.4.0\] - 2026-12-23
+
+Fixes from the Phase 2 source review (work package 801). Additions to the public API only; nothing is removed or renamed.
+
+### Fixed
+
+- A failed apply keeps the record of what it wrote: the exception raised in the write loop (`NetBoxError`, `PlanError`,
+  with its type unchanged) carries `.partial`, the `ApplyResult` so far, and `doku-netbox apply` prints those lines
+  before the error. (N1)
+- The CLI refuses an incomplete configuration with exit 2 and a message instead of a traceback: each entry of
+  `roles`, `platforms`, `devices`, `prefixes`, `ranges`, `addresses`, `virtual_machines`, `cables`, `services` and
+  `device_services` needs its keys, `iac.roots` entries must be mappings, and a missing `--ca-file` is a `NetBoxError`. (N2)
+- `NetBox._request`: an answer that is not UTF-8 is reported as such (it used to say that the request "could not be
+  sent", though a POST or PATCH may have been applied), and `http.client.HTTPException` (a cut connection, a bad
+  status line) is a `NetBoxError`. (N3)
+- A failed apply also keeps `.partial` on an interrupt (Ctrl-C), and the CLI says when the last POST or PATCH may or may not have been applied (its answer was cut). A cut error body is a `NetBoxError`. A service name with no list (`services: {dns: null}`) is still accepted.
+- `compute_plan` no longer has a local named `host` that shadows `host()`. (N5)
+- A plan or snapshot file that already exists is made private (mode 0600) before the content is written into it. (N8)
+
+### Added
+
+- `NetBoxError.method`, `.path` and `.status` (`None` when not known); the lease conflict check uses them instead of
+  parsing the message. (N4)
+- `__all__` in `plan`, `observe`, `allocation` and `intended`: the names listed there are the public API of those
+  modules (see the README); the package ships `py.typed`. (N6, N7)
+- `leases.acquire` and `leases.release` (and `claim_plan`, `release_plan`) take `netbox_url=`, for a writer that has
+  no `url` attribute; without either, they raise `LeaseError` instead of writing a plan "for NetBox (unknown)". (N7)
+
+### Compatibility
+
+- Nothing removed or renamed. A configuration that used to crash later (a list entry without its keys) is now refused at load.
+- Not changed: `compute_plan` is still one function (splitting it is optional and larger); the build backend stays
+  pinned exactly (`hatchling==1.27.0`) and the release workflow's build tools are not hash-locked. (N9)
+- The upload requirements are now `.forgejo/requirements/upload.in` and `upload.txt` (were `twine.*`); the test extras are pinned.
+
+## \[0.3.0\] - 2026-12-07
+
+Observed, not observed, confirmed absent (operator directive of 2026-12-07). A behaviour change of the plan.
+
+**Why.** On 2026-12-07 a Proxmox node was down for two and a half hours. Proxmox still listed its guests, without
+name, state or size; 0.2.1 took that list for an observation and planned to overwrite NetBox with the empty values
+(`update vm …: disk: 65536 -> 0, memory: 8192 -> 0, vcpus: 4.0 -> None`, a container `'active' -> 'offline'`) and
+printed the outage as disagreements (`name is '…' in Git and None on Proxmox`, `defined in Git but unknown on
+Proxmox`). NetBox refused the first write, so nothing was overwritten, by luck; the scheduled apply failed every
+15 minutes and applied nothing else meanwhile. Temporary unreachability is now never read as a deletion, an empty
+inventory or a change.
+
+### Changed
+
+- `discover` reads every node and guest on its own: an error or a timeout on one (any exception; recorded by kind
+  only) no longer aborts the snapshot or leaves an emptied guest. Only a failure to read the cluster's resource
+  list fails it, as before (now also for a timeout, with the kind of error in the message).
+- A guest Proxmox lists but whose configuration could not be read (its node is offline or did not answer, or the
+  call failed), or whose state Proxmox reports as `unknown`, or whose size the list does not carry (memory, vCPUs
+  or disk), is **not observed**. Before, such a guest was compared with the values the list carried (sizes `0` on a node that is
+  down). A recording without a guest's `…/config` now leaves that guest not observed (it used to give "sizing
+  only").
+- `compute_plan` plans nothing for a guest that is not observed, nor for what derives from it (record, ports,
+  hardware addresses, disks, addresses, primary address, services, tags, status), prints no disagreement about it,
+  and prints one review line per node naming the guests it could not observe. A Git machine whose guest is not
+  observed is left as NetBox holds it, its addresses (also those under `addresses` bound to it) stay claimed.
+- A guest missing from the listing is **confirmed absent**, and flagged `gone`/`decommissioning` (or reported "defined
+  in Git … but not found") as before, only when the listing holds at least one guest, holds at least one of the
+  guests NetBox records on the cluster (lease slots aside), and the node that held it answered: the host NetBox
+  records for it, else the node Git names, or every node when neither says (or NetBox names a host that is no node
+  of the snapshot). Otherwise nothing is flagged and a review line says what was not decided, why, and what
+  decides it. A listing that is empty (a token without `VM.Audit` on `/vms` gets exactly that) or shares no guest
+  with the NetBox records of its cluster (lease slots and records tagged `gone` aside) decides nothing, and nothing
+  is recorded from it (no discovered guest, no listed Git machine NetBox does not hold, and no listed discovered
+  guest whose record is tagged `gone` is compared, which would drop the tag), so the protection holds on every run; one filtered only in part cannot be detected (README). If the guests were really removed, a person
+  tags the records `gone` (or deletes them) and the next plan proceeds. Each VMID is decided once, whether Git or
+  NetBox asks first. 0.2.1 already flagged every record of an empty listing.
+- A record without a cluster is no record of a cluster still to be created: it is neither flagged gone nor counted
+  for its listing, nor does it name a guest or say which node held a Git machine.
+- A snapshot is complete only when its listing holds at least one guest, besides every node answering and every
+  listed guest being observed.
+- A listing item without `vmid` or `node` (or with a VMID that is not a number) fails `discover` with an
+  `ObservationError`. 0.2.1 raised a `KeyError` in that case; it is never dropped, which would make its guest look
+  removed.
+- After two calls in a row to a node that could not reach it (connection failure or timeout, `OSError`), its
+  remaining guests are not asked (recorded as not observed, and the node's review line says why): a node that hangs
+  costs at most two client timeouts. An error answer (HTTP status, urllib's `HTTPError` included) resets the count.
+- A released lease slot is never mentioned as "not decided"; a leased slot's guest is reported missing only when
+  its absence is confirmed.
+- A node that did not answer and has no listed guest is named in a review line (it keeps the discovery incomplete).
+
+### Added
+
+- Snapshot fields (additive): per node `answered` and `missing`; per guest `observed` and `missing`; `completeness`
+  (`listing`, `complete`, `guests_listed`, `nodes_answered`, `nodes_not_answered`, `guests_observed`, `guests_not_observed`). Sizes
+  the list does not carry are `null` instead of `0`.
+- `doku_netbox.observe.observation(snapshot)` and `Observation`: the three states for a library caller
+  (`observed`, `not_observed`, `answered`, `complete`, `absence_confirmed(node)`).
+- The plan file's `snapshots` entries carry the completeness (`complete`, `guests_listed`, `nodes_answered`, `nodes_not_answered`,
+  `guests_observed`, `guests_not_observed`). The plan file format is unchanged (`doku-netbox-plan/1`).
+
+### Compatibility
+
+- Snapshots written before 0.3.0 still work, read conservatively: a guest in state `unknown` or on a node listed
+  `online: false` is not observed; a node listed online answered; a node not listed answered when one of its
+  guests is observed, otherwise nobody knows and nothing is flagged gone on it.
+- `compute_plan`, `planner_factory`, `discover`, `snapshot_from_recording`, `load_snapshot` and `plan --observed`
+  keep their signatures. Nothing is written to NetBox about observation: no custom field to create.
+- A consumer that filtered not-observed guests itself (homelab-iac's interim `observed_only`) keeps working; the
+  filter becomes unnecessary. Additions of its own that read the snapshot (tunnel ends) should skip guests that
+  `observation(snapshot).not_observed` lists.
+- The keys of a snapshot are additions, but some values changed meaning for a reader older than 0.3.0: sizes of a
+  guest that is not observed are `null` (0.2.1 wrote `0`), a missing state is `unknown`, and a node known only
+  through its guests has `online: null`. Plan with the version that discovered.
+
+### Release process and packaging documentation
+
+- Release without any credential in CI (homelab-iac TASK-113, audit A2-01): `release.yml` gates the tag, tests,
+  builds, checks both files against `git archive` of the tag (`.forgejo/scripts/sdk_release_check.py`, a copy of
+  homelab-iac's) and keeps them as the run's artifact `dist`. The upload runs on the lead's workstation
+  (`make sdk-release-upload` in homelab-iac), which checks the artifact again with its own copy and uploads with
+  hash-locked twine. No workflow reads a Forgejo secret any more.
+- One `actions/checkout` pin (v4.4.0) in every workflow.
+- README: the install commands pin the release by the sha256 of its wheel and sdist and use the Forgejo index only;
+  CI runs them as written against the registry (`readme-install`). No token in a URL: `~/.netrc` only.
+
 
 ## \[0.2.1\] - 2026-12-04
 

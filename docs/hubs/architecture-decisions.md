@@ -14,7 +14,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Architecture decisions
 
-> **ID:** GUIDE-map-decisions · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [3081c26a25a0](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/3081c26a25a018f8e69395f12dd04aeb207e80a2/docs/hubs/architecture-decisions.md) · `docs/hubs/architecture-decisions.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/architecture-decisions.md)
+> **ID:** GUIDE-map-decisions · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [370c12a589cd](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/370c12a589cdfeb8400147c6d7e9fd489c5e75ae/docs/hubs/architecture-decisions.md) · `docs/hubs/architecture-decisions.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/architecture-decisions.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview)
 
@@ -58,6 +58,7 @@ replaces it, it is not rewritten. New one: `.venv/bin/harness new decision "<tit
 | ADR-032 | [Topology in Grafana: NetBox is the model, live metrics the state, Business Charts the view](/docs/decisions/adr-032-topology-in-grafana-netbox-is-the-model-live-metrics-the-sta) | proposed | 2026-12-11 |  |
 | ADR-033 | [Suricata on pfSense is a passive IDS on the LAN; its EVE events go through syslog-ng over TCP to Alloy](/docs/decisions/adr-033-suricata-on-pfsense-is-a-passive-ids-on-the-lan-its-eve-event) | proposed | 2026-12-12 |  |
 | ADR-034 | [Field-level ownership of physical infrastructure data](/docs/decisions/adr-034-field-level-ownership-of-physical-infrastructure-data) | proposed | 2026-12-31 |  |
+| ADR-035 | [Connected provisioning: the official installer fetches its answer once from a single-use authorization on the controller](/docs/decisions/adr-035-connected-provisioning-the-official-installer-fetches-its-an) | proposed | 2026-12-31 |  |
 <!-- map:decisions:end -->
 
 Which decision governs which concern: [architecture map](/docs/hubs/architecture-map), "Responsibilities".

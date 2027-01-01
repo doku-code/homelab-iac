@@ -8,7 +8,7 @@ editor: markdown
 
 # AGENTS.md
 
-> **Source:** doku-automation/doku-netbox-sdk · commit [9f332b17e268](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/commit/9f332b17e26884ec4400ebae2d23bf175b356bf8/AGENTS.md) · `AGENTS.md` · [on v0.2.1](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.2.1/AGENTS.md)
+> **Source:** doku-automation/doku-netbox-sdk · commit [98762c7648f9](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/commit/98762c7648f96b79bee9282f4e2e9ad4436a5933/AGENTS.md) · `AGENTS.md` · [on v0.5.0](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.5.0/AGENTS.md)
 
 Guidance for people and coding agents working on `doku-netbox`.
 
@@ -17,14 +17,20 @@ Guidance for people and coding agents working on `doku-netbox`.
 ```
 src/doku_netbox/
   client.py      NetBox REST client (urllib): list/get/create/update. No delete, by design.
-  models.py      Ref, Operation, Plan (the plan file format "doku-netbox-plan/1"), IntendedMachine, PlannedMachine
+  models.py      Ref, Operation, Plan (the plan file format "doku-netbox-plan/3"), IntendedMachine, PlannedMachine
   config.py      YAML configuration and its validation
-  observe.py     Proxmox observations as data: recording -> snapshot (no Proxmox client, no credentials)
+  observe.py     Proxmox observations as data: recording -> snapshot (no Proxmox client, no credentials); observed,
+                 not observed, confirmed absent (`observation`)
   intended.py    intended machines from a list or a saved `tofu output`
   plan.py        compute_plan: read-only reconciliation -> Plan; Planner (public: planner_factory, Planner.key)
   apply.py       apply_plan: preflight checks, then creates/updates from the plan only
   allocation.py  allocation check of a saved OpenTofu plan; next free VMID/address
+  hardware.py    a hardware observation (`doku.hardware-observation/1`) bound to a device and reconciled as a plan
+  guards.py      facts a plan read and relied on without writing (`guard` of an operation): checked in apply's preflight and again at the write
+  installation.py an installation result (`doku.installation-result/1`) read with the contract's consumer rules and reconciled as a lifecycle move
+  hosts.py       resolve a host, reserve addresses, lifecycle state, host intent (`doku.host-intent/1`)
   leases.py      lease acquire/release/list of fixed slots, each write through a plan and apply_plan
+  jsonschema.py  a small JSON Schema validator (stdlib); schemas/ holds the contract schemas this package carries
   cli.py         the `doku-netbox` console script
   redact.py      hardware addresses shortened in every message, exception and line for people
 tests/           pytest, offline: fixtures/ (recorded inputs), fakenetbox.py (in-memory store + HTTP server)
@@ -47,13 +53,20 @@ examples/        a documented configuration
    logged, put in an exception or in the plan file. Serial numbers and hardware addresses never appear in
    printed output: every exception class mixes in `redact.Redacted`; review lines are `redact.RedactedLines`;
    text for people (an operation's `label` and `display`, result lines, `repr`) goes through `redact.redact`;
-   text that is cut goes through `redact.clip` (redact first, then cut). Only a plan's `body` and `lookup` and
+   text that is cut goes through `redact.clip` (redact first, then cut); identities (serial, system UUID, WWN) in a line for people are `redact.fingerprint`s
+   (`redact.shown`), also in a `Conflict`. Only a plan's `body` and `lookup` and
    the snapshot of `discover` (never to a terminal without `--stdout`) hold a hardware address. TLS
    verification stays on.
 6. **No installation names in code.** No URLs, organisation, site or tag names, and no repository layout
    (such as `terraform/stacks`) in `src/`: they belong in the configuration. `tests/test_config.py` checks
    for some of them.
 7. **Observations are data.** This package does not talk to Proxmox and holds no Proxmox credential.
+   Three states, never mixed: a guest is *observed* (listed and described), *not observed* (listed, not described:
+   node down or not answering, configuration unreadable, state `unknown`) or *confirmed absent* (not listed while
+   the node that held it answered). Nothing is planned from a guest that is not observed, and nothing is flagged
+   gone unless its absence is confirmed (`observe.observation`); an empty listing, or one that shares no guest with
+   the NetBox records of its cluster (lease slots and records tagged `gone` aside), confirms nothing, records no
+   new guest and revives no gone-tagged record, and a listing item is never dropped.
 8. **Dependencies.** PyYAML only at run time; HTTP through the standard library.
 
 ## Work
@@ -69,8 +82,12 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[test]'
 - A change to the plan file format bumps `PLAN_FORMAT` in `models.py` and is a breaking change.
 - Release: bump `__version__` in `src/doku_netbox/__init__.py` (the only place the version is written; hatch
   reads it), add a `CHANGELOG.md` entry, merge to `main`, then tag that commit `vX.Y.Z`.
-  `.forgejo/workflows/release.yml` publishes only a tag on a commit reachable from `main` whose name is
-  `v` + the package version; it tests, builds and uploads to the Forgejo PyPI registry. A version cannot be
-  uploaded twice.
-- CI tooling is pinned: actions by commit SHA, the build backend exactly (`pyproject.toml`), and the upload
-  tool by hash in `.forgejo/requirements/twine.txt` (regenerate it with the command at its top).
+  `.forgejo/workflows/release.yml` releases only a tag on a commit reachable from `main` whose name is
+  `v` + the package version. Its first job (`verify`, read-only token) tests, builds and checks the files against the
+  tag (`.forgejo/scripts/sdk_release_check.py`, a copy of homelab-iac's; change it there first) and hands them with their
+  SHA-256 to the second job (`release`, the job's own write token, no secret, standard-library Python only:
+  `.forgejo/scripts/forgejo_release.py`, ported from doku-ansible-collection), which checks them again and attaches them
+  to the repository's release for the tag, their SHA-256 in its notes. The workflow creates no tag and uploads nothing to the
+  registry; a version is installed from its release URL, pinned by hash. A file already attached under another size is an error.
+- CI tooling is pinned: actions by commit SHA, the build backend exactly (`pyproject.toml`), and `twine check`'s tool
+  by hash in `.forgejo/requirements/upload.txt` (regenerate it with the command at its top).

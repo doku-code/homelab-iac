@@ -12,7 +12,7 @@ dateCreated: '2026-12-10T00:00:00.000Z'
 
 # Shared building blocks: modules, the collection and the packages
 
-> **ID:** GUIDE-shared-building-blocks · **Type:** guide · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [689c70b419e2](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/689c70b419e22ebc9766e1e6d59ba852e4b19c48/docs/guides/shared-building-blocks.md) · `docs/guides/shared-building-blocks.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/shared-building-blocks.md)
+> **ID:** GUIDE-shared-building-blocks · **Type:** guide · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [3bb5987d377a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/3bb5987d377a4c2b19d02b46418c514ded2c40f0/docs/guides/shared-building-blocks.md) · `docs/guides/shared-building-blocks.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/shared-building-blocks.md)
 
 What more than one project can use lives in its own repository, with its own tests and releases; homelab-iac pins a
 release. When a shared piece lacks something, extend it there, release it, then bump the pin here. Do not implement it
@@ -24,7 +24,7 @@ locally.
 |---|---|---|
 | Guest modules `headless-vm` (with `prevent_destroy`), `headless-vm-disposable`, `lxc-container`, `lxc-container-host-mounts` | `doku-automation/doku-tofu-modules` | each root's `source`: `?ref=` a full commit, the tag in a comment |
 | Roles `doku.infra.*` | `doku-automation/doku-ansible-collection` | `ansible/requirements.yml`: release URL, `sha256`, `files_sha256`; installed by `make collections` |
-| Libraries `doku-secrets`, `doku-netbox` | their SDK repositories | `requirements-doku.txt`: version and both hashes |
+| Libraries `doku-secrets`, `doku-netbox` | their SDK repositories | `requirements-doku.txt`: a release file's URL and its hash (the registry form with both hashes stays possible) |
 | Renovate presets | `doku-platform/renovate-config` | `renovate.json` `extends`, by tag (`#vX.Y.Z`) |
 | Engineering toolkit `doku-engineering` | `doku-platform/doku-engineering` | not consumed yet (no package uploaded) |
 | Clients inside this repository (HTTP, Proxmox reads, state files) | `scripts/` | one copy each (`tests/shared-clients.py`) |

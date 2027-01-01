@@ -16,6 +16,7 @@ editor: markdown
 | Document | Status | Summary |
 |----------|--------|---------|
 | [Backup and recovery](/docs/architecture/backup-and-recovery) | current | Per service: data, backup mechanism, consistency, restore and its order, state, and whether a copy outside backup-pool is needed; the one-disk failure domain; follow-ups |
+| [Connected provisioning design](/docs/architecture/connected-provisioning-design) | draft | Draft with ADR-035 (#1237): reuse matrix, modes A and B on one backend, protocol, what the machine may ask, threats, failures, what is stored where and what is new |
 | [Data services: inventory and consolidation](/docs/architecture/data-services) | current | Every database, cache, broker and object store in the homelab: version, owner, consumers, data, backup, external-service support, security boundary and the ADR-023 recommendation. |
 | [DokuLab engineering program](/docs/architecture/dokulab-program) | current | Roadmap, repositories, package contracts, milestones, acceptance scenarios and the registry of actual repositories, packages, versions and consumers of the DokuLab program. |
 | [Kiosk display: handing pve-lab's graphics adapter to the kiosk VM](/docs/architecture/kiosk-display) | current | The rack display's hand-over: the Radeon 680M's two functions given to the kiosk VM at start, alternatives, trial list, the module's passthrough inputs, the decision text |

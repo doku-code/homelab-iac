@@ -15,7 +15,7 @@ dateCreated: '2026-11-14T00:00:00.000Z'
 
 # Current handoff and next steps
 
-> **ID:** GUIDE-handoff · **Type:** guide · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [c1e6717d0b95](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c1e6717d0b95fd5d36d9b28c4aef2764b9849f76/docs/handoff.md) · `docs/handoff.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/handoff.md)
+> **ID:** GUIDE-handoff · **Type:** guide · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [812f5f453d8f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/812f5f453d8ffbd262a655e1ba19ac42ca92d4ed/docs/handoff.md) · `docs/handoff.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/handoff.md)
 >
 > **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Target homelab platform architecture](/docs/architecture/platform) · [agent-compute-01: the headless orchestration VM](/docs/guides/agent-compute) · [CI runners: the pool, the publication process, rebuild and capacity expansion](/docs/guides/ci-runners) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [OpenProject cutover runbook](/docs/guides/openproject-cutover-runbook) · [ADR-009: Management VM as a GNOME admin workstation](/docs/decisions/adr-009-management-vm-gnome-admin-workstation) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [Legacy homelab inventory](/docs/investigations/legacy-inventory) · [pve-management bootstrap — readiness and implementation plan](/docs/investigations/pve-management-bootstrap) · [M001 — Management workstation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M001-bootstrap-pve-management.md) · [M003 — Dedicated Forgejo deployment runner](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M003-deployment-runner.md)
 
@@ -321,7 +321,7 @@ when it is acted on:
 | Add a workstation tool | the role `ansible/roles/agent_compute` ([toolchain inventory](/docs/guides/agent-compute#toolchain-inventory)), then re-apply |
 | Read a node | `ssh root@192.168.0.1x` (IPs only) |
 | Inventory: snapshot Proxmox (read-only) | `scripts/secrets.py run /pve-management -- make netbox-discover NETBOX_SOURCE=doku-lab`; `scripts/secrets.py run / -- make netbox-discover NETBOX_SOURCE=legacy` |
-| Inventory: show, then write the difference | `scripts/secrets.py run /netbox -- make netbox-plan`, then `… make netbox-apply NETBOX_APPLY_APPROVED=yes` |
+| Inventory: show, then write the difference | `scripts/secrets.py run /netbox -- make netbox-plan` (saves the plan, prints its digest), then `… make netbox-apply NETBOX_APPLY_APPROVED=yes NETBOX_PLAN_DIGEST=sha256:…` |
 | Ansible inventory from NetBox | `scripts/secrets.py run /netbox -- make netbox-inventory` |
 
 ## Appearance (Charcoal Titanium, prepared 2026-11-27)

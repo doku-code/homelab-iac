@@ -10,7 +10,7 @@ editor: markdown
 
 # DokuLab documentation
 
-> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [c2d107d8b16f](https://git.doku-lab.net/Homelab/homelab-iac/commit/c2d107d8b16f09bbd94257a6bfc3cb9fda922a5c). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
+> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [45a6c77a388a](https://git.doku-lab.net/Homelab/homelab-iac/commit/45a6c77a388ab236ef786729e8c2d061023cac8a). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
 
 ## Using the platform
 
@@ -19,7 +19,7 @@ What runs, where it answers and how to sign in.
 - [Service catalog](/docs/hubs/service-catalog): Every service of the platform: its site, where it runs, what signs people in and where its data lives.
 - [Network and names](/docs/hubs/network-map): Which name answers where: the LAN's DNS answers, the shared addresses and the route behind each name.
 - [Identity and secrets map](/docs/hubs/identity-and-secrets-map): Who signs in where and through what, and which secret-store path feeds which deployment.
-- By topic: [Platform services](/domains/services) (57)
+- By topic: [Platform services](/domains/services) (58)
 
 ## Operating the platform
 
@@ -31,7 +31,7 @@ The current state, the procedures, backup and recovery, what to do when somethin
 - [Deployment map](/docs/hubs/deployment-map): What deploys what: the OpenTofu root of each guest, the playbook that configures it and the Argo CD application of each service.
 - [Backup and recovery](/docs/architecture/backup-and-recovery): Per service: data, backup mechanism, consistency, restore and its order, state, and whether a copy outside backup-pool is needed; the one-disk failure domain;…
 - [Tracing a failed request](/docs/guides/tracing-a-failed-request): How every name is checked as a person meets it (TASK-104); from a time and a name to the access line, the Authentik event and the application's log; what is re…
-- By topic: [Proxmox hosts and cluster](/domains/proxmox) (42) · [Networking and DNS](/domains/network) (17) · [TrueNAS and storage](/domains/storage) (20) · [Kubernetes and GitOps](/domains/kubernetes) (27) · [Databases and data services](/domains/data-services) (20) · [Garage object storage](/domains/garage) (17) · [Backup and recovery](/domains/recovery) (26) · [Forgejo and CI/CD](/domains/forgejo) (30) · [Procedures](/domains/procedures) (50) · [Troubleshooting](/domains/troubleshooting) (22) · [Security and access](/domains/security) (41)
+- By topic: [Proxmox hosts and cluster](/domains/proxmox) (44) · [Networking and DNS](/domains/network) (17) · [TrueNAS and storage](/domains/storage) (20) · [Kubernetes and GitOps](/domains/kubernetes) (27) · [Databases and data services](/domains/data-services) (20) · [Garage object storage](/domains/garage) (17) · [Backup and recovery](/domains/recovery) (26) · [Forgejo and CI/CD](/domains/forgejo) (30) · [Procedures](/domains/procedures) (50) · [Troubleshooting](/domains/troubleshooting) (22) · [Security and access](/domains/security) (43)
 
 ## Developing the SDKs
 
@@ -44,9 +44,9 @@ The DokuLab repositories, their published releases and how the program builds th
 
 | Repository | Published revision | Status | Documents |
 |------------|--------------------|--------|-----------|
-| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [c2d107d8b16f](https://git.doku-lab.net/Homelab/homelab-iac/commit/c2d107d8b16f09bbd94257a6bfc3cb9fda922a5c) | live, public | 182 |
+| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [45a6c77a388a](https://git.doku-lab.net/Homelab/homelab-iac/commit/45a6c77a388ab236ef786729e8c2d061023cac8a) | live, public | 184 |
 | [doku-automation/doku-secrets-sdk](/repositories/doku-secrets-sdk) | v0.1.0 at [d161b01327a8](https://git.doku-lab.net/doku-automation/doku-secrets-sdk/commit/d161b01327a80a267cd848b18793260d1e4b0250) | public | 3 |
-| [doku-automation/doku-netbox-sdk](/repositories/doku-netbox-sdk) | v0.2.1 at [9f332b17e268](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/commit/9f332b17e26884ec4400ebae2d23bf175b356bf8) | public | 3 |
+| [doku-automation/doku-netbox-sdk](/repositories/doku-netbox-sdk) | v0.5.0 at [98762c7648f9](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/commit/98762c7648f96b79bee9282f4e2e9ad4436a5933) | public | 4 |
 | [doku-platform/renovate-config](/repositories/renovate-config) | v1.1.0 at [ced0678ff0ea](https://git.doku-lab.net/doku-platform/renovate-config/commit/ced0678ff0eaae510b3a960abbc9efce2b23d554) | public | 1 |
 | [doku-automation/doku-tofu-modules](/repositories/doku-tofu-modules) | v1.6.0 at [6951f412beaf](https://git.doku-lab.net/doku-automation/doku-tofu-modules/commit/6951f412beafdf0c1349eb0ced53c280383284d4) | public | 8 |
 | [doku-automation/doku-ansible-collection](/repositories/doku-ansible-collection) | v0.2.0 at [564e51068237](https://git.doku-lab.net/doku-automation/doku-ansible-collection/commit/564e5106823730ea4cbc12ceb0dc5ca0fc299b05) | public | 8 |
@@ -57,7 +57,7 @@ Why the platform is built the way it is: the decision records and the vision the
 
 - [Architecture decisions](/docs/hubs/architecture-decisions): Every decision record, its status and what it replaced.
 - [homelab-iac — project vision and overview](/docs/project-overview): Authoritative vision, rolling-rebuild strategy, target stack and roadmap M000-M012, current status, confirmed decisions vs pending technical choices; read firs…
-- By topic: [Decisions and contracts](/domains/decisions) (35)
+- By topic: [Decisions and contracts](/domains/decisions) (36)
 - [Every decision record](/docs/decisions)
 
 ## Reference
@@ -69,7 +69,7 @@ Architecture, inventory, the maps and the external interfaces the platform uses.
 - [homelab-iac](/docs/home): Entry page of the documentation: what the platform is, the cluster at a glance and the maps that answer one question each.
 - [Architecture map](/docs/hubs/architecture-map): How the pieces fit: the layers from the hardware to the applications, and which tool owns which concern.
 - [Dependency map](/docs/hubs/dependency-map): What needs what to run, the order in which the platform starts, and the order in which it was built.
-- By topic: [Infrastructure architecture](/domains/architecture) (16)
+- By topic: [Infrastructure architecture](/domains/architecture) (17)
 - Maps: [Architecture map](/docs/hubs/architecture-map) · [Infrastructure map](/docs/hubs/infrastructure-map) · [Service catalog](/docs/hubs/service-catalog) · [Network and names](/docs/hubs/network-map) · [Deployment map](/docs/hubs/deployment-map) · [Dependency map](/docs/hubs/dependency-map) · [Identity and secrets map](/docs/hubs/identity-and-secrets-map) · [CI/CD map](/docs/hubs/ci-cd-map) · [Architecture decisions](/docs/hubs/architecture-decisions) · [Operations](/docs/hubs/operations) · [Development history](/docs/hubs/development-history)
 
 ## Kept in Git, not published here

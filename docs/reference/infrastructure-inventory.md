@@ -10,13 +10,13 @@ tags:
 - hardware
 - network
 editor: markdown
-date: '2026-12-30T00:00:00.000Z'
+date: '2026-12-31T00:00:00.000Z'
 dateCreated: '2026-11-21T00:00:00.000Z'
 ---
 
 # Infrastructure inventory
 
-> **ID:** DOC-infrastructure-inventory · **Type:** reference · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [cee44dc5fa9a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/cee44dc5fa9a8873c5c423decd4432a824745baf/docs/reference/infrastructure-inventory.md) · `docs/reference/infrastructure-inventory.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/infrastructure-inventory.md)
+> **ID:** DOC-infrastructure-inventory · **Type:** reference · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [fdec88d614f7](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/fdec88d614f7f110f0b2667c48fe7d4feddecdd7/docs/reference/infrastructure-inventory.md) · `docs/reference/infrastructure-inventory.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/infrastructure-inventory.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [M013 — NetBox inventory and IPAM](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M013-netbox-inventory-and-ipam.md) · [TASK-030 — NetBox as the full inventory: real hardware, ports, cables, guests and diagram plugins](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues.md) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)
 
@@ -40,6 +40,31 @@ holds. The same goes for a guest Proxmox reports in state `unknown` on a node th
 else is applied, and the run succeeds, so `AutomationJobStale` stays quiet; the node's own alerts report the outage.
 Once the node is back and the next discovery describes its guests, they are compared again as before. A guest
 missing from the list of a node that is up is still reported as gone (`Not on Proxmox`).
+
+The reviewed plan is the plan applied (ADR-034). `make netbox-plan` saves the plan to `.local/netbox/plan.json`
+(mode 0600; `NETBOX_PLAN` names another file) and prints its digest. `make netbox-apply NETBOX_APPLY_APPROVED=yes
+NETBOX_PLAN_DIGEST=sha256:…` writes that file as it is, nothing computed again. It refuses, with nothing written:
+- another digest or an edited file;
+- a plan older than its snapshots allow (24 hours);
+- a plan whose objects changed in NetBox since it was made.
+
+The 15-minute autosync plans and applies in one run (`netbox-sync.py sync`).
+
+A device marked `lifecycle: true` in `services/netbox/inventory.yaml` belongs to the host lifecycle (doku-netbox, ADR-034).
+The reconciliation never writes the fields that lifecycle owns: its status, serial, asset tag, configuration context,
+primary and out-of-band addresses, its ports' primary hardware address, its addresses' status and its parts. A
+difference is a review line. It is created `planned`, its addresses `reserved`.
+
+A machine given a new name keeps its device. The rename is declared on the entry (`renamed_from: <old name>`, for
+example pve-rack, the former pve-infra), and the lifecycle's repurpose renames the device in place, keeping its history:
+1. `make netbox-repurpose NETBOX_DEVICE=<name> NETBOX_OBSERVATION=<file>` takes the machine's hardware observation (the
+   collector's `doku.hardware-observation/1`). It finds the device that holds the observed identity, never one by
+   name, and it must be the entry's `renamed_from`, offline or in inventory. It saves the plan and prints its digest.
+2. `make netbox-apply NETBOX_APPLY_APPROVED=yes NETBOX_PLAN=.local/netbox/repurpose-<name>.json NETBOX_PLAN_DIGEST=…`
+   gives the device the new name and role and the state `planned`.
+
+Until then the reconciliation plans nothing for the renamed entry and says why. `renamed_from` stays on the entry:
+an entry of the old name, or a device of each name in NetBox, is refused, so the old device is never created again.
 
 <!-- netbox:generated:start -->
 ## Devices

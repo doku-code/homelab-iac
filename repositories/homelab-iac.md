@@ -8,7 +8,7 @@ editor: markdown
 
 # homelab-iac
 
-> **Source:** Homelab/homelab-iac · commit [1b9e66af4189](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/1b9e66af41890a75469f399f89be23b6f8026e26/README.md) · `README.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/README.md)
+> **Source:** Homelab/homelab-iac · commit [3bb5987d377a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/3bb5987d377a4c2b19d02b46418c514ded2c40f0/README.md) · `README.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/README.md)
 
 Infrastructure as Code for DokuLab, a self-hosted homelab rebuilt in place into a reproducible platform: the
 running infrastructure provisions its replacement, one service at a time, with validation and a rollback path.
@@ -58,8 +58,8 @@ make setup-controller
 ```
 
 `make setup-controller` creates `.venv` with Ansible and the controller's tools, installs the DokuLab Python
-packages pinned by version and hash in [`requirements-doku.txt`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/requirements-doku.txt) (from the public package
-registry of `doku-automation`; no token needed) and, through `make collections`, the DokuLab Ansible collection
+packages pinned by hash in [`requirements-doku.txt`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/requirements-doku.txt) (each a release file of the SDK's public
+repository, by its URL; no token needed) and, through `make collections`, the DokuLab Ansible collection
 `doku.infra` pinned by checksum in [`ansible/requirements.yml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/ansible/requirements.yml). The second line installs
 the agent harness vendored in [`tools/agent-harness`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tools/agent-harness/); the third shows the active milestones,
 the open tasks and the verification commands.
