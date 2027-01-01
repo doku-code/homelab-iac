@@ -16,5 +16,5 @@
 doku-secrets @ https://git.doku-lab.net/doku-automation/doku-secrets-sdk/releases/download/v0.3.0/doku_secrets-0.3.0-py3-none-any.whl \
     --hash=sha256:ea266849eb7600df030d54c717c64e0e712304e6f68821e0a220701adc812402
 
-doku-netbox @ https://git.doku-lab.net/doku-automation/doku-netbox-sdk/releases/download/v0.5.0/doku_netbox-0.5.0-py3-none-any.whl \
-    --hash=sha256:29188fe0bd6bbbf17233e0f2f488a4a55eff51d4be9d508997d338f2e9e76903
+doku-netbox @ https://git.doku-lab.net/doku-automation/doku-netbox-sdk/releases/download/v0.5.1/doku_netbox-0.5.1-py3-none-any.whl \
+    --hash=sha256:73c9045237329afd00f960a660e6f0eea2f59ce8943474fd2da9d27f191e34e5
