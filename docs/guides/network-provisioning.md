@@ -55,6 +55,7 @@ scripts/secrets.py run /provisioning -- make provisioning-publish PROVISIONING_P
 make provisioning-status
 ```
 
+If publishing stops partway, run it again to the end, then `make provisioning-status`, before starting any machine.
 The menu's release is `provisioning_proxmox_release` in the role's defaults.
 
 ## DHCP: one machine at a time
