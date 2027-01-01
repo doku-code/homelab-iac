@@ -11851,6 +11851,63 @@
       "backrefs": []
     },
     {
+      "id": "INV-hardware-inventory-collectors-and-netbox-components",
+      "title": "Hardware inventory: which collector, and how NetBox holds components",
+      "summary": "GLPI Agent, Proxmox's tool, Ironic and our collector compared on disposable VMs; NetBox inventory items against modules; what to keep, replace, simplify and retire (#1107).",
+      "importance": null,
+      "lifecycle": "active",
+      "topics": [
+        "glpi-agent",
+        "ironic-python-agent",
+        "proxmox-auto-install-assistant",
+        "inventory items",
+        "modules"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "tools/doku_proxmox_bootstrap/src/doku_proxmox_bootstrap/collector.py",
+        "scripts/host-facts.py",
+        "scripts/netbox-sync.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "investigation",
+      "status": "current",
+      "path": "docs/investigations/hardware-inventory-collectors-and-netbox-components.md",
+      "tags": [
+        "investigation",
+        "inventory",
+        "netbox",
+        "provisioning",
+        "hardware"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Hardware inventory: which collector, and how NetBox holds components",
+        "Collectors",
+        "Recommendation",
+        "NetBox",
+        "Rules for a component",
+        "GLPI Server and NetBox"
+      ],
+      "relations": {
+        "related": [
+          "REF-proxmox-ve-9-3-automated-installation"
+        ],
+        "source_paths": [
+          "tools/doku_proxmox_bootstrap/src/doku_proxmox_bootstrap/collector.py",
+          "scripts/host-facts.py",
+          "scripts/netbox-sync.py"
+        ]
+      },
+      "backrefs": []
+    },
+    {
       "id": "INV-infrastructure-capacity-workload-placement-and-agent-compute",
       "title": "Infrastructure capacity, workload placement and agent-compute-01: assessment of 2026-12-13",
       "summary": "Read-only inventory, 120 hours of utilization, three placement scenarios, the agent VM's sizing and a migration sequence for the doku-lab cluster; nothing was changed",
@@ -17754,6 +17811,10 @@
         },
         {
           "from": "GUIDE-proxmox-ve-automated-installation",
+          "field": "related"
+        },
+        {
+          "from": "INV-hardware-inventory-collectors-and-netbox-components",
           "field": "related"
         },
         {
@@ -28067,6 +28128,7 @@
       "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
+      "INV-hardware-inventory-collectors-and-netbox-components",
       "INV-infrastructure-capacity-workload-placement-and-agent-compute",
       "INV-legacy-inventory",
       "INV-local-ansible-roles-against-the-doku-infra-collection",
@@ -28873,6 +28935,7 @@
     "hardware": [
       "ADR-018",
       "DOC-infrastructure-inventory",
+      "INV-hardware-inventory-collectors-and-netbox-components",
       "INV-new-proxmox-cluster-inventory",
       "TASK-030",
       "TASK-105"
@@ -28954,6 +29017,7 @@
       "ADR-018",
       "ADR-034",
       "DOC-infrastructure-inventory",
+      "INV-hardware-inventory-collectors-and-netbox-components",
       "INV-legacy-inventory",
       "INV-new-proxmox-cluster-inventory",
       "M000",
@@ -28975,6 +29039,7 @@
       "INV-engineering-audit-2026-12-part-3-repository-presentation-doc",
       "INV-engineering-audit-2026-12-part-4-operational-workflows-proje",
       "INV-guest-definitions-of-the-live-roots-against-doku-tofu-module",
+      "INV-hardware-inventory-collectors-and-netbox-components",
       "INV-infrastructure-capacity-workload-placement-and-agent-compute",
       "INV-legacy-inventory",
       "INV-local-ansible-roles-against-the-doku-infra-collection",
@@ -29164,6 +29229,7 @@
       "DOC-infrastructure-inventory",
       "GUIDE-disposable-vm",
       "GUIDE-provisioning-data-contracts",
+      "INV-hardware-inventory-collectors-and-netbox-components",
       "M013",
       "REF-netbox-4-7-rest-api-chart-8-3-107-and-the-netbox-netbox-coll",
       "TASK-023",
@@ -29500,6 +29566,7 @@
       "ADR-034",
       "ADR-035",
       "ARCH-connected-provisioning-design",
+      "INV-hardware-inventory-collectors-and-netbox-components",
       "INV-single-provisioning-stick-feasibility-of-one-usb-medium-for"
     ],
     "prowlarr": [
