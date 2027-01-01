@@ -2168,7 +2168,7 @@ def test_nvme_host_scripts():
     bash = shutil.which("bash")
     lease = UP["lease"]
     assert pv.NVME_ARGS.count("{path}") == 1 and set(re.findall(r"\{(\w+)\}", pv.NVME_ARGS)) == {"path", "slot"}
-    assert "serial=DOKUSYN-NVME-{slot}" in pv.NVME_ARGS and pv.NVME_SLOTS == {1: 32 * 1024 ** 3, 2: 4 * 1024 ** 3}
+    assert "serial=DOKUSYN-NVME-{slot}" in pv.NVME_ARGS and pv.NVME_SLOTS == {1: 16 * 1024 ** 3, 2: 4 * 1024 ** 3}
     refused = {
         "boot-nvme": [["902", lease, "other"], ["100", lease, "debian"], ["902", "x", "debian"], ["902", lease, "debian;x"]],
         "make-nvme": [["100", lease], ["902", "x"], ["902;x", lease]],
@@ -2616,14 +2616,32 @@ def test_protection_package_parts():
             except pv.bootstrap.Refused as refusal:
                 assert words in str(refusal), refusal
         raw = yaml.safe_load(w.settings_path.read_text())
-        made = validation.mirror_settings(raw)
-        assert pv.MIRROR in made["deployment_profiles"] and pv.MIRROR not in raw["deployment_profiles"]
+        made = validation.protection_settings(raw)
+        for name in (pv.MIRROR, pv.NVME):
+            assert name in made["deployment_profiles"] and name not in raw["deployment_profiles"]
         assert made["deployment_profiles"][pv.MIRROR]["zfs"] == {"raid": "raid1"} and pv.bootstrap.check_settings(made)
+        # The NVMe cases' profile: the site's validation profile but for its minimum, which slot 1 meets, and the room
+        # on the validation host's `local` (27 GiB free, the lead, 2027-01-01) holds both images and the margin.
+        nvme, site = made["deployment_profiles"][pv.NVME], raw["deployment_profiles"][pv.EXT4]
+        assert {k: v for k, v in nvme.items() if k not in ("description", "min_size_bytes")} == \
+            {k: v for k, v in site.items() if k not in ("description", "min_size_bytes")}
+        assert nvme["min_size_bytes"] <= pv.NVME_SLOTS[1] < site["min_size_bytes"]
+        assert nvme["min_size_bytes"] >= 2 * nvme["lvm"]["swapsize"] * 1024 ** 3, "the installer's swap at most half the disk"
+        assert sum(pv.NVME_SLOTS.values()) + pv.UPLOAD_MARGIN <= 24 * 1024 ** 3
+        assert [pv.PROTECT_CASES[c]["profile"] for c in ("nvme", "order")] == [pv.NVME, pv.NVME]
+        for name in (pv.MIRROR, pv.NVME):
+            try:
+                validation.protection_settings({**raw, "deployment_profiles": {**raw["deployment_profiles"],
+                                                                               name: made["deployment_profiles"][name]}})
+                raise AssertionError(f"a site profile named {name}")
+            except pv.bootstrap.Refused as refusal:
+                assert "never one of the site's deployment profiles" in str(refusal)
         try:
-            validation.mirror_settings(made)
-            raise AssertionError("a site profile of the mirror's name")
+            validation.nvme_profile({**raw, "deployment_profiles": {**raw["deployment_profiles"],
+                                                                    pv.EXT4: made["deployment_profiles"][pv.MIRROR]}})
+            raise AssertionError("an NVMe profile from a mirror")
         except pv.bootstrap.Refused as refusal:
-            assert "never one of the site's deployment profiles" in str(refusal)
+            assert "one-disk ext4" in str(refusal)
         # The listing: complete or refused; pools, groups and metadata read per slot.
         w.disks.update(scsi1="installed-zfs", scsi2="installed-zfs", scsi3="rpool", scsi4="pve")
         w.guest_calls.append((validation.PROTECT_TOOLS, ("yes",)))

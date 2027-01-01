@@ -679,10 +679,16 @@ def shared_check(seen, key, value):
 
 # ── The step 1 review's assumptions (comment 4670) ───────────────────────────────────────────────────────────────
 
-# The two-disk ZFS mirror of the storage-protection runs (#1236 increment 2): in the validation run's settings only,
-# never among the site's deployment profiles, until a machine's plan confirms a layout (the lead, comment 5322). The
-# site's `validation` profile with the mirror's storage.
+# The storage-protection runs' own profiles (#1236 increment 2): in the validation run's settings only, never among
+# the site's deployment profiles (the lead, comment 5322). Each is the site's `validation` profile with one change:
+# - the two-disk ZFS mirror, until a machine's plan confirms a layout;
+# - the NVMe cases' smaller minimum: `validation` keeps the minimum of the site profile it stands for (the VM run
+#   proves what that profile installs), an NVMe image of that size may not fit the validation host's storage, and
+#   the installer itself only needs the swap to be at most half the disk. 16 GB: the runner's 16 GiB NVMe target,
+#   with room for the root volume; never more than `validation`'s own minimum.
 MIRROR_PROFILE = "validation-mirror-zfs"
+NVME_PROFILE = "validation-nvme-ext4"
+NVME_MIN_BYTES = 16000000000
 
 
 def mirror_profile(settings):
@@ -692,15 +698,26 @@ def mirror_profile(settings):
             "disks": 2, "filesystem": "zfs", "zfs": {"raid": "raid1"}}
 
 
+def nvme_profile(settings):
+    base = settings["deployment_profiles"]["validation"]
+    if base["filesystem"] != "ext4" or base["disks"] != 1:
+        raise Refused("validation: the NVMe cases' profile is the one-disk ext4 validation profile with a smaller minimum")
+    return {**copy.deepcopy(base), "description": "the storage-protection runs' NVMe cases (#1236); validation only",
+            "min_size_bytes": min(base["min_size_bytes"], NVME_MIN_BYTES)}
+
+
 def validation_profiles(settings):
-    """The site's deployment profiles plus the validation mirror (checked as any profile): what the run plans with."""
-    if MIRROR_PROFILE in settings["deployment_profiles"]:
-        raise Refused(f"{MIRROR_PROFILE}: a validation profile, never one of the site's deployment profiles")
-    return answer.check_profiles({**settings["deployment_profiles"], MIRROR_PROFILE: mirror_profile(settings)})
+    """The site's deployment profiles plus the storage-protection runs' own (checked as any profile): what the run
+    plans with."""
+    for name in (MIRROR_PROFILE, NVME_PROFILE):
+        if name in settings["deployment_profiles"]:
+            raise Refused(f"{name}: a validation profile, never one of the site's deployment profiles")
+    return answer.check_profiles({**settings["deployment_profiles"], MIRROR_PROFILE: mirror_profile(settings),
+                                  NVME_PROFILE: nvme_profile(settings)})
 
 
-def mirror_settings(settings):
-    """The site's settings with the validation mirror among their deployment profiles: the storage-protection run's own
+def protection_settings(settings):
+    """The site's settings with the storage-protection runs' profiles among their deployment profiles: the run's own
     settings file (in its work directory), never the site's. Refused as validation_profiles refuses."""
     profiles = validation_profiles(settings)
     return {**copy.deepcopy(settings), "deployment_profiles": copy.deepcopy(profiles)}

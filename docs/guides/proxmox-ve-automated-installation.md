@@ -339,7 +339,9 @@ with `filter-match = "any"`; the input is refused unless each filter matches exa
 second target has no such key. That the installer then takes exactly these two disks is an assumption until a
 validation run shows it, and the plan says so. The mirror is a validation profile only (`validation-mirror-zfs`, made by
 `validation.validation_profiles`), not one of the site's, until a machine's plan confirms a layout (the lead, #1236
-comment 5322).
+comment 5322). So is `validation-nvme-ext4`, the storage-protection NVMe cases' profile: `validation` with a 16 GB
+minimum, because `validation` keeps rack-utility's 32 GB and an NVMe image of that size does not fit the validation
+host's `local` (the installer itself only needs the swap to be at most half the disk).
 
 **`member` joins nothing.** A member profile installs the same standalone system as a standalone one: joining the
 cluster stays a separate, approved operation. The answer file and the first-boot script contain no cluster command
@@ -426,7 +428,7 @@ RAM minimum, removing the stick early, a real machine (the assessment's experime
 
 The storage-protection cases (#1236 increment 2, built, not run yet) use the `storage-protection` machine (two 32 GB
 targets, two 4 GB disks to keep) and two NVMe disks, which Proxmox cannot give a VM: each is a sparse raw image on
-`local` (32 GiB, the NVMe case's target; 4 GiB, a disk to keep), root's only, named for the VM, attached by one fixed
+`local` (16 GiB, the NVMe cases' target; 4 GiB, a disk to keep; 22 GiB free needed), root's only, named for the VM, attached by one fixed
 QEMU `args` template per slot with a synthetic serial. The host scripts attach them only to a machine with those disks,
 refuse to make them when either exists or `local` has less free than both images' whole size and 2 GiB, read the
 `args` back before every start, and accept at every stop exactly one of six combinations (the stick, the stick with
@@ -445,7 +447,7 @@ VM" with what was seen). From the VM's Debian system the run installs lvm2 and, 
 built by DKMS from contrib of the VM's own release (its time in the report), so that Debian's own boots activate no
 volume group and import no pool; it makes the foreign metadata, observes, and lists every disk's partition table,
 signatures (`blkid -p`), importable pools (listed, never imported) and volume groups (read-only) before and after each
-case. An installed case compares every disk that is no target (the Debian disk and the 4 GiB ones whole, a 32 GiB one
+case. An installed case compares every disk that is no target (the Debian disk and the 4 GiB ones whole, a larger one
 by its first 64 MiB) and its listing, and checks the mirror (one `rpool`, a mirror on exactly the two targets), the
 kept pool or volume group (same name, same disk); the report gives the kept disk's listing in full for
 `rpool-beside-ext4` and `pve-beside-zfs`. Not run yet: the host scripts and this run get a security review first.

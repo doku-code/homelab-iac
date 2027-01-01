@@ -79,6 +79,7 @@ def settings():
     assert all(p["disks"] == 1 and p["reboot_mode"] == "power-off" for p in values["deployment_profiles"].values()), \
         "a site profile on more than one disk is a decision not taken (#1236 comment 5322)"
     assert validation_module.MIRROR_PROFILE not in values["deployment_profiles"]
+    assert validation_module.NVME_PROFILE not in values["deployment_profiles"]
     assert validation_module.validation_profiles(values)[validation_module.MIRROR_PROFILE]["disks"] == 2
     # Hardware profiles apart from deployment profiles (#1189; the operator, #1099 comment 5007): each host to be
     # installed has the one its NetBox device type selects; the three P340 share one, with AMT, and one deployment

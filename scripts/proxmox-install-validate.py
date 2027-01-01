@@ -227,13 +227,14 @@ stick_args() { printf '%s' "STICK_ARGS"; }
 # The NVMe disks of the storage-protection machine (#1236 increment 2; the lead's decision 2, comment 5322): Proxmox has
 # no NVMe bus for a VM disk, so two fixed QEMU `args` templates, one per slot, under the stick's rules. Each image is a
 # sparse raw file on `local`, root's only, named for the VM id and the slot; the scripts derive its path and check it
-# by pattern; the serials are synthetic and fixed. Slot 1 is the NVMe case's target (32 GiB: the validation profile's
-# 32 GB minimum), slot 2 a disk to leave alone. The "order" case gives slot 2's device first, so that the kernel
+# by pattern; the serials are synthetic and fixed. Slot 1 is the NVMe case's target (16 GiB, for the NVMe cases'
+# own profile, validation.NVME_PROFILE: both images and the margin fit the validation host's `local`), slot 2 a disk
+# to leave alone. The "order" case gives slot 2's device first, so that the kernel
 # enumerates the two the other way round (the lead, 2027-01-01: a fifth fixed combination, no reordering of disks). Only
 # a VM with the storage-protection machine's disks (scsi4) gets them; the free space is checked for the images' whole
 # size, so they cannot fill `local` however much of them is written.
 NVME_MACHINE = "storage-protection"
-NVME_SLOTS = {1: 32 * 1024 ** 3, 2: 4 * 1024 ** 3}  # bytes
+NVME_SLOTS = {1: 16 * 1024 ** 3, 2: 4 * 1024 ** 3}  # bytes (slot 1: validation.NVME_PROFILE's target)
 NVME_ARGS = "-drive file={path},if=none,id=dokunvme{slot},format=raw -device nvme,serial=DOKUSYN-NVME-{slot},drive=dokunvme{slot}"
 # The "ambiguous" case (the lead, 2027-01-01): slot 2 reports the short serial QEMU gives the SCSI disk scsi2, the key a
 # mirror's second target is named by, so that one filter value matches two observed disks of different buses.
@@ -1979,7 +1980,7 @@ class SingleStick(Installation):
 PROTECT_MACHINE = NVME_MACHINE
 PROTECT_BYTES = {"scsi1": 32 * GIB, "scsi2": 32 * GIB, "scsi3": 4 * GIB, "scsi4": 4 * GIB,
                  "nvme1": NVME_SLOTS[1], "nvme2": NVME_SLOTS[2]}
-MIRROR, EXT4 = validation.MIRROR_PROFILE, VALIDATION_PROFILE
+MIRROR, NVME, EXT4 = validation.MIRROR_PROFILE, validation.NVME_PROFILE, VALIDATION_PROFILE
 # Each case: its profile, its targets, the foreign metadata on disks that are no target (slot: ext4, a pool's name, or
 # `pve`, a former Proxmox VE's volume group), and what must happen: refused at the input stage (the signature named),
 # or installed with every other disk as it was. `full`: the kept disk's listing in full in the report (decision 5).
@@ -1995,8 +1996,8 @@ PROTECT_CASES = {
                           "full": "scsi3", "pool": ("rpool", "scsi3")},
     "pve-beside-zfs": {"profile": MIRROR, "targets": ("scsi1", "scsi2"), "foreign": {"scsi3": "pve", "scsi4": "ext4"},
                        "full": "scsi3", "group": ("pve", "scsi3")},
-    "nvme": {"profile": EXT4, "targets": ("nvme1",), "foreign": {"nvme2": "ext4", "scsi3": "ext4"}},
-    "order": {"profile": EXT4, "targets": ("nvme1",), "foreign": {"nvme2": "ext4", "scsi3": "ext4"}, "reversed": True},
+    "nvme": {"profile": NVME, "targets": ("nvme1",), "foreign": {"nvme2": "ext4", "scsi3": "ext4"}},
+    "order": {"profile": NVME, "targets": ("nvme1",), "foreign": {"nvme2": "ext4", "scsi3": "ext4"}, "reversed": True},
     # Two disks sharing the value a filter names: a mirror, whose second target is named by ID_SERIAL_SHORT (a single
     # target is named by ID_SERIAL, which an NVMe device cannot share with a SCSI one: QEMU puts its model first), and
     # slot 2 reporting that value as its serial (the host's twin combination).
@@ -2019,7 +2020,7 @@ class StorageProtection(SingleStick):
     """The storage-protection cases on a `storage-protection` VM, one group of cases per run and lease: the foreign
     metadata prepared from the VM's Debian system, the real observation, the input; a case the input stage must refuse
     stops there (nothing made, nothing booted); an installed case runs the stick's installation on its blank targets
-    and compares every other disk, whole (the 4 GiB ones, the Debian disk) or its first 64 MiB (a 32 GiB disk that is
+    and compares every other disk, whole (the 4 GiB ones, the Debian disk) or its first 64 MiB (a larger disk that is
     no target), and the metadata listing of every disk before and after. The NVMe disks exist only in the nvme group."""
     MACHINE = PROTECT_MACHINE
 
@@ -2034,7 +2035,7 @@ class StorageProtection(SingleStick):
                        (PROTECT_CASES[c]["profile"] == MIRROR and "refused" not in PROTECT_CASES[c]) for c in self.cases)
         self.slots = [s for s in PROTECT_BYTES if self.nvme or not s.startswith("nvme")]
         self.nvme_made = False
-        self.mirror_path = None
+        self.protection_path = None
         self.names = {}  # case -> the kernel name of its first target in its observation
 
     def initial(self):
@@ -2141,7 +2142,7 @@ class StorageProtection(SingleStick):
                                        device_id=1, last_updated=now, profile=spec["profile"])
         path = stage_dir / "deployment-input.json"
         write_private(path, json.dumps(document, indent=1, sort_keys=True) + "\n")
-        settings = self.mirror_path if spec["profile"] == MIRROR else self.settings_path
+        settings = self.protection_path if spec["profile"] in (MIRROR, NVME) else self.settings_path
         return stage_dir, path, settings
 
     def protect_case(self, index, case, vmid, up, result):
@@ -2269,8 +2270,8 @@ class StorageProtection(SingleStick):
     def body(self, result, name, vmid, ip, up):
         self.result, self.name, self.ip, self.vmid_now = result, name, ip, vmid
         self.password = base64.urlsafe_b64encode(os.urandom(24)).decode().rstrip("=")
-        self.mirror_path = self.work / "settings-validation-mirror.yaml"
-        write_private(self.mirror_path, yaml.safe_dump(validation.mirror_settings(
+        self.protection_path = self.work / "settings-storage-protection.yaml"
+        write_private(self.protection_path, yaml.safe_dump(validation.protection_settings(
             yaml.safe_load(Path(self.settings_path).read_text())), sort_keys=False))
         if self.nvme:
             self.nvme_fresh(vmid, up, "debian", again=False)

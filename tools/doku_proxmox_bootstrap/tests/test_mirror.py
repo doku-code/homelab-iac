@@ -81,6 +81,9 @@ class ValidationProfile(unittest.TestCase):
         self.assertEqual((mirror["disks"], mirror["filesystem"], mirror["zfs"]), (2, "zfs", {"raid": "raid1"}))
         self.assertEqual(mirror["cluster"], "standalone")
         self.assertNotIn(validation.MIRROR_PROFILE, settings["deployment_profiles"], "the settings are not changed")
+        nvme = profiles[validation.NVME_PROFILE]
+        self.assertEqual((nvme["disks"], nvme["filesystem"], nvme["min_size_bytes"]), (1, "ext4", validation.NVME_MIN_BYTES))
+        self.assertNotIn(validation.NVME_PROFILE, settings["deployment_profiles"], "the settings are not changed")
         with self.assertRaises(Refused):
             validation.validation_profiles({**settings, "deployment_profiles": profiles})
 
