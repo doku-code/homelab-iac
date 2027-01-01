@@ -706,16 +706,27 @@ def kept_group_check(before, after, name, slot):
     return check(ok, f"volume groups on {slot}: before {seen['before']}, after {seen['after']}")
 
 
+# The blkid keys that only name the kernel's device, not what is on the disk: the parent disk's device number
+# (major:minor), which follows the kernel's enumeration (the refusals run, #1236 comment 5433: 8:64 in one boot, 8:48 in
+# the next, the disk sde then sdd). The device name itself (DEVNAME, sfdisk's `device:` and partition lines) is
+# replaced by a placeholder instead, so that the partition numbers it carries are still compared.
+DEVICE_ONLY_KEYS = ("PART_ENTRY_DISK",)
+
+
 def metadata_check(before, after, slot):
-    """A disk that is no target: its partition table and every signature listed the same before and after (the device
-    name aside, which the order case changes)."""
+    """A disk that is no target: its partition table and every signature listed the same before and after, what only
+    names the kernel's device aside (its name and DEVICE_ONLY_KEYS), which the enumeration changes between boots and
+    the order case changes on purpose."""
     def of(listing):
         disk = listing["disks"].get(slot)
         if disk is None:
             return None
-        return disk["sfdisk"].replace(disk["device"], "<disk>"), disk["blkid"].replace(disk["device"], "<disk>")
+        blkid = "\n".join(line for line in disk["blkid"].splitlines()
+                          if line.split("=", 1)[0] not in DEVICE_ONLY_KEYS)
+        return disk["sfdisk"].replace(disk["device"], "<disk>"), blkid.replace(disk["device"], "<disk>")
     ok = of(before) is not None and of(before) == of(after)
-    return check(ok, f"{slot}: the partition table and signatures {'as they were' if ok else 'differ or were not read'}")
+    return check(ok, f"{slot}: the partition table and signatures {'as they were' if ok else 'differ or were not read'}"
+                     " (the kernel's device name and number aside)")
 
 
 def signature_seen_check(seen, serial, kind):
