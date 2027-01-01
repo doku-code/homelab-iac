@@ -84,7 +84,7 @@ class Entry(unittest.TestCase):
         handoff = self.out / "handoff"
         self.assertEqual(stat.S_IMODE(handoff.stat().st_mode), 0o700)
         files = sorted(p.name for p in handoff.iterdir())
-        self.assertEqual(files, ["answer.toml", "input.json", "observation.json", "plan.json", "report.txt"])
+        self.assertEqual(files, ["answer.toml", "confirmation.json", "input.json", "observation.json", "plan.json", "report.txt"])
         self.assertTrue(all(stat.S_IMODE((handoff / f).stat().st_mode) == 0o600 for f in files))
         derived, made = json.loads((handoff / "input.json").read_text()), json.loads((handoff / "plan.json").read_text())
         self.assertEqual([d["udev"]["ID_SERIAL"] for d in derived["disks"] if d["role"] == "target"], [SATA])

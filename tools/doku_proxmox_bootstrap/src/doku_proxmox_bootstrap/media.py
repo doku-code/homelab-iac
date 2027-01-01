@@ -62,6 +62,9 @@ ANSWER_FILE = "answer.toml"
 SETTINGS_FILE = "settings.json"
 BUNDLE_FILES = ("input.json", "envelope.json", SETTINGS_FILE)
 CRYPT_FILE = "password.crypt"
+CONFIRMATION_VALID = datetime.timedelta(minutes=15)  # a confirmation is for the restart that follows it (finding 4)
+HANDED_NOTE = ("q now RESTARTS this machine into the boot step, which installs it (the disk marked ERASE is erased); "
+               "x cancels the handoff, then q powers off.")
 HOSTNAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 STAMP = "%Y%m%dT%H%M%SZ"
 
@@ -422,6 +425,16 @@ def step_checks(found, handoff, fresh, now):
         return ["the handed-off input names no host"], None, None, None
     context = bundle_context(found.data / "bundle" / name, found.value)
     reasons = []
+    try:  # the confirmation is for the restart that follows it: at most CONFIRMATION_VALID old, never from the future
+        confirmed_at = envelope.parse(handoff["confirmation"].get("confirmed_at"))
+        if confirmed_at > now:
+            reasons.append(f"the confirmation ({envelope.stamp(confirmed_at)}) is later than this clock "
+                           f"({envelope.stamp(now)})")
+        elif now - confirmed_at > CONFIRMATION_VALID:
+            reasons.append(f"the confirmation ({envelope.stamp(confirmed_at)}) is more than 15 minutes old by this "
+                           f"clock ({envelope.stamp(now)}): confirm again on the console")
+    except (Refused, TypeError, ValueError):
+        reasons.append("the handoff holds no readable time of its confirmation")
     moved = model.hardware_differences(handoff["observation"], fresh)
     if moved:
         reasons.append(f"the {', '.join(moved)} differ from what was confirmed")
@@ -453,10 +466,11 @@ def step_checks(found, handoff, fresh, now):
 def read_handoff(directory):
     files = {"input": read_json(directory / "input.json"), "plan": read_json(directory / "plan.json"),
              "observation": read_json(directory / "observation.json"),
+             "confirmation": read_json(directory / "confirmation.json"),
              "answer": read_file(directory / ANSWER_FILE).decode("utf-8", "replace"),
              "report": read_file(directory / "report.txt").decode("utf-8", "replace")}
-    if not isinstance(files["plan"], dict) or not isinstance(files["observation"], dict):
-        raise Refused("the handoff's plan or observation is not a JSON object")
+    if not all(isinstance(files[k], dict) for k in ("plan", "observation", "confirmation")):
+        raise Refused("the handoff's plan, observation or confirmation is not a JSON object")
     return files
 
 
@@ -577,16 +591,35 @@ def discover(found, host, now, say):
     return seen
 
 
-def console(found, context, seen, host, clock, loop):
-    """The terminal interface on this console; True when it handed off a confirmed plan."""
+class Stopped(Exception):
+    """A signal (the terminal gone, a termination) while the console runs."""
+
+
+def console(found, context, seen, host, clock, loop, say=print):
+    """The terminal interface on this console; True when it handed off a confirmed plan. Any other end (an exception, a
+    signal, the terminal gone) clears the handoff and says so (review 1, finding 4): nothing a person did not finish
+    confirming survives into the next boot."""
+    import signal
     from .tui import app
     directory = private(found.data / "session")
     handoff = model.FileHandoff(directory / "handoff")
     handoff.clear()
     session = model.start(context, seen, clock())
     environment = app.Environment(clock=clock, observe=host.collect, deliver=handoff,
-                                  report_path=directory / "report.txt", void=handoff.clear)
-    (loop or app.main)(session, environment)
+                                  report_path=directory / "report.txt", void=handoff.clear, handed_note=HANDED_NOTE)
+
+    def stop(number, _frame):
+        raise Stopped(signal.Signals(number).name)
+    saved = {n: signal.signal(n, stop) for n in (signal.SIGHUP, signal.SIGTERM)}
+    try:
+        (loop or app.main)(session, environment)
+    except BaseException as error:
+        handoff.clear()
+        say(f"{MARK} console stopped ({reason_of(error)}): the handoff was cleared; nothing will be installed")
+        raise Refused(f"the console stopped ({reason_of(error)}); the handoff was cleared") from None
+    finally:
+        for number, handler in saved.items():
+            signal.signal(number, handler)
     return handoff.directory.is_dir() and not handoff.directory.is_symlink()
 
 
@@ -606,7 +639,7 @@ def main(host=None, clock=plan.utcnow, loop=None, say=print, mounts=MOUNTS):
             return 0
     seen = discover(found, host, clock(), say)
     context = offered(found, seen, say) or universal_context(found)
-    handed = console(found, context, seen, host, clock, loop)
+    handed = console(found, context, seen, host, clock, loop, say)
     host.sync()
     if handed:
         say(f"{MARK} handed off: the machine restarts for the boot step")

@@ -10,6 +10,7 @@ import datetime
 import json
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -24,7 +25,7 @@ sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(HERE))
 
 from doku_proxmox_bootstrap import Refused, envelope, media, stick  # noqa: E402
-from doku_proxmox_bootstrap.tui import app  # noqa: E402
+from doku_proxmox_bootstrap.tui import app, screens  # noqa: E402
 from test_envelope import base_plan  # noqa: E402
 from test_generator import NOW, PASSWORD, SETTINGS, hashed  # noqa: E402
 from test_tui_cli import driven  # noqa: E402
@@ -285,7 +286,7 @@ class Flow(Stick):
         self.assertEqual(self.host.events, ["sync", "reboot"])
         self.assertTrue(self.handoff().is_dir())
         self.assertEqual(sorted(p.name for p in self.handoff().iterdir()),
-                         ["answer.toml", "input.json", "observation.json", "plan.json", "report.txt"])
+                         ["answer.toml", "confirmation.json", "input.json", "observation.json", "plan.json", "report.txt"])
         confirmed = json.loads((self.handoff() / "plan.json").read_text())
         self.assertEqual(confirmed["bound"]["target_disks"], [{"property": "ID_SERIAL", "value": SATA}])
         self.assertEqual(stick.flag_of(self.env.read_bytes()), None, "the console arms nothing")
@@ -303,7 +304,7 @@ class Flow(Stick):
         self.assertFalse(self.handoff().exists())
         (used,) = list((self.data / "used").iterdir())
         self.assertTrue(used.name.endswith(confirmed["digest"][:12]))
-        self.assertEqual(sorted(p.name for p in used.iterdir()), ["input.json", "observation.json", "plan.json", "report.txt"])
+        self.assertEqual(sorted(p.name for p in used.iterdir()), ["confirmation.json", "input.json", "observation.json", "plan.json", "report.txt"])
         self.assertFalse((directory / media.CRYPT_FILE).exists(), "the used machine's crypt is removed")
         self.assertIn(f"{media.MARK} bundle syn-pve-01: its crypt was removed", said)
         self.assert_never_said(said)
@@ -520,10 +521,117 @@ class Refusals(Stick):
         self.assertIn("the collector failed", (moved / "refusal.txt").read_text())
         self.assertEqual(stick.flag_of(self.env.read_bytes()), None)
 
+    def test_a_confirmation_older_than_15_minutes(self):
+        """Review 1, finding 4: a confirmation is for the restart that follows it, not for a boot days later."""
+        self.confirmed()
+        self.assertEqual(json.loads((self.handoff() / "confirmation.json").read_text()),
+                         {"confirmed_at": envelope.stamp(NOW)})
+        self.refused(NOW + datetime.timedelta(minutes=16), "is more than 15 minutes old by this clock")
+
+    def test_a_confirmation_from_the_future(self):
+        self.confirmed()
+        self.edit("confirmation.json", lambda c: c.update(confirmed_at=envelope.stamp(LATER + datetime.timedelta(hours=1))))
+        self.refused(LATER, "is later than this clock")
+
+    def test_a_handoff_without_its_confirmation_time(self):
+        for change, words in ((lambda: (self.handoff() / "confirmation.json").unlink(), "confirmation.json: not readable"),
+                              (lambda: self.edit("confirmation.json", lambda c: c.update(confirmed_at="yesterday")),
+                               "no readable time of its confirmation"),
+                              (lambda: self.edit("confirmation.json", lambda c: c.clear()),
+                               "no readable time of its confirmation")):
+            with self.subTest(words):
+                self.setUp()
+                self.confirmed()
+                change()
+                self.refused(LATER, words)
+
     def test_the_crypt_of_the_observed_machine_goes_even_when_the_handoff_names_another(self):
         self.confirmed()
         self.edit("input.json", lambda d: d["host"].update(hostname="syn-pve-77"))
         self.refused(LATER, "bundle 'syn-pve-77': not a bundle directory")
+
+
+class ConsoleEnds(Stick):
+    """Review 1, finding 4: only a confirmed handoff the operator left with q survives into the next boot."""
+    THROUGH_H = CONFIRM[:CONFIRM.index("h") + 1]
+
+    def test_after_h_the_screen_says_q_restarts_into_the_installation(self):
+        self.bundle()
+        messages = []
+        media.main(host=self.host, clock=lambda: NOW, loop=driven(self.THROUGH_H, seen_by=messages), say=lambda _: None,
+                   mounts=self.root)
+        self.assertTrue(messages[-1].startswith("Handed off: "), messages[-1])
+        self.assertTrue(messages[-1].endswith(media.HANDED_NOTE))
+        self.assertIn("RESTARTS this machine into the boot step", media.HANDED_NOTE)
+
+    def test_the_handoff_carries_the_confirmations_time_not_its_own(self):
+        """Confirmed at NOW, handed off 20 minutes later: the boot step reads NOW, and refuses."""
+        self.bundle()
+        current = {"t": NOW}
+
+        def loop(session, environment):
+            view = screens.View()
+            for key in self.THROUGH_H:
+                if key == "h":
+                    current["t"] = NOW + datetime.timedelta(minutes=20)
+                session, view, _ = app.handle(session, view, key, environment)
+            return session
+        media.main(host=self.host, clock=lambda: current["t"], loop=loop, say=lambda _: None, mounts=self.root)
+        self.assertEqual(json.loads((self.handoff() / "confirmation.json").read_text()),
+                         {"confirmed_at": envelope.stamp(NOW)})
+        said = []
+        self.host.events.clear()
+        media.main(host=self.host, clock=lambda: NOW + datetime.timedelta(minutes=21), loop=driven(["q"]),
+                   say=said.append, mounts=self.root)
+        self.assertTrue(any("is more than 15 minutes old" in s for s in said), said)
+
+    def test_x_cancels_the_handoff(self):
+        self.bundle()
+        messages = []
+        media.main(host=self.host, clock=lambda: NOW, loop=driven([*self.THROUGH_H, "x", "q"], seen_by=messages),
+                   say=lambda _: None, mounts=self.root)
+        self.assertIn("Cancelled: no confirmation and no handoff; nothing will be installed.", messages)
+        self.assertFalse(self.handoff().exists())
+        self.assertEqual(self.host.events[-1], "poweroff")
+
+    def stopped(self, stop):
+        self.bundle()
+        keys = driven(self.THROUGH_H)
+
+        def loop(session, environment):
+            keys(session, environment)
+            assert (self.data / "session" / "handoff").is_dir(), "handed off before the stop"
+            stop()
+        said = []
+        with self.assertRaises(Refused) as caught:
+            media.main(host=self.host, clock=lambda: NOW, loop=loop, say=said.append, mounts=self.root)
+        self.assertFalse(self.handoff().exists(), "the handoff is cleared")
+        self.assertIn("the handoff was cleared", str(caught.exception))
+        self.assertTrue(any("console stopped" in s and "nothing will be installed" in s for s in said), said)
+        self.assertNotIn("reboot", self.host.events)
+        return str(caught.exception)
+
+    def test_an_interrupt_after_h(self):
+        def interrupt():
+            raise KeyboardInterrupt
+        self.assertIn("KeyboardInterrupt", self.stopped(interrupt))
+
+    def test_the_terminal_gone_after_h(self):
+        self.assertIn("SIGHUP", self.stopped(lambda: os.kill(os.getpid(), signal.SIGHUP)))
+
+    def test_a_termination_after_h(self):
+        self.assertIn("SIGTERM", self.stopped(lambda: os.kill(os.getpid(), signal.SIGTERM)))
+
+    def test_a_crash_after_h(self):
+        def crash():
+            raise RuntimeError("curses gave up")
+        self.assertIn("RuntimeError: curses gave up", self.stopped(crash))
+
+    def test_the_signal_handlers_are_restored(self):
+        before = signal.getsignal(signal.SIGHUP)
+        self.bundle()
+        media.main(host=self.host, clock=lambda: NOW, loop=driven(["q"]), say=lambda _: None, mounts=self.root)
+        self.assertEqual(signal.getsignal(signal.SIGHUP), before)
 
 
 class AfterTheFirstWrite(Stick):
@@ -617,7 +725,8 @@ class Launcher(unittest.TestCase):
         (self.doku / "pkg" / "doku_proxmox_bootstrap" / "media.py").write_text("# stand-in\n")
         bash = shutil.which("bash")
         # python3 stands in for the flow: it records its arguments and exits with the code asked for.
-        (self.bin / "python3").write_text(f"#!{bash}\necho \"python3 $*\" >> \"$LOG\"\nexit \"${{FLOW_EXIT:-0}}\"\n")
+        (self.bin / "python3").write_text(f"#!{bash}\necho \"python3 $*\" >> \"$LOG\"\n"
+                                          f"grep SigIgn /proc/$$/status >> \"$LOG\"\nexit \"${{FLOW_EXIT:-0}}\"\n")
         (self.bin / "python3").chmod(0o755)
         self.sums()
 
@@ -661,6 +770,12 @@ class Launcher(unittest.TestCase):
             done, log = self.launch()
             self.assertIn(f"DOKU-MEDIA launcher: {words}: nothing more is started; a shell follows", done.stdout, words)
             self.assertEqual(log, "", f"the flow never started: {words}")
+
+    def test_the_flow_runs_with_ctrl_c_ignored(self):
+        """Review 1, finding 4: an interrupt reaches neither the flow nor the launcher, so a shell is left."""
+        _, log = self.launch()
+        (line,) = [l for l in log.splitlines() if l.startswith("SigIgn:")]
+        self.assertTrue(int(line.split()[1], 16) & (1 << (2 - 1)), line)
 
     def test_a_flow_that_stops_leaves_a_shell(self):
         done, log = self.launch(flow_exit=1)

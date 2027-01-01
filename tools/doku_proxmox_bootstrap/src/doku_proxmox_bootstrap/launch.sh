@@ -39,7 +39,11 @@ present="$(find . -type f ! -path ./SHA256SUMS | LC_ALL=C sort)"
 [ "$listed" = "$present" ] || shell "the files beside the launcher are not the ones SHA256SUMS lists"
 sha256sum --check --strict --quiet SHA256SUMS >/dev/null 2>&1 || shell "a file beside the launcher does not match SHA256SUMS"
 echo "$mark launcher: $lines files checked against SHA256SUMS"
+# Ctrl-C reaches neither the flow nor this launcher while the flow runs (review 1, finding 4): an interrupted console
+# would leave no shell; the flow itself clears an unfinished handoff on any other end. The shell afterwards has it back.
+trap '' INT
 python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from doku_proxmox_bootstrap import media; sys.exit(media.entry())' \
   "$here/pkg"
 code=$?
+trap - INT
 [ "$code" = 0 ] || shell "the single-media flow stopped (exit $code)"

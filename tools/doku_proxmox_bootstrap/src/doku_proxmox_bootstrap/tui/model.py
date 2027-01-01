@@ -68,6 +68,7 @@ class Session:
     plan: Optional[dict] = None
     findings: tuple = ()
     confirmed: Optional[str] = None  # the plan digest the typed host name confirmed
+    confirmed_at: str = ""           # when it was confirmed, by the console's clock (the stick's boot step bounds it)
     requests: tuple = ()
     message: str = ""
     history: tuple = ()              # earlier derived inputs, for undo
@@ -392,8 +393,9 @@ def permitted(session, confirmation=True):
     return not reasons, reasons
 
 
-def confirm(session, typed):
-    """The typed host name confirms this plan's digest, and nothing else; any other text confirms nothing."""
+def confirm(session, typed, now=None):
+    """The typed host name confirms this plan's digest, and nothing else; any other text confirms nothing. now: the
+    confirmation's time, which the handoff carries (#1236 review 1, finding 4)."""
     ok, reasons = permitted(session, confirmation=False)
     if not ok:
         return refuse(session, "Nothing can be confirmed: " + "; ".join(reasons[:3]))
@@ -401,6 +403,7 @@ def confirm(session, typed):
         return dataclasses.replace(session, confirmed=None,
                                    message="That is not the host name: nothing is confirmed.")
     return dataclasses.replace(session, confirmed=session.plan["digest"],
+                               confirmed_at=envelope.stamp(now) if now is not None else "",
                                message=f"Confirmed: this machine, the disk marked ERASE and plan "
                                        f"{session.plan['digest'][:12]}.")
 
@@ -414,6 +417,7 @@ class Approved:
     plan: dict
     report: str
     observation: Optional[dict] = None
+    confirmed_at: str = ""  # when the plan was confirmed (the handoff's time when the console did not record one)
 
 
 def report(session):
@@ -450,7 +454,8 @@ def handoff(session, fresh, now, deliver: Callable[[Approved], object]):
     plan.verify(session.plan, again.plan, now)
     envelope.read(again.context.envelope, again.context.base, now)
     return deliver(Approved(document=again.derived, answer_text=again.answer_text, plan=again.plan,
-                            report=report(again), observation=again.seen))
+                            report=report(again), observation=again.seen,
+                            confirmed_at=session.confirmed_at or envelope.stamp(now)))
 
 
 class FileHandoff:
@@ -461,7 +466,7 @@ class FileHandoff:
     are written into a private temporary sibling, which is renamed to the directory last; clear() removes it and any
     partial sibling, and the console calls it at start and whenever a confirmation is voided."""
     PARTIAL = ".partial-"
-    FILES = ("input.json", "answer.toml", "plan.json", "report.txt", "observation.json")
+    FILES = ("input.json", "answer.toml", "plan.json", "report.txt", "observation.json", "confirmation.json")
 
     def __init__(self, directory):
         self.directory = Path(directory)
@@ -498,7 +503,8 @@ class FileHandoff:
                      "answer.toml": approved.answer_text,
                      "plan.json": json.dumps(approved.plan, indent=2, sort_keys=True) + "\n",
                      "report.txt": approved.report,
-                     "observation.json": json.dumps(approved.observation, indent=2, sort_keys=True) + "\n"}
+                     "observation.json": json.dumps(approved.observation, indent=2, sort_keys=True) + "\n",
+                     "confirmation.json": json.dumps({"confirmed_at": approved.confirmed_at}, sort_keys=True) + "\n"}
             for name in self.FILES:
                 write_private(staging / name, files[name].encode())
             staging.rename(self.directory)  # the last step: before it, no handoff directory exists at all

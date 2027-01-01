@@ -32,6 +32,7 @@ class Environment:
     deliver: Callable[[model.Approved], object]
     report_path: Optional[Path] = None
     void: Optional[Callable[[], object]] = None  # called whenever a confirmation is voided: clears the handoff
+    handed_note: str = ""  # what follows a handoff here (the stick: q restarts into the installation; #1236 finding 4)
 
 
 def cursor_limit(session, screen):
@@ -82,7 +83,7 @@ def step(session, view, key, env, rows):
         if key == ESC:
             return session, dataclasses.replace(view, screen=6, typing=""), False
         if key in ENTER:
-            confirmed = model.confirm(session, view.typing)
+            confirmed = model.confirm(session, view.typing, now())
             return confirmed, dataclasses.replace(view, typing=""), False
         if key in BACKSPACE:
             return session, dataclasses.replace(view, typing=view.typing[:-1]), False
@@ -94,9 +95,13 @@ def step(session, view, key, env, rows):
         if key == "h":
             try:
                 target = model.handoff(session, env.observe(), now(), env.deliver)
-                return dataclasses.replace(session, message=f"Handed off: {target}."), view, False
+                return dataclasses.replace(session, message=f"Handed off: {target}. {env.handed_note}".strip()), view, False
             except Refused as refusal:
                 return model.refused_handoff(session, refusal), view, False
+        if key == "x":  # the confirmation and, through env.void, its handoff withdrawn
+            return dataclasses.replace(session, confirmed=None, confirmed_at="",
+                                       message="Cancelled: no confirmation and no handoff; nothing will be installed."), \
+                view, False
         if key == ESC:
             return session, dataclasses.replace(view, screen=6), False
     if isinstance(key, str) and key in "1234567" and len(key) == 1:
