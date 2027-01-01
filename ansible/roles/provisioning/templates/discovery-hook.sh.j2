@@ -1,6 +1,6 @@
 #!/bin/sh
 # Managed by Ansible (role provisioning): live-config runs this as root in the live system, in memory (parameter hooks=).
-# It leaves a unit that starts once the system is up, so the hardware is settled and the result ends on the console.
+# It leaves a unit that starts once the system is up, so the hardware is settled and the result has a screen of its own (the eighth), which no login clears.
 mkdir -p /run/doku-discovery
 for name in collector.py send.py; do
   wget -q -O "/run/doku-discovery/$name" "http://{{ provisioning_address }}/discovery/$name" || echo "DISCOVERY FAILED: $name"
@@ -8,13 +8,14 @@ done
 cat > /etc/systemd/system/doku-discovery.service <<'UNIT'
 [Unit]
 Description=DokuLab hardware discovery
-After=multi-user.target network-online.target systemd-udev-settle.service
+After=multi-user.target getty.target network-online.target systemd-udev-settle.service
 Wants=network-online.target
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 -I -B /run/doku-discovery/send.py {{ provisioning_address }} /run/doku-discovery/collector.py
-StandardOutput=journal+console
-StandardError=journal+console
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty8
 UNIT
 systemctl daemon-reload
 systemctl start --no-block doku-discovery.service

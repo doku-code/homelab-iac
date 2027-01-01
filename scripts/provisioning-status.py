@@ -1,35 +1,24 @@
 #!/usr/bin/env python3
 """What a machine would fetch from the network boot server (make provisioning-status, #1107): read-only.
 
-The iPXE loader and its first script over TFTP, the menu over HTTP, and the sizes of the release's files; with --full the
+The iPXE loader and its first script over TFTP (asked on the server), the menu over HTTP, and the sizes of the release's files; with --full the
 files are read whole and compared with the local release's SHA256SUMS. Exit 0 when everything a boot needs is served."""
 import argparse
 import hashlib
 import re
-import socket
-import struct
+import subprocess
 import sys
 import urllib.request
 from pathlib import Path
 
 
-def tftp(server, name, timeout=5):
-    """One file by TFTP (RFC 1350, 512-byte blocks), as firmware reads it."""
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.settimeout(timeout)
-        s.sendto(struct.pack("!H", 1) + name.encode() + b"\0octet\0", (server, 69))
-        data, expected = b"", 1
-        while True:
-            packet, peer = s.recvfrom(4 + 512)
-            code, block = struct.unpack("!HH", packet[:4])
-            if code == 5:
-                raise OSError(f"{name}: {packet[4:-1].decode(errors='replace')}")
-            if code == 3 and block == expected & 0xFFFF:
-                data += packet[4:]
-                expected += 1
-            s.sendto(struct.pack("!HH", 4, block), peer)
-            if len(packet) < 4 + 512:
-                return data
+def tftp(server, name):
+    """One file by TFTP, asked on the server itself: TFTP answers from another port, which the workstation's firewall drops."""
+    done = subprocess.run(["ssh", "-o", "BatchMode=yes", f"debian@{server}", f"curl -s -S -m 10 tftp://{server}/{name}"],
+                          capture_output=True, timeout=30)
+    if done.returncode:
+        raise OSError(done.stderr.decode(errors="replace").strip()[-200:])
+    return done.stdout
 
 
 def main(argv=None):
@@ -54,7 +43,7 @@ def main(argv=None):
         try:
             data = tftp(args.server, name)
             say(data.startswith(magic),f"tftp {name}: {len(data)} bytes")
-        except OSError as error:
+        except (OSError, subprocess.TimeoutExpired) as error:
             say(False, f"tftp {name}: {error}")
     try:
         menu = urllib.request.urlopen(f"http://{args.server}/boot.ipxe", timeout=10).read().decode()
