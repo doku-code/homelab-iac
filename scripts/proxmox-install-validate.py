@@ -58,10 +58,12 @@ Result: .local/proxmox-install/validation/install-<UTC time>/ holds result.json,
 observation, the input, the plan, the manifests, what the installed system printed and the negative runs' screens.
 
 single-stick (#1236 increment 1; the lead's comments 5150 and 5167): the single provisioning stick on a VM.
+  0. Refused before the lease when the workstation lacks the space for the release, one stick and a margin (run 2).
   1. `up` of a single-stick VM (the installer machine's disks, 8 GiB: the installer image is held in memory); steps 2
      and 3 of install up to the plan.
-  2. The stick images in the work directory: the release stage, the stick stage (the run's plan, its answer, its
-     one-time flag, the serial console), and two controls without an answer (stick.assemble's validation variants).
+  2. The release stage. Each stick image is made in the work directory just before its control and deleted after it:
+     two controls without an answer (stick.assemble's validation variants), then the stick stage's (the run's plan,
+     its answer, its one-time flag, the serial console).
   3. Each image onto `local` (sparse; the free space checked first) and attached as a USB disk by one fixed QEMU `args`
      line (STICK_ARGS: the image's path its only variable, derived and checked by the host scripts), booted ahead of
      the order scsi1; the console read throughout, its lines of interest in report.md:
@@ -635,6 +637,23 @@ class Tools:
             return site_install.live_iso(settings, self.download)
         except SystemExit as error:
             raise Failure(dv.EXIT_GUARD, str(error)) from None
+
+    def cached_bytes(self, settings):
+        """The pinned images' sizes in the cache ("iso", "live"), None for one not fetched yet: read without fetching."""
+        sizes = {}
+        for key, find in (("iso", site_install.source_iso), ("live", site_install.live_iso)):
+            try:
+                sizes[key] = find(settings, False).stat().st_size
+            except (SystemExit, OSError):
+                sizes[key] = None
+        return sizes
+
+    def free_bytes(self, path):
+        """The free bytes of the file system that holds path (its nearest existing directory)."""
+        path = Path(path).absolute()
+        while not path.exists():
+            path = path.parent
+        return shutil.disk_usage(path).free
 
     def negative_stick(self, settings, release, live, workdir, name, newc):
         """A stick without an answer, its flag set (the single-stick run's controls a and b): stick.assemble's
@@ -1409,6 +1428,15 @@ class Installation(Run):
 
 STICK_FOUND = "found proxmox ISO image inside initrd image"  # Proxmox's init, the ISO in the initial RAM disk
 STICK_NOT_FOUND = "no device with valid ISO found"  # Proxmox's init, no medium found
+# The workstation's space for a single-stick run (run 2 of #1236), checked before the lease: the release is the official
+# ISO prepared with --pxe (run 2: 1.8 GiB from the 1.6 GiB ISO) and its loaders; a stick is sized by stick.layout from
+# the release and the live image (sparse, so its real content is less); an image not yet in the cache is counted at
+# its estimate; the margin stays free for every other session on the machine.
+GIB = 1024 ** 3
+RELEASE_EXTRA = GIB // 2
+ISO_ESTIMATE = 2 * GIB
+LIVE_ESTIMATE = 4 * GIB
+SPACE_MARGIN = 4 * GIB
 STICK_ISO_WAIT = 900  # seconds for the installer's init to say whether it found its ISO (1.7 GiB read over USB first)
 LIVE_BOOT_WAIT = 600  # seconds for the default boot to reach the live system's prompt
 NEVER = re.compile(r"(?!)")
@@ -1460,13 +1488,16 @@ class SingleStick(Installation):
           (the answer from the stick's partition, the installation powers off), then the installation run's checks.
       (d) the same stick again, its flag cleared by its own first boot: the live system's prompt, no installer, and
           the installed disk, the Debian disk and the kept disk as they were.
-    The stick images go onto `local` one at a time, are removed after their control (the install stick after d), and
-    the stick's `args` leave the VM at every stop; the leftovers are read after the destroy."""
+    Each stick image is made just before its control, goes onto `local`, and leaves `local` and the work directory
+    after its control (the install stick after d), so the workstation holds the release and one image at most (run 2
+    of #1236: three images at once filled its disk); the stick's `args` leave the VM at every stop; the leftovers are
+    read after the destroy. The run is refused before its lease when the workstation lacks the space (before_up)."""
     MACHINE = STICK_MACHINE
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.sticks = {}  # case -> the stick image in the work directory
+        self.sticks = {}  # case -> the stick image in the work directory, while it exists
+        self.made = None  # what the sticks are made from: the stage directory, the input, the release, the live image
         self.stick_uploaded = False
         self.leftovers_seen = "not read"
         self.result = None
@@ -1481,14 +1512,26 @@ class SingleStick(Installation):
 
     # The sticks.
     def build(self, seen, name, ip, result):
+        """The plan and the release (the release stage checks its image); the sticks are made later, one per control."""
         stage_dir, path, source = self.planned(seen, name, ip, result)
         live = self.tools.live_iso(self.settings)
         self.tools.stage(["release", "--settings", self.settings_path, "--workdir", stage_dir, "--source-iso", source],
                          self.password)
-        release = stage_dir / "release"
+        self.made = {"stage_dir": stage_dir, "input": path, "release": stage_dir / "release", "live": live, "name": name}
+
+    def make_stick(self, case, result):
+        """The case's stick image, made now: the CLI's stick with the plan's answer (checked before it is uploaded), or
+        a control's stick without an answer."""
+        made, name = self.made, self.made["name"]
+        if case != "install":
+            self.sticks[case] = self.tools.negative_stick(self.settings, made["release"], made["live"],
+                                                          bootstrap.private_dir(self.work / f"stick-{case}"),
+                                                          f"{name}-stick-{case}", case != "no-newc")
+            return
+        stage_dir = made["stage_dir"]
         # The run authorizes its own plan, as the installation run does (a disposable target, PROXMOX_VALIDATION_APPROVED).
-        self.tools.stage(["stick", "--settings", self.settings_path, "--input", path, "--workdir", stage_dir,
-                          "--release", release, "--live-iso", live, "--serial-console",
+        self.tools.stage(["stick", "--settings", self.settings_path, "--input", made["input"], "--workdir", stage_dir,
+                          "--release", made["release"], "--live-iso", made["live"], "--serial-console",
                           "--authorized-digest", self.plan["digest"]], self.password)
         image = stage_dir / f"{name}-stick.img"
         self.sticks["install"] = image
@@ -1507,12 +1550,15 @@ class SingleStick(Installation):
         self.verdict(result, "stick.no_plain_password",
                      validation.check(not plain, "the root password is in the stick image" if plain else
                                       "the root password is nowhere in the stick image"), stop=True)
-        for case, newc in (("no-newc", False), ("no-answer", True)):
-            self.sticks[case] = self.tools.negative_stick(self.settings, release, live,
-                                                          bootstrap.private_dir(self.work / f"stick-{case}"),
-                                                          f"{name}-stick-{case}", newc)
+
+    def drop_stick(self, case):
+        """The case's image out of the work directory once `local` no longer holds it (its manifest stays)."""
+        path = self.sticks.pop(case, None)
+        if path is not None:
+            path.unlink(missing_ok=True)
 
     def put_stick(self, case, name, vmid, up):
+        self.make_stick(case, self.result)
         path = self.sticks[case]
         self.own(name, up)
         self.stick_uploaded = True
@@ -1594,6 +1640,7 @@ class SingleStick(Installation):
         self.own(name, up)
         self.host.script("stop", vmid, up["lease"])
         self.free_stick(name, vmid, up, case)
+        self.drop_stick(case)
         self.compare(result, at, before, self.digests(vmid), target="unchanged")
 
     # Control (c): Installation.install with the stick as its medium.
@@ -1642,6 +1689,7 @@ class SingleStick(Installation):
         self.own(name, up)
         self.host.script("stop", vmid, up["lease"])
         self.free_stick(name, vmid, up, "install")
+        self.drop_stick("install")
         self.compare(result, "stick.default", before, self.digests(vmid), target="unchanged")
 
     def body(self, result, name, vmid, ip, up):
@@ -1683,9 +1731,28 @@ class SingleStick(Installation):
         self.generated = "removed" if not errors else "not removed: " + "; ".join(errors)
         return self.generated
 
+    def space_needed(self):
+        """What the run writes to the work directory's file system at its peak (the release and one stick), the pinned
+        images still to fetch on the same file system, and the margin left for every other session on the machine."""
+        sizes = self.tools.cached_bytes(self.settings)
+        release = (sizes["iso"] or ISO_ESTIMATE) + RELEASE_EXTRA
+        stick = sticks.layout(release, sizes["live"] or LIVE_ESTIMATE)[1]
+        fetched = sum(estimate for key, estimate in (("iso", ISO_ESTIMATE), ("live", LIVE_ESTIMATE)) if sizes[key] is None)
+        return {"release": release, "stick": stick, "fetch": fetched, "margin": SPACE_MARGIN,
+                "total": release + stick + fetched + SPACE_MARGIN}
+
     def before_up(self):
-        """Refused unless pve-lab holds no stick leftovers (security review, finding 4): a killed run leaves its args
-        and images, and this run would otherwise find them only after its own destroy."""
+        """Refused before anything is leased when the workstation lacks the space for the release and one stick plus the
+        margin (run 2 of #1236); and unless pve-lab holds no stick leftovers (security review, finding 4): a killed run
+        leaves its args and images, and this run would otherwise find them only after its own destroy."""
+        need, free = self.space_needed(), self.tools.free_bytes(self.work)
+        if free < need["total"]:
+            gib = lambda n: f"{n / GIB:.1f} GiB"  # noqa: E731
+            fetch = f", the images to fetch {gib(need['fetch'])}" if need["fetch"] else ""
+            raise Failure(dv.EXIT_GUARD, f"the workstation has {gib(free)} free where the run works; it needs "
+                                         f"{gib(need['total'])} (the release {gib(need['release'])}, one stick "
+                                         f"{gib(need['stick'])}{fetch}, {gib(need['margin'])} left free for the other "
+                                         "sessions): refused before anything is leased")
         seen = self.read_leftovers()
         if seen != "none":
             raise Failure(dv.EXIT_GUARD, f"pve-lab holds stick leftovers ({seen}); remove them first: qm set <vmid> "

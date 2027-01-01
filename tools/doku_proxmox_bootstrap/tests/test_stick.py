@@ -43,12 +43,33 @@ def sbin(name):
 
 # What the container's xorriso reads back from a --pxe output (run 1 of #1236, comment 5246: the mode file, the disk
 # info as the cd builder writes it, the known SORRY), for the synthetic release.
+# What the release's read-back wrote from the real 9.3-1 --pxe image (#1236 comment 5250, the pinned container): the
+# files byte for byte; the log as xorriso printed it, the known SORRY and its notes.
 READBACK = {
     "auto-installer-mode.toml": 'mode = "partition"\npartition_label = "proxmox-ais"\n\n[http]\n',
-    "disk-info": "PRODUCT='pve'\nPRODUCTLONG='Proxmox VE'\nRELEASE='9.3'\nISORELEASE='1'\nISONAME='proxmox-ve'\n",
+    "disk-info": "RELEASE='9.3'\nISORELEASE='1'\nISONAME='proxmox-ve'\nARCH='amd64'\nPRODUCT='pve'\nPRODUCTLONG='Proxmox VE'\n",
     "answer": "absent\n",
-    "xorriso.log": "xorriso 1.5.6 : RockRidge filesystem manipulator, libburnia project.\n\n"
-                   "libburn : SORRY : Read start address 882848s larger than number of readable blocks 835840\n",
+    "xorriso.log": """xorriso 1.5.6 : RockRidge filesystem manipulator, libburnia project.
+
+Copying of file objects from ISO image to disk filesystem is: Enabled
+xorriso : NOTE : Loading ISO image tree from LBA 0
+libisofs: WARNING : Found hidden El-Torito image. Its size could not be figured out, so image modify or boot image patching may lead to bad results.
+libburn : SORRY : Read start address 882848s larger than number of readable blocks 835840
+libisofs: NOTE : Found Protective MBR with size range larger than the medium capacity
+xorriso : UPDATE :     925 nodes read in 1 seconds
+xorriso : NOTE : Detected El-Torito boot information which currently is set to be discarded
+Drive current: -indev '/r/pve.iso'
+Media current: stdio file, overwriteable
+Media status : is written , is appendable
+Boot record  : El Torito , MBR protective-msdos-label cyl-align-off GPT APM
+Media summary: 1 session, 835648 data blocks, 1632m data, 12.2g free
+Volume id    : 'PVE'
+xorriso : NOTE : Tolerated problem event of severity 'SORRY'
+xorriso : UPDATE :       1 files restored (    59b) in 1 seconds = 0.0xD
+Extracted from ISO image: file '/auto-installer-mode.toml'='/o/auto-installer-mode.toml'
+xorriso : UPDATE :       1 files restored (   102b) in 1 seconds = 0.0xD
+Extracted from ISO image: file '/.disk/info'='/o/disk-info'
+""",
 }
 
 
