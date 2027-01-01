@@ -5,6 +5,7 @@ Synthetic fixtures only; no terminal except where a finding is about one.
 """
 import copy
 import curses
+import json
 import dataclasses
 import datetime
 import shutil
@@ -23,7 +24,7 @@ from doku_proxmox_bootstrap import Refused, envelope, iso  # noqa: E402
 from doku_proxmox_bootstrap.tui import app, model, screens  # noqa: E402
 from test_envelope import base_plan  # noqa: E402
 from test_generator import NOW  # noqa: E402
-from test_tui_model import LATER, SEEN, second_card, world  # noqa: E402
+from test_tui_model import LATER, SEEN, base_input, second_card, world  # noqa: E402
 from test_tui_screens import env, keys  # noqa: E402
 
 NAME = "syn-pve-01"
@@ -192,7 +193,8 @@ class Finding2(unittest.TestCase):
             if len(calls) == 3:
                 raise OSError("disk full")
             return iso.write_private(path, data, mode)
-        with unittest.mock.patch.object(iso, "write_private", failing), self.assertRaises(OSError):
+        with unittest.mock.patch.object(iso, "write_private", failing), \
+                self.assertRaisesRegex(Refused, "could not be written .*: nothing was handed off"):
             self.deliver(session)
         self.assertEqual(list(self.dir.iterdir()), [], "neither the old set, nor a mixed one, nor a partial")
 
@@ -245,6 +247,294 @@ class Finding3(unittest.TestCase):
     def test_the_minimum_itself_acts(self):
         session, view, _ = app.handle(world(), screens.View(), "7", env(), screens.MIN_ROWS, screens.MIN_COLS)
         self.assertEqual(view.screen, 7)
+
+
+class Finding6And8(unittest.TestCase):
+    """The stick: compared by identity and size only; recognised by the observed disk, whatever identity named it."""
+
+    def stick_of(self, seen):
+        (found,) = [d for d in seen["storage"] if d["kind"] == "usb"]
+        return found
+
+    def test_the_stick_rewritten(self):
+        seen = copy.deepcopy(SEEN)
+        self.stick_of(seen)["signatures"] = [{"device": "/dev/sdb", "fingerprint": "b" * 32, "kind": "vfat"}]
+        self.assertEqual([r for r in model.blocking(model.reobserve(world(), seen, LATER)) if "hardware" in r], [],
+                         "new file systems on the stick are not a difference of the machine")
+        self.stick_of(seen)["size_bytes"] += 512
+        self.assertIn("the stick's size changed", " | ".join(model.blocking(model.reobserve(world(), seen, LATER))))
+
+    def test_other_disks_are_still_compared_whole(self):
+        seen = copy.deepcopy(SEEN)
+        seen["storage"][1]["signatures"] = [{"device": "/dev/sda", "fingerprint": "b" * 32, "kind": "vfat"}]
+        self.assertIn("its size or signatures changed", " | ".join(model.blocking(model.reobserve(world(), seen,
+                                                                                                    LATER))))
+
+    def seen_with_short_serial(self):
+        seen = copy.deepcopy(SEEN)
+        self.stick_of(seen)["udev"]["ID_SERIAL_SHORT"] = "SYN-STICK-0001"
+        return seen
+
+    def test_named_by_an_identity_the_input_does_not_list(self):
+        seen = self.seen_with_short_serial()
+        session = model.start(dataclasses.replace(world().context, stick="SYN-STICK-0001"), seen, NOW)
+        stick_value = self.stick_of(SEEN)["udev"]["ID_SERIAL"]
+        self.assertIn("provisioning stick: never a target", model.select_target(session, stick_value, NOW).message)
+        forged = copy.deepcopy(session.derived)
+        for disk in forged["disks"]:
+            disk["role"] = "target" if stick_value in disk["udev"].values() else "excluded"
+        self.assertIn("the provisioning stick is the target", model.agreement(forged, seen, session.context))
+
+    def test_two_disks_match_the_stick(self):
+        """R9: --stick matching two observed disks identifies none, and nothing is permitted."""
+        seen = copy.deepcopy(SEEN)
+        seen["storage"][1]["udev"]["ID_WWN"] = "syn.stick.twin"
+        self.stick_of(seen)["udev"]["ID_WWN"] = "syn.stick.twin"
+        session = model.start(dataclasses.replace(world().context, stick="syn.stick.twin"), seen, NOW)
+        self.assertIn("the provisioning stick is not identified", " | ".join(model.blocking(session)))
+        self.assertFalse(model.permitted(session, confirmation=False)[0])
+
+
+class Finding7(unittest.TestCase):
+    """A person at a terminal: no keys piped in, no spinning on a terminal that has gone."""
+
+    class Stream:
+        def __init__(self, tty):
+            self.tty = tty
+
+        def isatty(self):
+            return self.tty
+
+    def test_refused_without_a_terminal(self):
+        for stdin, stdout in ((False, True), (True, False), (False, False)):
+            with self.subTest(stdin=stdin, stdout=stdout), unittest.mock.patch.object(app.curses, "wrapper") as wrap:
+                with self.assertRaisesRegex(Refused, "needs a terminal"):
+                    app.main(world(), env(), stdin=self.Stream(stdin), stdout=self.Stream(stdout))
+                wrap.assert_not_called()
+
+    def test_a_terminal_that_has_gone(self):
+        class Gone:
+            reads = 0
+
+            def getmaxyx(self):
+                return 24, 80
+
+            def keypad(self, flag):
+                pass
+
+            erase = refresh = lambda self: None
+
+            def addstr(self, *args):
+                pass
+
+            def get_wch(self):
+                Gone.reads += 1
+                if Gone.reads > 2 * app.NO_INPUT:
+                    raise AssertionError("the loop spins on a terminal that has gone")
+                raise curses.error("no input")
+        with unittest.mock.patch.object(app.curses, "curs_set", lambda n: None), \
+                self.assertRaisesRegex(Refused, "no more input"):
+            app.run(Gone(), world(), env())
+        self.assertEqual(Gone.reads, app.NO_INPUT)
+
+    def test_a_locale_not_installed(self):
+        def broken(category, value):
+            raise app.locale.Error("unsupported locale setting")
+        with unittest.mock.patch.object(app.locale, "setlocale", broken), \
+                unittest.mock.patch.object(app.curses, "wrapper") as wrap, \
+                self.assertRaisesRegex(Refused, "locale is not installed"):
+            app.main(world(), env(), stdin=self.Stream(True), stdout=self.Stream(True))
+        wrap.assert_not_called()
+
+
+class Finding9(unittest.TestCase):
+    """Refusals at each boundary, never a traceback."""
+
+    def test_an_impossible_date(self):
+        context = world().context
+        for name in ("created", "expires"):
+            with self.subTest(name):
+                made = copy.deepcopy(context.envelope)
+                made[name] = "2026-13-01T00:00:00Z"
+                made["digest"] = envelope.envelope_digest(made)
+                with self.assertRaisesRegex(Refused, f"envelope's {name}: .* is not a time"):
+                    envelope.verify(made, context.base)
+                with self.assertRaisesRegex(Refused, "is not a time"):
+                    envelope.window(made, NOW)
+                session = model.start(dataclasses.replace(context, envelope=made), SEEN, NOW)
+                self.assertIn("not usable", session.message)
+                self.assertFalse(model.permitted(session)[0])
+
+    def test_the_collector_times_out_or_writes_no_json(self):
+        import subprocess
+        from doku_proxmox_bootstrap import cli
+
+        class Args:
+            collect, observation = True, None
+
+        def timeout(argv, **kwargs):
+            raise subprocess.TimeoutExpired(argv, 1)
+
+        def garbage(argv, **kwargs):
+            return subprocess.CompletedProcess(argv, 0, stdout="not json", stderr="")
+        for run, needle in ((timeout, "did not finish"), (garbage, "not a JSON document")):
+            with self.subTest(needle), self.assertRaisesRegex(Refused, needle):
+                cli.observer(Args(), run)()
+
+    def test_the_report_or_the_handoff_cannot_be_written(self):
+        environment = app.Environment(clock=lambda: NOW, observe=lambda: copy.deepcopy(SEEN),
+                                      deliver=lambda approved: None, report_path=Path("/nonexistent/dir/report.txt"))
+        session, _ = keys(world(), ["6", "w"], environment)
+        self.assertIn("could not be written", session.message)
+
+        def failing(approved):
+            raise Refused("the handoff could not be written (No space left on device): nothing was handed off")
+        environment = app.Environment(clock=lambda: NOW, observe=lambda: copy.deepcopy(SEEN), deliver=failing)
+        session, _ = keys(world(), ["7", *NAME, "\r", "h"], environment)
+        self.assertIn("could not be written", session.message)
+        self.assertIsNone(session.confirmed, "a refused handoff voids the confirmation")
+
+    def test_space_without_a_card(self):
+        session = dataclasses.replace(world(), seen={**SEEN, "network": []})
+        after, _ = keys(session, ["3", " "])
+        self.assertIn("No card was observed", after.message)
+
+
+class Finding10(unittest.TestCase):
+    """One character, one column: nothing but printable ASCII is drawn."""
+
+    def test_wide_and_bidirectional_characters(self):
+        for model_name in ("\u5bbd" * 30 + " disk", "SYN \u202eKCITS SIHT\u202c", "caf\u00e9 \u200b"):
+            with self.subTest(model_name):
+                seen = copy.deepcopy(SEEN)
+                seen["storage"][1]["model"] = model_name
+                session = model.start(world().context, seen, NOW)
+                for screen in range(1, 8):
+                    for rows, cols in ((24, 80), (43, 132)):
+                        lines = screens.render(session, screens.View(screen=screen), rows, cols)
+                        self.assertEqual(len(lines), rows)
+                        for line in lines:
+                            self.assertEqual(len(line), cols)
+                            self.assertTrue(all(" " <= c <= "~" for c in line), repr(line))
+                first = "\n".join(screens.render(session, screens.View(screen=1), 24, 80))
+                self.assertIn("THIS STICK", first)
+
+
+class ReviewerTests(unittest.TestCase):
+    """The tests the lead asked for besides the findings' (comment 5327): R4, R5."""
+
+    def test_r4_identity_twice_added_removed_key_case_variant(self):
+        session = world()
+        base, made = session.context.base, session.context.envelope
+        seen = copy.deepcopy(SEEN)
+        seen["storage"][0]["udev"]["ID_WWN"] = seen["storage"][1]["udev"]["ID_SERIAL"]  # the SATA identity twice
+        self.assertIn("observed 2 times", " | ".join(model.agreement(base, seen, session.context)))
+        added = copy.deepcopy(base)
+        added["disks"][1]["udev"]["ID_WWN"] = "syn.added"
+        removed = copy.deepcopy(base)
+        del removed["disks"][1]["udev"]["ID_SERIAL_SHORT"]
+        variant = copy.deepcopy(base)
+        variant["disks"][1]["udev"]["ID_SERIAL"] = variant["disks"][1]["udev"]["ID_SERIAL"].lower()
+        host = copy.deepcopy(base)
+        host["host"]["hostname"] = host["host"]["hostname"] + "x"
+        for name, derived, path in (("an added key", added, "$.disks[1].udev.ID_WWN"),
+                                    ("a removed key", removed, "$.disks[1].udev.ID_SERIAL_SHORT"),
+                                    ("a case variant", variant, "$.disks[1].udev.ID_SERIAL"),
+                                    ("another host name", host, "$.host.hostname")):
+            with self.subTest(name):
+                reasons = envelope.derived_refusals(made, base, derived)
+                self.assertTrue(any(r.startswith(path) and "a change for the controller" in r for r in reasons),
+                                reasons)
+
+    def test_r5_a_kept_disk_with_a_conflicting_signature(self):
+        """The console's own deployment_input.check: a producer that let it through would not make it plannable."""
+        seen = copy.deepcopy(SEEN)
+        seen["storage"][0]["signatures"].append({"device": "/dev/nvme0n1p2", "fingerprint": "c" * 32,
+                                                 "kind": "zfs_member"})
+        base = base_input(seen)
+        with unittest.mock.patch.object(envelope, "meaning", lambda document, profile: []):
+            context = world(seen=seen, base=base).context
+        session = model.start(context, seen, NOW)
+        moved = model.select_target(session, "SYN_SATA_1000_SYN-DISK-0002", NOW)
+        self.assertIn("zfs_member", " | ".join(model.blocking(moved)))
+        self.assertIsNone(moved.plan)
+        self.assertFalse(model.permitted(moved, confirmation=False)[0])
+
+
+CLI_CHILD = r"""
+import sys
+sys.path.insert(0, sys.argv[1]); sys.path.insert(0, sys.argv[2])
+from doku_proxmox_bootstrap import cli, plan
+from test_generator import NOW
+plan.utcnow = lambda: NOW
+sys.exit(cli.main(sys.argv[3:]))
+"""
+
+
+class EndToEnd(unittest.TestCase):
+    """(a) of the review: `tui` itself, real curses and the file handoff together, on a pseudo-terminal."""
+
+    def test_cli_tui_on_a_pty(self):
+        import fcntl
+        import os
+        import pty
+        import select
+        import struct
+        import subprocess
+        import termios
+        import time
+        from test_tui_cli import Entry
+        entry = Entry("setUp")
+        entry.setUp()
+        self.addCleanup(entry.doCleanups)
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+        argv = ["tui", "--out", str(entry.out), "--stick", "SYN_Stick_SYN-STICK-0001"]
+        for name in ("settings", "observation", "input", "envelope", "answer"):
+            argv += [f"--{name}", str(entry.paths[name])]
+        child = subprocess.Popen([sys.executable, "-c", CLI_CHILD, str(HERE.parent / "src"), str(HERE), *argv],
+                                 stdin=slave, stdout=slave, stderr=slave, close_fds=True,
+                                 env={**os.environ, "TERM": "xterm", "ESCDELAY": "25", "LANG": "C.UTF-8"})
+        os.close(slave)
+        output = b""
+
+        def settle(quiet=0.3, limit=15):
+            """Read until the terminal has been quiet for `quiet` seconds (the loop waits for a key)."""
+            nonlocal output
+            end, last = time.monotonic() + limit, time.monotonic()
+            while time.monotonic() < end and time.monotonic() - last < quiet:
+                if select.select([master], [], [], 0.05)[0]:
+                    try:
+                        chunk = os.read(master, 65536)
+                    except OSError:
+                        return
+                    if not chunk:
+                        return
+                    output += chunk
+                    last = time.monotonic()
+        curses.setupterm("xterm", os.open(os.devnull, os.O_WRONLY))
+        down = curses.tigetstr("kcud1") or b"\x1bOB"
+        try:
+            settle(quiet=1.0, limit=30)
+            for chunk in (b"4", down, b" ", b"7", NAME.encode(), b"\r", b"h", b"\x1b", b"q"):
+                os.write(master, chunk)
+                settle()
+            child.wait(timeout=30)
+            settle(quiet=0.2, limit=2)
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+            os.close(master)
+        self.assertEqual(child.returncode, 0, output[-2000:])
+        handoff = entry.out / "handoff"
+        self.assertEqual(sorted(p.name for p in handoff.iterdir()), sorted(model.FileHandoff.FILES))
+        derived = json.loads((handoff / "input.json").read_text())
+        self.assertEqual([d["udev"]["ID_SERIAL"] for d in derived["disks"] if d["role"] == "target"],
+                         ["SYN_SATA_1000_SYN-DISK-0002"], "the disk chosen by key is the one handed off")
+        digest = json.loads((handoff / "plan.json").read_text())["digest"]
+        self.assertIn(f"confirmed {digest}".encode(), output)
+        self.assertEqual([p.name for p in entry.out.iterdir()], ["handoff"], "no partial left beside it")
 
 
 if __name__ == "__main__":

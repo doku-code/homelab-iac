@@ -338,11 +338,19 @@ def crypt_of(path):
 def observer(args, run=subprocess.run):
     """How the console reads the hardware again: the collector (--collect, as root on the machine) or the file."""
     def collect():
-        result = run([sys.executable, "-I", "-B", collector.__file__], stdin=subprocess.DEVNULL, capture_output=True,
-                     timeout=collector.DEADLINE + 60)
+        try:
+            result = run([sys.executable, "-I", "-B", collector.__file__], stdin=subprocess.DEVNULL,
+                         capture_output=True, timeout=collector.DEADLINE + 60)
+        except subprocess.TimeoutExpired:
+            raise Refused(f"the collector did not finish within {collector.DEADLINE + 60} s") from None
+        except OSError as error:
+            raise Refused(f"the collector could not be started ({error.__class__.__name__})") from None
         if result.returncode != 0:
             raise Refused(f"the collector failed (exit {result.returncode})")
-        return observation.check(json.loads(result.stdout))
+        try:
+            return observation.check(json.loads(result.stdout))
+        except ValueError:
+            raise Refused("the collector's output is not a JSON document") from None
 
     def reread():
         return observation.check(deployment_input.load(args.observation))

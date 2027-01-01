@@ -49,7 +49,11 @@ def stamp(moment):
 
 
 def parse(value):
-    return datetime.datetime.strptime(value, STAMP).replace(tzinfo=datetime.timezone.utc)
+    """A UTC time of the envelope; Refused when it is none (the schema's pattern admits month 13)."""
+    try:
+        return datetime.datetime.strptime(value, STAMP).replace(tzinfo=datetime.timezone.utc)
+    except (TypeError, ValueError):
+        raise Refused(f"{str(value)[:32]!r} is not a time (YYYY-MM-DDTHH:MM:SSZ)") from None
 
 
 def identity(disk):
@@ -215,6 +219,11 @@ def verify(envelope, base):
     contracts.check(envelope, SCHEMA, "the envelope")
     if envelope_digest(envelope) != envelope["digest"]:
         raise Refused("the envelope was altered after it was made: its digest does not match its content")
+    for name in ("created", "expires"):
+        try:
+            parse(envelope[name])
+        except Refused as refusal:
+            raise Refused(f"the envelope's {name}: {refusal}") from None
     if envelope["base_input"]["sha256"] != input_digest(base):
         raise Refused("the envelope is for another deployment input: this machine's input is not the one decided on")
     if envelope["device"] != device(base):

@@ -10,6 +10,7 @@ import dataclasses
 import datetime
 import locale
 import os
+import sys
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -20,6 +21,7 @@ from . import model, screens
 ENTER = ("\n", "\r", curses.KEY_ENTER)
 BACKSPACE = ("\b", "\x7f", curses.KEY_BACKSPACE)
 ESC = "\x1b"
+NO_INPUT = 100  # consecutive read errors after which the terminal is taken as gone
 
 
 @dataclasses.dataclass(frozen=True)
@@ -117,7 +119,7 @@ def step(session, view, key, env, rows):
             return dataclasses.replace(session, message=str(refusal).replace("\n", " ")), view, False
     if key == "c" and view.screen in (2, 3, 4):
         return session, dataclasses.replace(view, prompting=True, prompt=""), False
-    if view.screen == 4 and session.derived and key in (" ", "k"):
+    if view.screen == 4 and session.derived and session.derived["disks"] and key in (" ", "k"):
         disk = session.derived["disks"][min(view.cursor, len(session.derived["disks"]) - 1)]
         value = deployment_input.pin(disk)[1]
         action = model.select_target if key == " " else model.keep_out
@@ -125,6 +127,8 @@ def step(session, view, key, env, rows):
     if view.screen == 4 and key == "u":
         return model.undo(session, now()), view, False
     if view.screen == 3 and key == " ":
+        if not session.seen["network"]:
+            return dataclasses.replace(session, message="No card was observed."), view, False
         card = session.seen["network"][min(view.cursor, len(session.seen["network"]) - 1)]
         if not card["mac_permanent"]:
             return dataclasses.replace(session, message="That card's permanent MAC is unknown: never the management card."), view, False
@@ -132,7 +136,11 @@ def step(session, view, key, env, rows):
     if view.screen == 6 and key == "w":
         if env.report_path is None:
             return dataclasses.replace(session, message="No report path was given (--out)."), view, False
-        write_private(Path(env.report_path), model.report(session).encode())
+        try:
+            write_private(Path(env.report_path), model.report(session).encode())
+        except OSError as error:
+            return dataclasses.replace(session, message=f"The session report could not be written "
+                                                        f"({error.strerror or error.__class__.__name__})."), view, False
         return dataclasses.replace(session, message=f"Session report written: {env.report_path}."), view, False
     return session, view, False
 
@@ -155,7 +163,7 @@ def run(stdscr, session, env, on_frame=None):
     except curses.error:
         pass
     stdscr.keypad(True)
-    view = screens.View()
+    view, errors = screens.View(), 0
     while True:
         rows, cols = stdscr.getmaxyx()
         lines = screens.render(session, view, rows, cols)
@@ -164,7 +172,11 @@ def run(stdscr, session, env, on_frame=None):
             on_frame(view, lines)
         try:
             key = stdscr.get_wch()
+            errors = 0
         except curses.error:
+            errors += 1  # a terminal that has gone gives nothing but errors: stop instead of spinning
+            if errors >= NO_INPUT:
+                raise Refused("the terminal gives no more input") from None
             continue
         if key == curses.KEY_RESIZE:
             continue
@@ -173,8 +185,15 @@ def run(stdscr, session, env, on_frame=None):
             return session
 
 
-def main(session, env, on_frame=None):
-    """The terminal's set-up around run(): the locale for printable characters, a short Esc delay."""
-    locale.setlocale(locale.LC_ALL, "")
+def main(session, env, on_frame=None, stdin=None, stdout=None):
+    """The terminal's set-up around run(): a person at a terminal (standard input and output both terminals, so keys
+    cannot be piped in; #1235 review 1, finding 7), the locale for printable characters, a short Esc delay."""
+    stdin, stdout = stdin or sys.stdin, stdout or sys.stdout
+    if not (stdin.isatty() and stdout.isatty()):
+        raise Refused("the console needs a terminal: standard input and output are not both one")
+    try:
+        locale.setlocale(locale.LC_ALL, "")
+    except locale.Error:
+        raise Refused("the terminal's locale is not installed: set LANG to one that is (C.UTF-8)") from None
     os.environ.setdefault("ESCDELAY", "25")
     return curses.wrapper(run, session, env, on_frame)

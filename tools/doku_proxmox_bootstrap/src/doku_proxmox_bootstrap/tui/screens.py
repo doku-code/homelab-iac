@@ -5,7 +5,9 @@ captured and tested as text. Keyboard only and no colour: state is written in wo
 `!` a finding, ERASE, KEEP, THIS STICK, [controller]), so a remote KVM or a serial console loses nothing. Below 80x24 it
 says so and draws nothing else.
 
-Every value that came from the machine passes through observation.printable before it is formatted. The machine's own
+Every value that came from the machine passes through observation.printable before it is formatted, and every line
+drawn keeps printable ASCII only (anything else is '?', #1235 review 1, finding 10): one character is one column, so a
+wide character can never push a marker off its line. The machine's own
 serials and hardware addresses may be shown (it is its own console); no secret value is, nor its length or a prefix.
 """
 import dataclasses
@@ -286,7 +288,8 @@ def tabs(screen, cols):
 
 
 def fit(line, cols):
-    return line[:cols].ljust(cols)
+    """The line in exactly `cols` columns: printable ASCII only, one column each (anything else is '?')."""
+    return "".join(c if " " <= c <= "~" else "?" for c in line[:cols]).ljust(cols)
 
 
 def wrapped(lines, cols):

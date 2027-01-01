@@ -434,7 +434,11 @@ collector with `--collect`) and refuses when anything differs, the envelope has 
 Any difference in a re-read (identity, disks, cards, a link lost) voids the confirmation, and so does a refused
 handoff: the host name is typed again. The handoff directory (`D/handoff`) exists only complete and only for the
 confirmation in force: it is written into a private sibling renamed last, and removed when the console starts and at
-every voided confirmation. Below 80x24 every key but `q` is ignored.
+every voided confirmation. Below 80x24 every key but `q` is ignored. It runs only with a terminal on both standard
+input and output (no keys piped in). The stick is recognised as the observed disk `--stick` names, by any of its
+identities, and compared by identity and size only: writing it again may change its file systems' fingerprints
+(whether it does is measured in the next single-stick run, #1236). Every character drawn is printable ASCII (anything
+else is `?`), so a wide or bidirectional character in an observed value cannot move a marker.
 The console creates, widens or extends no envelope: only the envelope stage does, from the operator's decision
 (`make proxmox-install-envelope`, behind the plan's authorized digest). The envelope carries that plan's digest, and the
 console makes the base input's plan again and refuses when it differs (a changed profile, pin or first-boot script).

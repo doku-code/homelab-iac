@@ -90,6 +90,13 @@ def stick_disk(context, seen):
     return found[0] if len(found) == 1 else None
 
 
+def is_stick(context, seen, disk):
+    """Whether an input disk is the observed stick: any of its identities among the observed stick's own (#1235 review 1,
+    finding 8: whatever identity --stick named). An unidentified stick is a blocking finding of its own."""
+    found = stick_disk(context, seen)
+    return found is not None and bool(set(disk["udev"].values()) & udev_values(found))
+
+
 def hardware_findings(context, seen):
     """What the observation itself says: a disk not read or not described (blocking), the stick, narrow links."""
     found = [Finding(BLOCKING, text) for text in observation.problems(seen)]
@@ -104,9 +111,11 @@ def hardware_findings(context, seen):
     return found
 
 
-def agreement(document, seen, stick):
-    """Why the observation does not show the machine and disks the input describes (empty: it does)."""
-    reasons = []
+def agreement(document, seen, context):
+    """Why the observation does not show the machine and disks the input describes (empty: it does). The stick's own
+    disk is compared by identity and size only: writing the stick again may change its file systems' fingerprints
+    (#1235 review 1, finding 6)."""
+    reasons, stick = [], stick_disk(context, seen)
     try:
         if observation.identity(seen) != document["target"]["identity"]:
             reasons.append("the system serial or UUID is not the input's: another machine")
@@ -122,12 +131,16 @@ def agreement(document, seen, stick):
             continue
         (o,) = found
         prints = sorted(s["fingerprint"] for s in (o["signatures"] or []))
-        if o["size_bytes"] != d["size_bytes"] or prints != sorted(s["fingerprint"] for s in d["signatures"]):
+        if o is stick and d["role"] != "target":
+            if o["size_bytes"] != d["size_bytes"]:
+                reasons.append(f"disk {value}: the stick's size changed since the input was made")
+        elif o["size_bytes"] != d["size_bytes"] or prints != sorted(s["fingerprint"] for s in d["signatures"]):
             reasons.append(f"disk {value}: its size or signatures changed since the input was made")
     for o in seen["storage"]:
         if id(o) not in listed:
             reasons.append(f"disk {observation.printable(o['name_kernel'])}: observed, not in the input")
-    if stick and any(stick in d["udev"].values() and d["role"] == "target" for d in document["disks"]):
+    if stick is not None and any(d["role"] == "target" and set(d["udev"].values()) & udev_values(stick)
+                                 for d in document["disks"]):
         reasons.append("the provisioning stick is the target")
     wired = {c["mac_permanent"]: c for c in seen["network"] if not c["wireless"] and c["mac_permanent"]}
     for card in document["network"]["interfaces"]:
@@ -189,11 +202,14 @@ def recompute(session, derived, now, message=""):
         if context.envelope is None:
             findings.append(Finding(BLOCKING, "no authorization envelope"))
         else:
-            ok, line = envelope.window(context.envelope, now)
+            try:
+                ok, line = envelope.window(context.envelope, now)
+            except Refused as refusal:
+                ok, line = False, str(refusal)
             if not ok:
                 findings.append(Finding(BLOCKING, line))
             findings += [Finding(BLOCKING, r) for r in envelope.derived_refusals(context.envelope, context.base, derived)]
-        findings += [Finding(BLOCKING, f"hardware: {r}") for r in agreement(derived, seen, context.stick)]
+        findings += [Finding(BLOCKING, f"hardware: {r}") for r in agreement(derived, seen, context)]
         profiles = context.settings["deployment_profiles"]
         try:
             deployment_input.check(derived, profiles, context.settings["iso"]["release"])
@@ -258,7 +274,7 @@ def select_target(session, value, now):
     disk = disk_by_value(derived, value)
     if disk is None:
         return refuse(session, f"{value}: not a disk of the input.")
-    if context.stick and context.stick in disk["udev"].values():
+    if is_stick(context, session.seen, disk):
         return refuse(session, "That is the provisioning stick: never a target.")
     candidate = envelope.candidate_of(context.envelope, disk)
     if candidate is None:
@@ -463,6 +479,10 @@ class FileHandoff:
             for name in self.FILES:
                 write_private(staging / name, files[name].encode())
             staging.rename(self.directory)  # the last step: before it, no handoff directory exists at all
+        except OSError as error:
+            self.clear()
+            raise Refused(f"the handoff could not be written ({error.strerror or error.__class__.__name__}): "
+                          "nothing was handed off") from None
         except BaseException:
             self.clear()
             raise
