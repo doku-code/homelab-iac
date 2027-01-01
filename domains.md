@@ -15,11 +15,11 @@ editor: markdown
 | Domain | Covers | Documents |
 |--------|--------|-----------|
 | [Infrastructure architecture](/domains/architecture) | Layers, owners and the shape of the platform. | 17 |
-| [Proxmox hosts and cluster](/domains/proxmox) | The hypervisor hosts, the doku-lab cluster and its guests. | 47 |
+| [Proxmox hosts and cluster](/domains/proxmox) | The hypervisor hosts, the doku-lab cluster and its guests. | 49 |
 | [Networking and DNS](/domains/network) | Addresses, names, routes, the edge proxies and the pod network. | 17 |
 | [TrueNAS and storage](/domains/storage) | TrueNAS, the NVMe and Ceph storage and how volumes reach the cluster. | 20 |
 | [Kubernetes and GitOps](/domains/kubernetes) | The k3s cluster and what Argo CD keeps in it. | 27 |
-| [Platform services](/domains/services) | The services people use and how each is integrated. | 59 |
+| [Platform services](/domains/services) | The services people use and how each is integrated. | 61 |
 | [Databases and data services](/domains/data-services) | The shared PostgreSQL, caches and brokers. | 20 |
 | [Garage object storage](/domains/garage) | The S3-compatible object store and its buckets. | 17 |
 | [Backup and recovery](/domains/recovery) | Backups, the recovery bundle and how the platform comes back after a loss. | 26 |
@@ -28,5 +28,5 @@ editor: markdown
 | [SDK catalog and interfaces](/domains/sdk) | The DokuLab repositories and packages, and the external interfaces used. | 65 |
 | [Procedures](/domains/procedures) | How to do things: the guides and the day-to-day operations. | 52 |
 | [Troubleshooting](/domains/troubleshooting) | Known issues, investigations and what they found. | 23 |
-| [Security and access](/domains/security) | Sign-in, secrets, credentials and who may do what. | 43 |
-| [Decisions and contracts](/domains/decisions) | Decision records and the contracts the platform keeps. | 36 |
+| [Security and access](/domains/security) | Sign-in, secrets, credentials and who may do what. | 45 |
+| [Decisions and contracts](/domains/decisions) | Decision records and the contracts the platform keeps. | 38 |

@@ -12,15 +12,19 @@ tags:
 - netbox
 - phase
 editor: markdown
-date: '2026-12-31T00:00:00.000Z'
+date: '2027-01-01T00:00:00.000Z'
 dateCreated: '2026-12-31T00:00:00.000Z'
 ---
 
 # ADR-035 — Connected provisioning: the official installer fetches its answer once from a single-use authorization on the controller
 
-> **ID:** ADR-035 · **Type:** decision · **Status:** proposed · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [370c12a589cd](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/370c12a589cdfeb8400147c6d7e9fd489c5e75ae/docs/decisions/ADR-035-connected-provisioning-the-official-installer-fetches-its-an.md) · `docs/decisions/ADR-035-connected-provisioning-the-official-installer-fetches-its-an.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-035-connected-provisioning-the-official-installer-fetches-its-an.md)
+> **ID:** ADR-035 · **Type:** decision · **Status:** proposed · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [b0b6f5879363](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b0b6f58793638264b8ab8eb1af6a09b4920bb721/docs/decisions/ADR-035-connected-provisioning-the-official-installer-fetches-its-an.md) · `docs/decisions/ADR-035-connected-provisioning-the-official-installer-fetches-its-an.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-035-connected-provisioning-the-official-installer-fetches-its-an.md)
 >
-> **Related:** [Connected provisioning design](/docs/architecture/connected-provisioning-design) · [Single provisioning stick: feasibility of one USB medium for discovery and the Proxmox VE installation](/docs/investigations/single-provisioning-stick-feasibility-of-one-usb-medium-for) · [Provisioning data contracts](/docs/guides/provisioning-data-contracts) · [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation) · [Proxmox VE 9.3: automated installation (pins and the behaviour the generator relies on)](/docs/reference/external/proxmox-ve-9-3-automated-installation) · [ADR-034 — Field-level ownership of physical infrastructure data](/docs/decisions/adr-034-field-level-ownership-of-physical-infrastructure-data) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)
+> **Related:** [ADR-036 — Bare-metal provisioning uses the official Proxmox network installer](/docs/decisions/adr-036-bare-metal-provisioning-uses-the-official-proxmox-network-in) · [Connected provisioning design](/docs/architecture/connected-provisioning-design) · [Single provisioning stick: feasibility of one USB medium for discovery and the Proxmox VE installation](/docs/investigations/single-provisioning-stick-feasibility-of-one-usb-medium-for) · [Provisioning data contracts](/docs/guides/provisioning-data-contracts) · [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation) · [Proxmox VE 9.3: automated installation (pins and the behaviour the generator relies on)](/docs/reference/external/proxmox-ve-9-3-automated-installation) · [ADR-034 — Field-level ownership of physical infrastructure data](/docs/decisions/adr-034-field-level-ownership-of-physical-infrastructure-data) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)
+
+> **Not to be accepted.** The simpler [ADR-036](/docs/decisions/adr-036-bare-metal-provisioning-uses-the-official-proxmox-network-in)
+> (2027-01-01) replaces this proposal. It keeps the single-use approval and drops the process on the workstation, the
+> pairing codes and the two modes. Kept as the record of the analysis.
 
 Proposed (#1237). The operator's instructions of 2026-12-31 are the specification: #1099 comment 5133 (sections 5, 8
 and 9) and comment 5229. The reuse matrix is on #1237 (comments 5239 to 5241), and the lead's position, which this

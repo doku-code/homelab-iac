@@ -10,15 +10,19 @@ tags:
 - installation
 - authorization
 editor: markdown
-date: '2026-12-31T00:00:00.000Z'
+date: '2027-01-01T00:00:00.000Z'
 dateCreated: '2026-12-31T00:00:00.000Z'
 ---
 
 # Connected provisioning design
 
-> **ID:** ARCH-connected-provisioning-design · **Type:** architecture · **Status:** draft · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [370c12a589cd](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/370c12a589cdfeb8400147c6d7e9fd489c5e75ae/docs/architecture/connected-provisioning-design.md) · `docs/architecture/connected-provisioning-design.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/connected-provisioning-design.md)
+> **ID:** ARCH-connected-provisioning-design · **Type:** architecture · **Status:** draft · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [b0b6f5879363](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b0b6f58793638264b8ab8eb1af6a09b4920bb721/docs/architecture/connected-provisioning-design.md) · `docs/architecture/connected-provisioning-design.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/connected-provisioning-design.md)
 >
 > **Related:** [ADR-035 — Connected provisioning: the official installer fetches its answer once from a single-use authorization on the controller](/docs/decisions/adr-035-connected-provisioning-the-official-installer-fetches-its-an) · [Single provisioning stick: feasibility of one USB medium for discovery and the Proxmox VE installation](/docs/investigations/single-provisioning-stick-feasibility-of-one-usb-medium-for) · [Provisioning data contracts](/docs/guides/provisioning-data-contracts) · [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation) · [Proxmox VE 9.3: automated installation (pins and the behaviour the generator relies on)](/docs/reference/external/proxmox-ve-9-3-automated-installation) · [ADR-034 — Field-level ownership of physical infrastructure data](/docs/decisions/adr-034-field-level-ownership-of-physical-infrastructure-data) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)
+
+> **Not built.** [ADR-036](/docs/decisions/adr-036-bare-metal-provisioning-uses-the-official-proxmox-network-in) took a simpler
+> path; what runs is in [network provisioning](/docs/guides/network-provisioning). The official tooling's matrix and the threat
+> cases below remain useful.
 
 A draft that goes with [ADR-035](/docs/decisions/adr-035-connected-provisioning-the-official-installer-fetches-its-an)
 (proposed): nothing here is built before the operator accepts it.

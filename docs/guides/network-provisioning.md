@@ -1,6 +1,6 @@
 ---
 title: Network boot for Proxmox installations
-description: 'The network boot service (TFTP and HTTP, no DHCP): deployment, publishing a Proxmox VE release, the DHCP entry of one machine, what happens when a part is down, and the safe first boot of a machine with an old disk.'
+description: 'The network boot service (TFTP and HTTP, no DHCP): deployment, publishing a Proxmox VE release, the DHCP entry of one machine, the authorized network installation (one answer released once), what happens when a part is down, and the safe first boot…'
 published: true
 tags:
 - guide
@@ -15,13 +15,15 @@ dateCreated: '2027-01-01T00:00:00.000Z'
 
 # Network boot for Proxmox installations
 
-> **ID:** GUIDE-network-provisioning · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [129e93d7f012](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/129e93d7f012a62af73b9bb2c5615cf53b271b6c/docs/guides/network-provisioning.md) · `docs/guides/network-provisioning.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/network-provisioning.md)
+> **ID:** GUIDE-network-provisioning · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [6f22e368d8bb](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/6f22e368d8bbab4c3c3b28838a7c8b0827f95db7/docs/guides/network-provisioning.md) · `docs/guides/network-provisioning.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/network-provisioning.md)
 >
 > **Related:** [Install Proxmox VE by hand from the official ISO](/docs/guides/operator-manual-proxmox-install) · [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation) · [Beelink mini PC (`pve-rack`, former `pve-infra`): operator procedure, phases A to M](/docs/guides/operator-procedure-pve-rack) · [ThinkStation P340 Tiny with Intel AMT: operator procedure, phases A to M](/docs/guides/operator-procedure-p340-amt)
 
 A machine's UEFI firmware asks DHCP for an address, loads iPXE over TFTP, and iPXE shows a menu with the official
-Proxmox VE installer. **Nothing in the menu erases anything by itself**, no entry starts alone, and there is no automated
-installation in it yet.
+Proxmox VE installer. **No entry starts alone.** One entry installs without asking, and only for one machine at a time:
+"Install Proxmox VE as authorized" appears while the operator's authorization names the card the machine booted from
+([the network installation](#the-authorized-network-installation)); without one, nothing in the menu erases anything by
+itself.
 
 ```text
 firmware -> DHCP (pfSense: address, next server, file) -> TFTP snponly.efi, autoexec.ipxe
@@ -36,7 +38,8 @@ firmware -> DHCP (pfSense: address, next server, file) -> TFTP snponly.efi, auto
 | Boot files | the official ISO prepared by Proxmox's own tool (`prepare-iso --pxe`) | the `release` stage of `doku_proxmox_bootstrap` |
 | DHCP | pfSense; this VM never answers DHCP | the operator |
 
-Everything served is public on the LAN over plain HTTP: no answer file, password or key goes there.
+Everything served over plain HTTP is public on the LAN: no answer file, password or key goes there. The one answer of
+an authorized installation goes over HTTPS, pinned to the VM's certificate.
 
 ## Deploy
 
@@ -109,6 +112,62 @@ the machine's label, then copy it to `.local/proxmox-install/<device>/observatio
 apply: the NetBox plan (`make netbox-repurpose`, shown before it is applied) and the installation plan. The VM keeps at
 most 200 and never replaces one.
 
+## The authorized network installation
+
+Proxmox's own automated installer fetches its answer over HTTPS (`prepare-iso --fetch-from http`, the certificate's
+fingerprint pinned in the release) and, once installed, posts its notice (`[post-installation-webhook]`, with the new
+host's SSH host keys). Ours is small: the VM's answer service releases one approved answer, once, to the machine its
+plan names (#1237). No real credential crosses the network: the answer carries the operator's public keys and the crypt
+of a throw-away password made per authorization and forgotten at once; the real root password is set afterwards over
+SSH, pinned to the notice's host keys.
+
+Once, and after each new certificate (`/etc/provisioning-answer`, made on the VM by `make provisioning-configure`; the
+release is published under its fingerprint, so an old release never meets a new certificate):
+
+```sh
+scripts/secrets.py run /provisioning -- make provisioning-configure PROVISIONING_CONFIGURE_APPROVED=yes   # certificate, menu
+make provisioning-http-release                      # the network release, pinned to the VM's certificate (read over SSH)
+scripts/secrets.py run /provisioning -- make provisioning-publish PROVISIONING_PUBLISH_APPROVED=yes
+```
+
+For each machine, after its discovery (observation at most 24 hours old) and its installation plan (the same input,
+profile and plan as the stick; the digest the operator authorized):
+
+```sh
+scripts/secrets.py run <the input's secret path> -- make provisioning-authorize PROVISIONING_AUTHORIZE_APPROVED=yes \
+  PROXMOX_DEVICE=<device> PROXMOX_PLAN_DIGEST=<authorized digest>       # PROVISIONING_VALID_MINUTES, default 60, at most 240
+```
+
+It is refused unless the plan is the one the current input and profile give (the gate of `proxmox-install-iso`), the
+observation agrees with the input (identity, every disk with its size and signatures, no other disk, the management
+card), and the profile is one ext4 disk. It prints the authorization's id. Start the machine from the network, choose
+"Install Proxmox VE as authorized" (never the default, no timeout). The installer posts its system information; the
+service answers only while exactly one authorization is open, not expired, and names that machine (every card the plan
+binds, its serial and UUID when the plan has them, the plan's release), and marks it used before the answer leaves: a
+second request, a restart or another machine gets the same refusal. `make provisioning-authorizations` lists them;
+`make provisioning-revoke PROVISIONING_AUTHORIZATION=<id>` ends one. After the installation, **only once the operator
+saw it finish on that machine's own screen** (`PROXMOX_ROOT_PASSWORD_APPROVED=yes` is that statement):
+
+```sh
+scripts/secrets.py run <the input's secret path> -- make proxmox-install-root-password PROXMOX_ROOT_PASSWORD_APPROVED=yes \
+  PROXMOX_DEVICE=<device> PROVISIONING_AUTHORIZATION=<id>
+```
+
+Then the usual post-installation verification. The USB stick stays as it is, from the same input and plan.
+
+**What someone on the LAN can do while an authorization is open.** DHCP, TFTP and the menu are unauthenticated, and the
+identifiers a request posts are claims. Someone who knows the machine's card addresses (and serial) can ask for the
+answer first: they get the operator's public keys, the network settings and the crypt of a password nobody keeps, and
+the real machine is then refused, so the installation fails safe and the authorization is opened again. They cannot get
+a second answer, and cannot fake the HTTPS answer to the real installer (the release pins the certificate). They do know
+the notice's address, though, and can send a notice with their own host keys and take the host's address: setting the
+root password would then hand the real one to them. So the root password is set only after the operator saw the
+installation finish on the machine's own screen; if the real machine was refused its answer, revoke the authorization
+(the service then gives no notice) and never run `proxmox-install-root-password`. Someone who
+answers DHCP or serves another menu can boot the machine into a system of their own, as they could without this
+service. Keep the authorization short and revoke it when the machine
+did not start.
+
 ## When a part is down
 
 | Down | Effect |
@@ -122,6 +181,5 @@ The VM holds no data and has no backup: it is rebuilt with the commands above. N
 
 ## Later
 
-- The automated installation (an approved plan, its answer delivered to one machine) is not in the menu: #1107, #1237.
 - The same service from one laptop for a full rebuild: the role names no physical host; the addresses and the catalogue
   are variables. Not built (#1291).

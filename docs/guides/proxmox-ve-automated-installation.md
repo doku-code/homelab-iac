@@ -15,9 +15,12 @@ dateCreated: '2026-12-30T00:00:00.000Z'
 
 # Proxmox VE automated installation
 
-> **ID:** GUIDE-proxmox-ve-automated-installation · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [0dd80e08f2a5](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0dd80e08f2a50254879122330d3e516a5cd6828b/docs/guides/proxmox-ve-automated-installation.md) · `docs/guides/proxmox-ve-automated-installation.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-ve-automated-installation.md)
+> **ID:** GUIDE-proxmox-ve-automated-installation · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [b0b6f5879363](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b0b6f58793638264b8ab8eb1af6a09b4920bb721/docs/guides/proxmox-ve-automated-installation.md) · `docs/guides/proxmox-ve-automated-installation.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-ve-automated-installation.md)
 >
 > **Related:** [Proxmox VE 9.3: automated installation (pins and the behaviour the generator relies on)](/docs/reference/external/proxmox-ve-9-3-automated-installation) · [Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side](/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba) · [ThinkStation P340 Tiny with Intel AMT: operator procedure, phases A to M](/docs/guides/operator-procedure-p340-amt) · [Beelink mini PC (`pve-rack`, former `pve-infra`): operator procedure, phases A to M](/docs/guides/operator-procedure-pve-rack) · [Discovery and installation USB sticks: preparation on the Mac](/docs/guides/operator-media-preparation-mac)
+
+> The installation goes over the network ([ADR-036](/docs/decisions/adr-036-bare-metal-provisioning-uses-the-official-proxmox-network-in),
+> [procedure](/docs/guides/network-provisioning)). This guide covers the stages both paths share and the USB fallback.
 
 Steps 1 and 2 of #1107: the discovery collector and its observation (#1105), and from a validated deployment input
 to a host-specific installer ISO, offline. It covers the reusable package `tools/doku_proxmox_bootstrap/` (incubated here
@@ -28,10 +31,9 @@ Not here yet: the resolve, secrets and reconcile stages and the input stage's de
 #1137, doku-secrets-sdk #1136), a prepared probe stick, the target-side gate, and the profile and operator guide for
 the first physical candidate (#1108): the former `pve-infra`, reinstalled as `pve-rack`: same machine, same NetBox
 device, 16 GiB, standalone permanently (#1099 comment 5007, #1189); its device directory is
-`.local/proxmox-install/pve-rack/` (#1148). NetBox still names the device `pve-infra`: the observation stage needs no
-NetBox name, and the device is renamed through the lifecycle before its deployment input is built: `make netbox-repurpose`
-with that observation, then `make netbox-apply` with its plan (doku-netbox 0.5.0, #1104), so the input's `target.name` is `pve-rack` when the later stages run. Nothing in this tooling wipes or installs a physical machine: that needs
-the operator's confirmation on a decision work package.
+`.local/proxmox-install/pve-rack/` (#1148). NetBox names it
+`pve-rack` since 2027-01-01: a device is renamed through the lifecycle (`make netbox-repurpose` with its observation,
+then `make netbox-apply` with that plan; #1104) before its deployment input is built.
 
 ## Stages
 

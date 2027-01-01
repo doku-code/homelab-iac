@@ -15,7 +15,7 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 # homelab-iac — project vision and overview
 
-> **ID:** DOC-project-overview · **Type:** overview · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [cee44dc5fa9a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/cee44dc5fa9a8873c5c423decd4432a824745baf/docs/project-overview.md) · `docs/project-overview.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/project-overview.md)
+> **ID:** DOC-project-overview · **Type:** overview · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [b0b6f5879363](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b0b6f58793638264b8ab8eb1af6a09b4920bb721/docs/project-overview.md) · `docs/project-overview.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/project-overview.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [Current handoff and next steps](/docs/handoff) · [ADR-001: Rolling infrastructure rebuild](/docs/decisions/adr-001-rolling-infrastructure-rebuild) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-013: Central PostgreSQL with Patroni](/docs/decisions/adr-013-central-postgresql-patroni) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [Legacy homelab inventory](/docs/investigations/legacy-inventory) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [M001 — Management workstation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M001-bootstrap-pve-management.md) · [M002 — New Proxmox cluster (four nodes)](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M002-proxmox-compute-capacity.md) · [M003 — Dedicated Forgejo deployment runner](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M003-deployment-runner.md)
 
@@ -39,6 +39,13 @@ automated operation:
 9. register monitoring and backups; 10. run health checks; 11. record the resulting state.
 
 This is assembled progressively from mature open-source tools; no custom provisioning engine.
+
+**From bare metal up, the same idea holds at each layer:** a physical machine is recognized, never assumed
+([ADR-037](/docs/decisions/adr-037-physical-identity-and-hardware-inventory-in-netbox)); the vendor's installer puts
+Proxmox on it from the network, once, after one explicit approval
+([ADR-036](/docs/decisions/adr-036-bare-metal-provisioning-uses-the-official-proxmox-network-in)); OpenTofu creates the guests,
+Ansible configures them, k3s runs the applications. NetBox says what exists, Git says what should be, Phase keeps the
+secrets. Our own code only joins these tools and keeps the safety rules between them.
 
 **Strategy — rolling rebuild** ([ADR-001](/docs/decisions/adr-001-rolling-infrastructure-rebuild)):
 the existing homelab builds the new one, the new one gradually replaces the old one, and freed
