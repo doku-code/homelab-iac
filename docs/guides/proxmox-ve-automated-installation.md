@@ -418,6 +418,44 @@ line naming a password or holding a crypt hash, as those lines do. The run is th
 after a security review of its host scripts. Not proven by it: Secure Boot and a TPM, power cuts around the flag, the
 RAM minimum, removing the stick early, a real machine (the assessment's experiments 3 to 9).
 
+## The console on the machine (#1235, to be proven on a VM)
+
+`... tui --settings S --observation O --input I --envelope E --answer A --stick ID --out D` is the provisioning
+stick's console (`tui/`; its boot wiring onto the stick is the proof of concept's, open): seven screens, keys 1 to 7,
+keyboard only and without colour, at least 80x24 (below it says so), usable over a remote KVM or a serial console. It
+shows the machine as observed (memory modules per slot, the management engine's state where seen, each disk's
+existing filesystems on the details view), the approved intent (the `[controller]` fields: a change there is a
+request written into the session report, and offline the screen says plainly that this installation needs a new
+bundle), and the local choices the envelope opens: the target among its candidate disks, a candidate kept out, the
+management card among those allowed (NetBox records which card holds the address: the installation result carries it
+and the reconciliation shows it as a line to review). Each change recomputes the plan and its digest and voids an
+earlier confirmation; typing the host name confirms that one digest; the handoff reads the hardware again (the
+collector with `--collect`) and refuses when anything differs, the envelope has expired or the plan no longer holds.
+Any difference in a re-read (identity, disks, cards, a link lost) voids the confirmation, and so does a refused
+handoff: read the hardware again (`r` on screen 1) and type the host name again. What changes by itself and identifies
+nothing is left out of that comparison: the negotiated PCIe link speed of a disk or a card, and a network card's
+negotiated speed. The handoff directory (`D/handoff`) exists only complete and only for the confirmation in force: it
+is written into a private sibling renamed last, and removed first thing when the console starts (before any file is
+read, so a refused start leaves none) and at every voided confirmation; when it cannot be removed, the console stops
+and says that an old handoff remains. Below 80x24 every key but `q` is ignored. It runs only with a terminal on both standard
+input and output (no keys piped in). The stick is recognised as the observed disk `--stick` names, by any of its
+identities, and compared by identity and size only: writing it again may change its file systems' fingerprints
+(whether it does is measured in the next single-stick run, #1236). Every character drawn is printable ASCII (anything
+else is `?`), so a wide or bidirectional character in an observed value cannot move a marker.
+The console creates, widens or extends no envelope: only the envelope stage does, from the operator's decision
+(`make proxmox-install-envelope`, behind the plan's authorized digest). The envelope carries that plan's digest, and the
+console makes the base input's plan again and refuses when it differs (a changed profile, pin or first-boot script).
+An envelope that opens more than the plan (a candidate disk the plan keeps, another card) needs its own authorization:
+the stage first prints one `MAY BE ERASED` line per such disk and one per extra card with the envelope's digest, writes
+nothing usable, and writes the envelope only when run again with that digest as the operator authorized it
+(`PROXMOX_ENVELOPE_DIGEST`). The operator gives both digests, at the terminal or on the decision work package.
+
+Offline, the envelope's expiry is only as good as the machine's clock: the approval screen shows the envelope's
+creation and expiry and the clock's reading, and a clock before the creation or after the expiry refuses. Connected,
+the controller's clock decides (ADR-035, proposed). The screens may show the machine's own serials and hardware
+addresses (it is its own console); captures, fixtures and documents stay synthetic. No secret value is shown, nor
+its length or a part.
+
 ## The ISO: validity and disposal
 
 The ISO holds the password's hash and the public keys: it is sensitive. It stays in the device's directory or on the
@@ -432,7 +470,8 @@ digest binds the identities), so it can be quoted on the work package as evidenc
 `make proxmox-install-check` (offline, in CI): the package's own tests (synthetic inputs only: the collector on a
 synthetic `/sys`, `/proc` and udev tree with fake tools, the observation's refusals and its derivation into an input
 the generator accepts, the input's refusals, the answer
-file's exact structure, the digest's sensitivity, the iso stage on a fake container engine) and the site's
+file's exact structure, the digest's sensitivity, the iso stage on a fake container engine, the console's rules
+without a terminal, its screens as text at 80x24 and 132x43 and its loop on a pseudo-terminal) and the site's
 (`tests/proxmox-install.py`: settings and pins, the seam, the recipe shared with the PBS installer, the wrapper, the Make
 targets; `tests/proxmox-install-validate.py`: the three VM runs against fakes of the workflow, the host, the VM and, for the
 installation run, the package's own stages on its fake engine; the host scripts against fake `qm`, `pvesm` and `pvesh`).

@@ -1,0 +1,41 @@
+{
+ "base_input": {
+  "sha256": "ad1ed612f4ccf5d19b07d3f3ce2161ac6eecf5046bb9eba6ff8166d17e92436e"
+ },
+ "base_plan": {
+  "digest": "f90efa3a519886ea553ba9078a8bd56806c77477c735fa14aa878317f02ef091"
+ },
+ "candidate_disks": [
+  {
+   "approved_for_destruction": [
+    "5696f97d99e206673b9ce84256eb57eb",
+    "dcd107c8b7aca22c210c59ed33a2ed70"
+   ],
+   "property": "ID_SERIAL",
+   "value": "SYN_NVMe_512_SYN-DISK-0001"
+  }
+ ],
+ "created": "2026-12-31T12:00:00Z",
+ "decision": {
+  "reference": "#1 comment 1"
+ },
+ "device": {
+  "asset_tag": "SYN-ASSET-0001",
+  "netbox_device_id": 9001,
+  "system_identity": {
+   "system_serial": "SYN-SYS-0001",
+   "system_uuid": "00000000-0000-4000-8000-000000000001"
+  }
+ },
+ "digest": "6a1277afff8d084bc64ddfffcaed7c6277b147cd3c971545667e1d56977bf3ae",
+ "expires": "2027-01-01T12:00:00Z",
+ "generator": "0.1.0",
+ "layouts": [
+  "single-ext4"
+ ],
+ "management_macs": [
+  "02:00:00:00:00:01",
+  "02:00:00:00:00:02"
+ ],
+ "schema": "doku.authorization-envelope/1"
+}

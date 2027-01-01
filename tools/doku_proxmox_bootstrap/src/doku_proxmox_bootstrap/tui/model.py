@@ -1,0 +1,509 @@
+"""The provisioning terminal interface's state and rules, with no drawing and no terminal (#1235).
+
+A Session holds what the console reads (the fresh observation, the site's settings, the base deployment input, the
+authorization envelope, whether the credentials are ready, the stick's identity) and what the operator did (the
+derived input, its plan, the confirmation, the requests for the controller). Every action is a function
+Session -> Session: nothing is changed in place, so a screen can never show a state no rule produced.
+
+What is reused, never implemented again: envelope.derived_refusals (what a local change may be),
+deployment_input.check (what may be planned), answer.render and plan.build (the answer and the plan's digest),
+observation.interfaces (whether a card can carry the installer's filter), observation.identity and .problems.
+
+Two levels of authorization (the lead's comment 5166 and 5292): the envelope bounds what may be installed; the typed
+host name confirms the exact plan, by its digest. A change that moves the digest voids the confirmation; the envelope
+stays valid until its expiry. Installation is permitted only with an envelope inside its window, a derived input inside
+it, a plan, no blocking finding, the credentials ready, the stick identified, and the confirmation of this digest; the
+handoff then checks everything again against a fresh observation.
+
+No secret value is ever held for display: the credentials are a readiness (the root password's crypt, checked for its
+shape and this host's salt, never shown, nor its length or a prefix).
+"""
+import copy
+import dataclasses
+import json
+from pathlib import Path
+from typing import Callable, Optional
+
+from .. import Refused, answer, deployment_input, envelope, observation, plan
+
+OFFLINE, CONNECTED = "OFFLINE", "CONNECTED"
+BLOCKING, WARNING = "blocking", "warning"
+# The fields a request for the controller may name (the lead's comment 5166): everything the approved intent or IPAM
+# owns, and the disks or cards outside the envelope.
+CONTROLLER_FIELDS = ("hostname", "domain", "address", "gateway", "dns", "profile", "membership",
+                     "out-of-band management", "disk", "card")
+
+
+@dataclasses.dataclass(frozen=True)
+class Finding:
+    level: str
+    text: str
+
+
+@dataclasses.dataclass(frozen=True)
+class Request:
+    """A change that needs the controller: recorded and shown, never applied here."""
+    field: str
+    value: str
+
+
+@dataclasses.dataclass(frozen=True)
+class Context:
+    """What the console reads and cannot change."""
+    settings: dict
+    first_boot: bytes
+    base: Optional[dict] = None          # the base deployment input; None: no inventory at hand
+    envelope: Optional[dict] = None      # the authorization envelope; None: none at hand
+    password_hash: Optional[str] = None  # the root password's crypt: readiness only, never shown
+    stick: Optional[str] = None          # a udev value of the provisioning stick's disk
+    mode: str = OFFLINE
+
+
+@dataclasses.dataclass(frozen=True)
+class Session:
+    context: Context
+    seen: dict                       # the fresh observation
+    derived: Optional[dict] = None   # the input the console plans (the base, or a local change of it)
+    answer_text: Optional[str] = None
+    plan: Optional[dict] = None
+    findings: tuple = ()
+    confirmed: Optional[str] = None  # the plan digest the typed host name confirmed
+    requests: tuple = ()
+    message: str = ""
+    history: tuple = ()              # earlier derived inputs, for undo
+    envelope_line: str = ""          # why the envelope is usable or not
+    clock: str = ""                  # the clock's reading the rules last ran with
+
+
+# ── What the hardware says ─────────────────────────────────────────────────────────────────────────────────────────
+
+
+def udev_values(disk):
+    return {disk["udev"][k] for k in observation.FILTER_KEYS if k in disk["udev"]}
+
+
+def stick_disk(context, seen):
+    """The observed disk that is the provisioning stick, or None."""
+    if not context.stick:
+        return None
+    found = [d for d in seen["storage"] if context.stick in udev_values(d)]
+    return found[0] if len(found) == 1 else None
+
+
+def is_stick(context, seen, disk):
+    """Whether an input disk is the observed stick: any of its identities among the observed stick's own (#1235 review 1,
+    finding 8: whatever identity --stick named). An unidentified stick is a blocking finding of its own."""
+    found = stick_disk(context, seen)
+    return found is not None and bool(set(disk["udev"].values()) & udev_values(found))
+
+
+def hardware_findings(context, seen):
+    """What the observation itself says: a disk not read or not described (blocking), the stick, narrow links."""
+    found = [Finding(BLOCKING, text) for text in observation.problems(seen)]
+    if stick_disk(context, seen) is None:
+        found.append(Finding(BLOCKING, "the provisioning stick is not identified among the observed disks: without it "
+                                       "no disk can be ruled out as the stick"))
+    for d in seen["storage"]:
+        link = d.get("link") or {}
+        if link.get("width_neg") and link.get("width_cap") and link["width_neg"] < link["width_cap"]:
+            found.append(Finding(WARNING, f"{observation.printable(d['name_kernel'])} links at x{link['width_neg']} of "
+                                          f"x{link['width_cap']}"))
+    return found
+
+
+def agreement(document, seen, context):
+    """Why the observation does not show the machine and disks the input describes (empty: it does). The stick's own
+    disk is compared by identity and size only: writing the stick again may change its file systems' fingerprints
+    (#1235 review 1, finding 6)."""
+    reasons, stick = [], stick_disk(context, seen)
+    try:
+        if observation.identity(seen) != document["target"]["identity"]:
+            reasons.append("the system serial or UUID is not the input's: another machine")
+    except Refused as refusal:
+        reasons.append(str(refusal))
+    listed = set()
+    for d in document["disks"]:
+        value = deployment_input.pin(d)[1]
+        found = [o for o in seen["storage"] if value in udev_values(o)]
+        listed |= {id(o) for o in found}
+        if len(found) != 1:
+            reasons.append(f"disk {value}: observed {len(found)} times, not once")
+            continue
+        (o,) = found
+        prints = sorted(s["fingerprint"] for s in (o["signatures"] or []))
+        if o is stick and d["role"] != "target":
+            if o["size_bytes"] != d["size_bytes"]:
+                reasons.append(f"disk {value}: the stick's size changed since the input was made")
+        elif o["size_bytes"] != d["size_bytes"] or prints != sorted(s["fingerprint"] for s in d["signatures"]):
+            reasons.append(f"disk {value}: its size or signatures changed since the input was made")
+    for o in seen["storage"]:
+        if id(o) not in listed:
+            reasons.append(f"disk {observation.printable(o['name_kernel'])}: observed, not in the input")
+    if stick is not None and any(d["role"] == "target" and set(d["udev"].values()) & udev_values(stick)
+                                 for d in document["disks"]):
+        reasons.append("the provisioning stick is the target")
+    wired = {c["mac_permanent"]: c for c in seen["network"] if not c["wireless"] and c["mac_permanent"]}
+    for card in document["network"]["interfaces"]:
+        if card["management"] and card["mac"] not in wired:
+            reasons.append(f"the management card {card['mac']} is not observed")
+        elif card["management"] and wired[card["mac"]]["link"]["carrier"] is False:
+            reasons.append(f"the management card {card['mac']} has no link")
+    return reasons
+
+
+# What a confirmation was given on: any difference here, in a re-read or at the handoff, voids it (#1235 review 1,
+# finding 1). Whole parts, compared exactly: a card added, a link lost, a disk attached and detached again all count.
+HARDWARE = ("identity", "storage", "network")
+# Left out of that comparison (#1235 review 2, N4, the lead's decision): what changes by itself and identifies nothing,
+# the negotiated PCIe link speed of a disk or a card (power saving lowers it) and a network card's negotiated speed.
+# Identity, sizes, signatures, which cards exist, their addresses and the management card's link state all stay in it.
+NEGOTIATED = {"storage": (("link", "speed_neg"),), "network": (("pci_link", "speed_neg"), ("link", "speed_mbps"))}
+
+
+def comparable(seen, part):
+    """One part of an observation as the comparison reads it: a copy without the negotiated values."""
+    value = copy.deepcopy(seen.get(part))
+    for item in value if isinstance(value, list) else []:
+        for section, key in NEGOTIATED.get(part, ()):
+            if isinstance(item, dict) and isinstance(item.get(section), dict):
+                item[section].pop(key, None)
+    return value
+
+
+def hardware_differences(before, after):
+    """The parts of two observations that differ (empty: the same machine in the same state)."""
+    return [part for part in HARDWARE if comparable(before, part) != comparable(after, part)]
+
+
+def credentials_ready(context, document):
+    """(ready, the line shown): the crypt's shape and this host's salt; never the value, its length or a prefix."""
+    if not context.password_hash:
+        return False, "root password: missing (not in the bundle)"
+    if not answer.HASH.fullmatch(context.password_hash) or \
+            not context.password_hash.startswith(f"$6${answer.salt(document)}$"):
+        return False, "root password: not this host's (another host's salt or not a crypt)"
+    return True, "root password: ready (reference only, never shown)"
+
+
+# ── Recomputing ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def base_plan_refusals(context, now):
+    """Why the base input's plan, made again here, is not the one the envelope's decision authorized (empty: it is).
+    A changed profile, ISO pin, assistant or first-boot script gives another digest (#1235 review 1, finding 4)."""
+    base, profiles = context.base, context.settings["deployment_profiles"]
+    if base["profile"] not in profiles:
+        return [f"the base input's profile {base['profile']} is not among the settings' profiles"]
+    text = answer.render(base, profiles[base["profile"]], context.password_hash)
+    made = plan.build(base, text, context.first_boot, context.settings, now)
+    wanted = context.envelope["base_plan"]["digest"]
+    if made["digest"] != wanted:
+        return [f"the base input's plan made here ({made['digest'][:12]}) is not the plan authorized "
+                f"({wanted[:12]}): the settings, a pin or the first-boot script changed; a new plan and envelope"]
+    return []
+
+
+def recompute(session, derived, now, message=""):
+    """The session with `derived` as the input: every rule run again, the plan made again, the confirmation kept only
+    when the plan's digest did not move."""
+    context, seen = session.context, session.seen
+    findings = hardware_findings(context, seen)
+    text = made = None
+    line = "no authorization envelope: installation not permitted (review only)"
+    if derived is None:
+        findings.append(Finding(BLOCKING, "no deployment input: review only, nothing is planned"))
+    else:
+        if context.envelope is None:
+            findings.append(Finding(BLOCKING, "no authorization envelope"))
+        else:
+            try:
+                ok, line = envelope.window(context.envelope, now)
+            except Refused as refusal:
+                ok, line = False, str(refusal)
+            if not ok:
+                findings.append(Finding(BLOCKING, line))
+            findings += [Finding(BLOCKING, r) for r in envelope.derived_refusals(context.envelope, context.base, derived)]
+        findings += [Finding(BLOCKING, f"hardware: {r}") for r in agreement(derived, seen, context)]
+        profiles = context.settings["deployment_profiles"]
+        try:
+            deployment_input.check(derived, profiles, context.settings["iso"]["release"])
+            ready, _ = credentials_ready(context, derived)
+            if ready and context.envelope is not None:
+                findings += [Finding(BLOCKING, r) for r in base_plan_refusals(context, now)]
+            if ready:
+                text = answer.render(derived, profiles[derived["profile"]], context.password_hash)
+                made = plan.build(derived, text, context.first_boot, context.settings, now)
+            else:
+                findings.append(Finding(BLOCKING, "credentials not ready: nothing can be planned"))
+        except Refused as refusal:
+            findings += [Finding(BLOCKING, r.strip()) for r in str(refusal).split("\n") if r.strip()
+                         and not r.strip().endswith("refused:")]
+    # A confirmation survives only an unchanged digest with nothing blocking: no state shows it while the
+    # installation is not permitted.
+    still = made and session.confirmed == made["digest"] and not any(f.level == BLOCKING for f in findings)
+    confirmed = session.confirmed if still else None
+    if session.confirmed and not confirmed:
+        message = (message + " " if message else "") + "The earlier confirmation is void."
+    return dataclasses.replace(session, derived=derived, answer_text=text, plan=made, findings=tuple(findings),
+                               confirmed=confirmed, message=message, envelope_line=line, clock=envelope.stamp(now))
+
+
+def start(context, seen, now):
+    """The first session: the fresh observation checked (Refused when it is not one), the base input as the derived
+    one, the envelope read as far as it is one for this input (an unusable one is a finding, never a crash)."""
+    observation.check(seen)
+    message = ""
+    if context.envelope is not None:
+        try:
+            if context.base is None:
+                raise Refused("there is no deployment input for it")
+            envelope.verify(context.envelope, context.base)
+        except Refused as refusal:
+            context, message = dataclasses.replace(context, envelope=None), f"The envelope is not usable: {refusal}"
+    base = copy.deepcopy(context.base) if context.base is not None else None
+    return recompute(Session(context=context, seen=seen), base, now, message)
+
+
+def changed(session, derived, now, message):
+    return recompute(dataclasses.replace(session, history=session.history + (session.derived,)), derived, now, message)
+
+
+# ── Local changes (inside the envelope) ──────────────────────────────────────────────────────────────────────────
+
+
+def disk_by_value(document, value):
+    found = [d for d in document["disks"] if value in d["udev"].values()]
+    return found[0] if len(found) == 1 else None
+
+
+def refuse(session, message):
+    return dataclasses.replace(session, message=message)
+
+
+def select_target(session, value, now):
+    """The candidate disk `value` (one of its udev values) becomes the target; every other disk is kept."""
+    context, derived = session.context, session.derived
+    if derived is None or context.envelope is None:
+        return refuse(session, "No envelope: the target disk is the controller's to choose.")
+    disk = disk_by_value(derived, value)
+    if disk is None:
+        return refuse(session, f"{value}: not a disk of the input.")
+    if is_stick(context, session.seen, disk):
+        return refuse(session, "That is the provisioning stick: never a target.")
+    candidate = envelope.candidate_of(context.envelope, disk)
+    if candidate is None:
+        return refuse(session, f"{value}: not a candidate of the envelope. A different disk is a change for the "
+                               "controller (r: request it).")
+    if disk["role"] == "target":
+        return refuse(session, f"{value}: already the target.")
+    before = deployment_input.pin(next(d for d in derived["disks"] if d["role"] == "target"))[1] \
+        if any(d["role"] == "target" for d in derived["disks"]) else "none"
+    old = session.plan["digest"][:8] if session.plan else "-"
+    result = changed(session, envelope.with_target(derived, candidate), now, "")
+    new = result.plan["digest"][:8] if result.plan else "-"
+    return dataclasses.replace(result, message=f"Target {before} -> {value} (inside the envelope). The plan was "
+                                               f"recomputed: digest {old} -> {new}. " + result.message)
+
+
+def keep_out(session, value, now):
+    """The candidate disk `value` is kept out of the installation (it stays untouched)."""
+    derived, context = session.derived, session.context
+    if derived is None or context.envelope is None:
+        return refuse(session, "No envelope: which disks are kept is the controller's.")
+    disk = disk_by_value(derived, value)
+    if disk is None or envelope.candidate_of(context.envelope, disk) is None:
+        return refuse(session, f"{value}: not a candidate of the envelope: its role is the controller's.")
+    if disk["role"] != "target":
+        return refuse(session, f"{value}: already kept.")
+    kept = copy.deepcopy(derived)
+    for d in kept["disks"]:
+        if d["udev"] == disk["udev"]:
+            d["role"], d["approved_for_destruction"] = "excluded", []
+    return changed(session, kept, now, f"{value} is kept out: no disk is the target now; choose a candidate.")
+
+
+def select_card(session, mac, now):
+    """The observed card `mac`, with a link, carries the management address (the envelope must allow it)."""
+    derived, context = session.derived, session.context
+    if derived is None or context.envelope is None:
+        return refuse(session, "No envelope: the management card is the controller's to choose.")
+    mac = mac.lower()
+    if mac not in context.envelope["management_macs"]:
+        return refuse(session, f"{mac}: not a card the envelope allows (r: request it from the controller).")
+    linked = [c for c in session.seen["network"] if c["mac_permanent"] == mac and c["link"]["carrier"] is True]
+    if not linked:
+        return refuse(session, f"{mac}: no link observed on that card.")
+    try:
+        observation.interfaces(session.seen, mac)
+    except Refused as refusal:
+        return refuse(session, f"{mac}: {refusal}")
+    return changed(session, envelope.with_card(derived, mac), now,
+                   f"Management card -> {mac}. NetBox records which card holds the address: the installation result "
+                   "carries it, and the reconciliation shows it as a line to review.")
+
+
+def undo(session, now):
+    if not session.history:
+        return refuse(session, "Nothing to undo.")
+    return recompute(dataclasses.replace(session, history=session.history[:-1]), session.history[-1], now, "Undone.")
+
+
+def request(session, field, value):
+    """A change for the controller: recorded, not applied."""
+    if field not in CONTROLLER_FIELDS:
+        return refuse(session, f"{field}: not a field a request names ({', '.join(CONTROLLER_FIELDS)}).")
+    where = ("sent to the controller, which returns a new envelope" if session.context.mode == CONNECTED else
+             "written into the session report: this installation needs a new bundle")
+    return dataclasses.replace(session, requests=session.requests + (Request(field, str(value)),),
+                               message=f"Request recorded ({field} -> {value}): not applied here; {where}.")
+
+
+def void(session, why):
+    """The session without its confirmation (the handoff directory is cleared by the caller's environment)."""
+    if not session.confirmed:
+        return dataclasses.replace(session, message=why)
+    return dataclasses.replace(session, confirmed=None, message=f"{why} The earlier confirmation is void.")
+
+
+def reobserve(session, seen, now):
+    """A fresh observation replaces the old one; every rule runs again. Any difference in identity, storage or network
+    voids the confirmation, whether or not a rule finds it blocking."""
+    observation.check(seen)
+    moved = hardware_differences(session.seen, seen)
+    message = f"Hardware read again: the {', '.join(moved)} differ." if moved else "Hardware read again: unchanged."
+    result = recompute(dataclasses.replace(session, seen=seen), session.derived, now, message)
+    return void(result, result.message) if moved and result.confirmed else result
+
+
+# ── Permission, confirmation, handoff ───────────────────────────────────────────────────────────────────────────
+
+
+def blocking(session):
+    return [f.text for f in session.findings if f.level == BLOCKING]
+
+
+def permitted(session, confirmation=True):
+    """(permitted, reasons): everything the installation needs; confirmation=False: all but the typed host name."""
+    reasons = blocking(session)
+    if session.plan is None and not reasons:
+        reasons.append("no plan")
+    if confirmation and not reasons and session.confirmed != session.plan["digest"]:
+        reasons.append("not confirmed: type the host name on the approval screen")
+    return not reasons, reasons
+
+
+def confirm(session, typed):
+    """The typed host name confirms this plan's digest, and nothing else; any other text confirms nothing."""
+    ok, reasons = permitted(session, confirmation=False)
+    if not ok:
+        return refuse(session, "Nothing can be confirmed: " + "; ".join(reasons[:3]))
+    if typed != session.derived["host"]["hostname"]:
+        return dataclasses.replace(session, confirmed=None,
+                                   message="That is not the host name: nothing is confirmed.")
+    return dataclasses.replace(session, confirmed=session.plan["digest"],
+                               message=f"Confirmed: this machine, the disk marked ERASE and plan "
+                                       f"{session.plan['digest'][:12]}.")
+
+
+@dataclasses.dataclass(frozen=True)
+class Approved:
+    """What a handoff receives: the checked derived input, its answer and plan, and the report of the session."""
+    document: dict
+    answer_text: str
+    plan: dict
+    report: str
+
+
+def report(session):
+    """The session report (no secret value): the plan, the findings, the requests for the controller."""
+    lines = [f"doku-proxmox-bootstrap session report ({session.context.mode})",
+             f"plan: {session.plan['digest'] if session.plan else 'none'}",
+             f"confirmed: {session.confirmed or 'no'}",
+             f"envelope: {session.envelope_line}"]
+    lines += [f"{f.level}: {f.text}" for f in session.findings]
+    lines += [f"request for the controller: {r.field} -> {r.value}" for r in session.requests]
+    if session.requests and session.context.mode == OFFLINE:
+        lines.append("these requests need a new bundle before this machine is installed")
+    return "\n".join(lines) + "\n"
+
+
+def refused_handoff(session, refusal):
+    """A refused handoff voids the confirmation: the name is typed again once the reason is gone."""
+    return void(session, str(refusal).replace("\n", " ") + "; read the hardware again (r on screen 1), then type the name again")
+
+
+def handoff(session, fresh, now, deliver: Callable[[Approved], object]):
+    """Everything checked again against a fresh observation and the clock, then deliver(Approved). Refused when the
+    identity, a disk, the card, the stick, the plan's digest or expiry, the envelope or the confirmation is not as
+    confirmed: an ambiguous match or any difference stops it."""
+    moved = hardware_differences(session.seen, observation.check(fresh))
+    again = recompute(dataclasses.replace(session, seen=fresh), session.derived, now)
+    ok, reasons = permitted(again)
+    if moved:
+        ok, reasons = False, [f"the {', '.join(moved)} differ from what was confirmed", *reasons]
+    if not ok:
+        raise Refused("handoff refused:\n  " + "\n  ".join(reasons))
+    if again.plan["digest"] != session.confirmed:
+        raise Refused("handoff refused: the plan is not the one confirmed")
+    plan.verify(session.plan, again.plan, now)
+    envelope.read(again.context.envelope, again.context.base, now)
+    return deliver(Approved(document=again.derived, answer_text=again.answer_text, plan=again.plan,
+                            report=report(again)))
+
+
+class FileHandoff:
+    """The handoff that writes the derived input, the answer, the plan and the report into a private directory (the
+    stick's data partition later; the boot handoff is the proof of concept's).
+
+    The directory exists only complete and only for the confirmation in force (#1235 review 1, finding 2): the files
+    are written into a private temporary sibling, which is renamed to the directory last; clear() removes it and any
+    partial sibling, and the console calls it at start and whenever a confirmation is voided."""
+    PARTIAL = ".partial-"
+    FILES = ("input.json", "answer.toml", "plan.json", "report.txt")
+
+    def __init__(self, directory):
+        self.directory = Path(directory)
+
+    def partials(self):
+        parent = self.directory.parent
+        prefix = self.directory.name + self.PARTIAL
+        return [p for p in parent.iterdir() if p.name.startswith(prefix)] if parent.is_dir() else []
+
+    def clear(self):
+        """No handoff left: the directory and every partial sibling removed (a link is removed, never followed). A
+        removal that fails (a read-only partition) is a refusal that says an old handoff remains (#1235 review 2, N2)."""
+        import shutil
+        try:
+            for path in [self.directory, *self.partials()]:
+                if path.is_symlink() or path.is_file():
+                    path.unlink()
+                elif path.exists():
+                    shutil.rmtree(path)
+        except OSError as error:
+            raise Refused(f"the old handoff could not be removed ({error.strerror or error.__class__.__name__}): an old "
+                          f"handoff remains in {self.directory.parent}; remove it before the machine is installed") from None
+
+    def __call__(self, approved):
+        import tempfile
+        from ..iso import write_private
+        self.clear()
+        staging = None
+        try:
+            self.directory.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            staging = Path(tempfile.mkdtemp(prefix=self.directory.name + self.PARTIAL, dir=self.directory.parent))
+            staging.chmod(0o700)
+            files = {"input.json": json.dumps(approved.document, indent=2, sort_keys=True) + "\n",
+                     "answer.toml": approved.answer_text,
+                     "plan.json": json.dumps(approved.plan, indent=2, sort_keys=True) + "\n",
+                     "report.txt": approved.report}
+            for name in self.FILES:
+                write_private(staging / name, files[name].encode())
+            staging.rename(self.directory)  # the last step: before it, no handoff directory exists at all
+        except OSError as error:
+            self.clear()
+            raise Refused(f"the handoff could not be written ({error.strerror or error.__class__.__name__}): "
+                          "nothing was handed off") from None
+        except BaseException:
+            self.clear()
+            raise
+        return self.directory
