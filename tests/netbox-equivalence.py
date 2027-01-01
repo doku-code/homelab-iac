@@ -109,7 +109,7 @@ class FakeNetBox:
         "dcim/sites": {"slug"}, "dcim/manufacturers": {"slug"}, "dcim/device-types": {"slug"}, "dcim/device-roles": {"slug"},
         "dcim/platforms": {"slug"}, "dcim/racks": {"name", "site_id"}, "dcim/devices": {"id", "name", "site_id"},
         "dcim/interface-templates": {"device_type_id", "name"}, "dcim/interfaces": {"id", "name", "device", "device_id"},
-        "dcim/inventory-item-roles": {"slug"}, "dcim/inventory-items": {"device_id", "name"},
+        "dcim/inventory-item-roles": {"slug"}, "dcim/inventory-items": {"device_id", "name", "serial"},
         "dcim/mac-addresses": {"mac_address", "interface_id", "vminterface_id"}, "dcim/cables": {"id"},
         "extras/tags": {"slug"}, "extras/custom-fields": {"name"}, "extras/config-contexts": {"id", "name"},
         "ipam/roles": {"slug"}, "ipam/prefixes": {"prefix"}, "ipam/ip-ranges": {"start_address"}, "ipam/ip-addresses": {"id", "address"},

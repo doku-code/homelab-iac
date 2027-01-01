@@ -3,7 +3,7 @@
 deployment input made from it, its check, the answer and the plan, the iso stage's reading of the plan, the installed
 system's verification and the installation result, each document checked against its contract at each edge.
 
-The links through doku-netbox, pinned in requirements-doku.txt (0.6.0, #1104), run against an in-memory NetBox:
+The links through doku-netbox, pinned in requirements-doku.txt (0.7.0, #1293), run against an in-memory NetBox:
 - doku-netbox reads the collector's observation and reconciles it into the planned device (bound explicitly, then by
   its serial);
 - the device's address is reserved and it is staged;

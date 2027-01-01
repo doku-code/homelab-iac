@@ -1326,7 +1326,9 @@ def read_registry(root=ROOT):
         if name == REPOSITORY:
             continue
         public = "public" in [part.strip().lower() for part in cells[5].split(",")]
-        tag, pinned = TAG.search(version), PINNED.search(version)
+        tag = TAG.search(version)
+        # Only the text up to the next tag: an older release's commit further on in the cell is not this tag's.
+        pinned = PINNED.search(TAG.split(version, maxsplit=2)[1]) if tag else None
         if not public:
             skipped_rows.append((name, "not public"))
         elif not tag:
