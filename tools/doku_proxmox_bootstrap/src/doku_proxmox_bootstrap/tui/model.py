@@ -181,13 +181,16 @@ def stable(seen, part):
     """One part as the comparison across two boots reads it (#1236 review 1, finding 5): comparable(), without the
     kernel's names (a disk's, each signature's /dev name, a card's), which follow the order the kernel enumerated the
     devices in, and in an order of its own (sorted by content), not the enumeration's. Sizes, identities, signatures
-    and their fingerprints, cards, MACs and the links all stay."""
+    and their fingerprints, cards and MACs stay; a card's link (carrier, state, speed) is left out: the console reads it
+    with the card up for a moment, the boot step's collector with it down (#1236 comment 5510)."""
     value = comparable(seen, part)
     if not isinstance(value, list):
         return value
     for item in value:
         if isinstance(item, dict):
             item.pop("name_kernel", None)
+            if part == "network":  # read with the card up in one boot, down in the next (#1236 comment 5510)
+                item.pop("link", None)
             if isinstance(item.get("signatures"), list):
                 for signature in item["signatures"]:
                     if isinstance(signature, dict):

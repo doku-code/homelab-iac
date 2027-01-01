@@ -30,6 +30,12 @@ FOOTERS = {
 P = observation.printable
 
 
+def carrier(link):
+    """A card's link as the screens say it: "not read" when it could not be (the card down, #1236 comment 5510)."""
+    value = (link or {}).get("carrier")
+    return "link up" if value is True else "no carrier" if value is False else "not read"
+
+
 @dataclasses.dataclass(frozen=True)
 class View:
     screen: int = 1
@@ -101,7 +107,7 @@ def hardware(session, view):
         link = c["link"] or {}
         lines.append((" Network    " if index == 0 else "            ")
                      + f"{P(c['name_kernel']):<9}{(str(link.get('speed_mbps')) + ' Mb/s') if link.get('speed_mbps') else '':<10}"
-                     f"{'link up' if link.get('carrier') else 'no carrier':<11}{P(c['mac_permanent'] or c['mac_current'] or '?')}"
+                     f"{carrier(link):<11}{P(c['mac_permanent'] or c['mac_current'] or '?')}"
                      + ("  wireless" if c["wireless"] else ""))
     disks = seen["storage"]
     for index, d in enumerate(disks):
@@ -169,7 +175,7 @@ def network(session, view):
         mac, link = c["mac_permanent"], c["link"] or {}
         use = ("management" if mac in management else "allowed" if mac in allowed else "-") if mac else "no permanent MAC"
         lines.append((" >" if view.cursor == index else "  ")
-                     + f" {P(c['name_kernel']):<9} {'link up' if link.get('carrier') else 'no carrier':<11} "
+                     + f" {P(c['name_kernel']):<9} {carrier(link):<11} "
                        f"{P(mac or c['mac_current'] or '?'):<19} {use}" + ("  wireless" if c["wireless"] else ""))
     if document:
         net, host = document["network"], document["host"]

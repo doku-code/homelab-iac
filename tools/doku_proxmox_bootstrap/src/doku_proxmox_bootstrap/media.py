@@ -37,6 +37,7 @@ At every boot, in this order:
 No network is brought up here. Every line main() prints for the runs starts with MARK.
 """
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -66,6 +67,7 @@ ANSWER_FILE = "answer.toml"
 SETTINGS_FILE = "settings.json"
 BUNDLE_FILES = ("input.json", "envelope.json", SETTINGS_FILE)
 CRYPT_FILE = "password.crypt"
+LINK_WAIT = 6  # seconds a card's carrier is waited for after its link is set up (auto-negotiation)
 CONFIRMATION_VALID = datetime.timedelta(minutes=15)  # a confirmation is for the restart that follows it (finding 4)
 HANDED_NOTE = "HANDED OFF: q RESTARTS INTO THE INSTALLATION; x cancels the handoff"  # fits 80 columns
 HOSTNAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
@@ -146,6 +148,57 @@ class Host:
                 termios.tcsetattr(fd, termios.TCSADRAIN, saved)
         except Exception:  # noqa: BLE001 no terminal (termios.error, OSError): nothing to wait for
             pass
+
+    def read_links(self, root="/", wait=LINK_WAIT, sleep=None):
+        """Each wired card's link, read with the card up for a moment (the lead's decision, #1236 comment 5510): IPv6
+        disabled on it first (no link-local address: no router or neighbour solicitation, no duplicate address
+        detection), no address, no DHCP, nothing else started; its carrier and speed read; the card down again. A card
+        already up, or whose IPv6 could not be disabled and read back, is not touched: its link stays "not read".
+        {name: {"carrier": True/False/None, "speed_mbps": int or None, "before": operstate}}."""
+        import time
+        sleep = sleep or time.sleep
+        base, found = Path(root) / "sys/class/net", {}
+        for card in sorted(base.iterdir()) if base.is_dir() else []:
+            name = card.name
+            if not collector.CARD_NAME.fullmatch(name) or not (card / "device").exists() or (card / "wireless").exists():
+                continue
+            state = self.sysfs(card / "operstate")
+            found[name] = {"carrier": None, "speed_mbps": None, "before": state}
+            if state != "down":
+                continue
+            ipv6 = Path(root) / "proc/sys/net/ipv6/conf" / name / "disable_ipv6"
+            try:
+                ipv6.write_text("1\n")
+            except OSError:
+                continue
+            if self.sysfs(ipv6) != "1":
+                continue
+            try:
+                self.run(["ip", "link", "set", "dev", name, "up"], timeout=20)
+                carrier = None
+                for _ in range(int(wait * 2)):
+                    carrier = self.sysfs(card / "carrier")
+                    if carrier == "1":
+                        break
+                    sleep(0.5)
+                speed = self.sysfs(card / "speed")
+                found[name].update(carrier=carrier == "1" if carrier in ("0", "1") else None,
+                                   speed_mbps=int(speed) if speed and speed.isdigit() and int(speed) > 0 else None)
+            except Refused:
+                pass
+            finally:
+                try:
+                    self.run(["ip", "link", "set", "dev", name, "down"], timeout=20)
+                except Refused:
+                    found[name]["carrier"] = None  # a card left up says nothing we can stand by
+        return found
+
+    @staticmethod
+    def sysfs(path):
+        try:
+            return path.read_text().strip()
+        except OSError:
+            return None
 
     def reboot(self):
         self.run(["systemctl", "reboot"])
@@ -640,11 +693,53 @@ def discover(found, host, now, say):
     return seen
 
 
+def with_links(seen, links):
+    """The observation as the console shows it: each wired card's carrier and speed as read_links read them, where the
+    collector (the card down) could not. Only the console's: the observation kept on the stick and the one the boot
+    step compares across boots leave the link out (model.stable)."""
+    shown = json.loads(json.dumps(seen))
+    for card in shown.get("network") or []:
+        read = links.get(card.get("name_kernel")) if isinstance(card, dict) else None
+        if read and isinstance(card.get("link"), dict) and card["link"].get("carrier") is None:
+            card["link"].update(carrier=read["carrier"], speed_mbps=read["speed_mbps"])
+    return shown
+
+
+def links_line(links):
+    if not links:
+        return "no wired card"
+    words = {True: "carrier", False: "no carrier", None: "not read"}
+    return ", ".join(f"{name} {words[v['carrier']]}" + (f" {v['speed_mbps']} Mb/s" if v["speed_mbps"] else "")
+                     + f" (was {v['before'] or 'unknown'})" for name, v in sorted(links.items()))
+
+
+def read_results(found, say):
+    """The first-boot reports the installed systems wrote onto this stick (doku.first-boot-report/1, results/): each
+    one's name, host, first-boot time and SHA-256 on the console (point 10), read bounded, never trusted: a claim."""
+    from . import installation_result
+    directory = found.data / "results"
+    if directory.is_symlink() or not directory.is_dir():
+        return
+    names = sorted(p.name for p in directory.iterdir())
+    for name in names[:20]:
+        path = directory / name
+        try:
+            claimed = installation_result.read_report_file(path)
+            digest = hashlib.sha256(read_file(path, installation_result.REPORT_FILE_MAX)).hexdigest()
+            say(f"{MARK} result {observation.printable(name)[:80]}: host "
+                f"{observation.printable(installation_result.first_line(claimed['hostname']))[:80]}, done "
+                f"{observation.printable(installation_result.first_line(claimed['done']))[:40]}, sha256 {digest}")
+        except Exception as error:  # noqa: BLE001 a damaged or forged file is named, nothing more
+            say(f"{MARK} result {observation.printable(name)[:80]}: not read ({reason_of(error)})")
+    if len(names) > 20:
+        say(f"{MARK} results: {len(names) - 20} more not shown")
+
+
 class Stopped(Exception):
     """A signal (the terminal gone, a termination) while the console runs."""
 
 
-def console(found, context, seen, host, clock, loop, say=print):
+def console(found, context, seen, host, clock, loop, say=print, observe=None):
     """The terminal interface on this console; True when it handed off a confirmed plan. Any other end (an exception, a
     signal, the terminal gone) clears the handoff and says so (review 1, finding 4): nothing a person did not finish
     confirming survives into the next boot."""
@@ -654,7 +749,7 @@ def console(found, context, seen, host, clock, loop, say=print):
     handoff = model.FileHandoff(directory / "handoff")
     handoff.clear()
     session = model.start(context, seen, clock())
-    environment = app.Environment(clock=clock, observe=host.collect, deliver=handoff,
+    environment = app.Environment(clock=clock, observe=observe or host.collect, deliver=handoff,
                                   report_path=directory / "report.txt", void=handoff.clear, handed_note=HANDED_NOTE)
 
     def stop(number, _frame):
@@ -686,9 +781,15 @@ def main(host=None, clock=plan.utcnow, loop=None, say=print, mounts=MOUNTS):
     if handoff_dir(found).exists() or handoff_dir(found).is_symlink():
         if boot_step(found, host, clock(), say):  # armed, and the restart asked for (arm_and_restart)
             return 0
+    read_results(found, say)
     seen = discover(found, host, clock(), say)
     context = offered(found, seen, say) or universal_context(found)
-    handed = console(found, context, seen, host, clock, loop, say)
+    links = host.read_links()
+    say(f"{MARK} links, each card up for a moment with IPv6 off and no address: {links_line(links)}")
+
+    def observe():  # the console's re-read: the collector, then the links again
+        return with_links(host.collect(), host.read_links())
+    handed = console(found, context, with_links(seen, links), host, clock, loop, say, observe)
     host.sync()
     if handed:
         say(f"{MARK} handed off: the machine restarts for the boot step")

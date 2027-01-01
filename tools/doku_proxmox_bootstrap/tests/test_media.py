@@ -76,6 +76,11 @@ class FakeHost:
         self.command_line = f"BOOT_IMAGE=/live/vmlinuz boot=live findiso=/live.iso doku.partuuid={PARTUUID.format(3)}"
         self.properties = {"ID_SERIAL": STICK}
         self.collections = 0
+        self.links, self.link_reads = {}, 0
+
+    def read_links(self):
+        self.link_reads += 1
+        return copy.deepcopy(self.links)
 
     def source_of(self, path):
         assert path == media.FINDISO
@@ -735,11 +740,17 @@ class AcrossBoots(Stick):
                        lambda seen: seen["storage"][0]["signatures"][0].update(fingerprint="0" * 32),
                        lambda seen: seen["storage"][2]["udev"].update(ID_SERIAL="SYN_Stick_OTHER"),
                        lambda seen: seen["network"][0].update(mac_permanent="02:00:00:00:10:09"),
-                       lambda seen: seen["network"][0]["link"].update(carrier=False),
                        lambda seen: seen["identity"].update(system_serial="SYN-OTHER")):
             other = exchanged(SEEN)
             change(other)
             self.assertTrue(model.across_boots_differences(SEEN, other), change)
+        lost = exchanged(SEEN)
+        lost["network"][0]["link"].update(carrier=False, state="down", speed_mbps=None)
+        self.assertEqual(model.across_boots_differences(SEEN, lost), [],
+                         "a card's link is the console's, read up in one boot and down in the next (comment 5510)")
+        same_boot = copy.deepcopy(SEEN)
+        same_boot["network"][0]["link"]["carrier"] = False
+        self.assertEqual(model.hardware_differences(SEEN, same_boot), ["network"], "inside one boot a lost link counts")
 
     def test_udev_not_settling_is_no_stop(self):
         def slow():
@@ -748,6 +759,146 @@ class AcrossBoots(Stick):
         code, said = self.boot_once()
         self.assertEqual(code, 0)
         self.assertTrue(any("udev did not settle" in s for s in said), said)
+
+
+class Links(Stick):
+    """The lead's decision on a card's link (#1236 comment 5510): read with the card up for a moment, IPv6 off, no
+    address; shown by the console; left out of the comparison across boots."""
+
+    def sys_tree(self, cards):
+        root = self.root / "fake-root"
+        for name, (state, carrier, speed, wireless) in cards.items():
+            card = root / "sys/class/net" / name
+            (card / "device").mkdir(parents=True)
+            if wireless:
+                (card / "wireless").mkdir()
+            (card / "operstate").write_text(state + "\n")
+            (card / "carrier").write_text(carrier + "\n")
+            (card / "speed").write_text(speed + "\n")
+            ipv6 = root / "proc/sys/net/ipv6/conf" / name
+            ipv6.mkdir(parents=True)
+            (ipv6 / "disable_ipv6").write_text("0\n")
+        (root / "sys/class/net/lo").mkdir(parents=True, exist_ok=True)  # no device: never touched
+        return root
+
+    def real_host(self, fail=()):
+        host, commands = media.Host(), []
+
+        def run(argv, timeout=120):
+            commands.append(argv)
+            if argv[-1] in fail:
+                raise Refused(f"{' '.join(argv)} failed")
+            return ""
+        host.run = run
+        return host, commands
+
+    def test_a_card_down_is_read_with_ipv6_off_then_set_down(self):
+        root = self.sys_tree({"eth0": ("down", "1", "1000", False), "eth1": ("up", "1", "100", False),
+                              "wlan0": ("down", "1", "54", True)})
+        host, commands = self.real_host()
+        found = host.read_links(root, sleep=lambda _: None)
+        self.assertEqual(found, {"eth0": {"carrier": True, "speed_mbps": 1000, "before": "down"},
+                                 "eth1": {"carrier": None, "speed_mbps": None, "before": "up"}})
+        self.assertEqual(commands, [["ip", "link", "set", "dev", "eth0", "up"], ["ip", "link", "set", "dev", "eth0", "down"]])
+        self.assertEqual((root / "proc/sys/net/ipv6/conf/eth0/disable_ipv6").read_text(), "1\n", "before the link is up")
+        self.assertEqual((root / "proc/sys/net/ipv6/conf/eth1/disable_ipv6").read_text(), "0\n", "a card up: untouched")
+
+    def test_ipv6_not_disabled_leaves_the_card_down(self):
+        root = self.sys_tree({"eth0": ("down", "1", "1000", False)})
+        (root / "proc/sys/net/ipv6/conf/eth0/disable_ipv6").unlink()
+        (root / "proc/sys/net/ipv6/conf/eth0/disable_ipv6").mkdir()  # cannot be written
+        host, commands = self.real_host()
+        self.assertEqual(host.read_links(root, sleep=lambda _: None)["eth0"]["carrier"], None)
+        self.assertEqual(commands, [], "never set up")
+
+    def test_ipv6_that_does_not_read_back_leaves_the_card_down(self):
+        root = self.sys_tree({"eth0": ("down", "1", "1000", False)})
+        host, commands = self.real_host()
+        real = host.sysfs
+        host.sysfs = lambda path: "0" if path.name == "disable_ipv6" else real(path)
+        self.assertEqual(host.read_links(root, sleep=lambda _: None)["eth0"]["carrier"], None)
+        self.assertEqual(commands, [], "never set up")
+
+    def test_a_carrier_the_collector_read_is_kept(self):
+        seen = copy.deepcopy(SEEN)
+        seen["network"][0]["link"].update(carrier=False, speed_mbps=None)
+        shown = media.with_links(seen, {"enp2s0": {"carrier": True, "speed_mbps": 1000, "before": "up"}})
+        self.assertEqual(shown["network"][0]["link"]["carrier"], False)
+        self.assertEqual(seen["network"][0]["link"]["carrier"], False, "the observation itself is not changed")
+
+    def test_no_carrier_and_a_card_left_up(self):
+        root = self.sys_tree({"eth0": ("down", "0", "-1", False)})
+        naps = []
+        host, commands = self.real_host()
+        self.assertEqual(host.read_links(root, wait=2, sleep=naps.append)["eth0"],
+                         {"carrier": False, "speed_mbps": None, "before": "down"})
+        self.assertEqual(len(naps), 4, "waited for the carrier")
+        host, commands = self.real_host(fail=("down",))
+        root = self.sys_tree({"eth9": ("down", "1", "1000", False)})
+        self.assertEqual(host.read_links(root, sleep=lambda _: None)["eth9"]["carrier"], None,
+                         "a card that could not be set down again: nothing to stand by")
+
+    def test_the_console_shows_the_link_and_the_boot_step_ignores_it(self):
+        self.directory = self.bundle()
+        for card in self.host.seen["network"]:
+            card["link"].update(carrier=None, speed_mbps=None, state="down")
+        self.host.links = {"enp2s0": {"carrier": True, "speed_mbps": 1000, "before": "down"}}
+        kept = {}
+
+        def loop(session, environment):
+            kept["seen"] = session.seen
+            kept["again"] = environment.observe()
+            return driven(CONFIRM)(session, environment)
+        said = []
+        media.main(host=self.host, clock=lambda: NOW, loop=loop, say=said.append, mounts=self.root)
+        (card,) = [c for c in kept["seen"]["network"] if c["name_kernel"] == "enp2s0"]
+        self.assertEqual((card["link"]["carrier"], card["link"]["speed_mbps"]), (True, 1000))
+        self.assertTrue(any(c["link"]["carrier"] for c in kept["again"]["network"]), "the re-read reads them again")
+        self.assertGreaterEqual(self.host.link_reads, 2)
+        self.assertIn(f"{media.MARK} links, each card up for a moment with IPv6 off and no address: enp2s0 carrier "
+                      "1000 Mb/s (was down)", said)
+        handed = json.loads((self.handoff() / "observation.json").read_text())
+        self.assertTrue([c for c in handed["network"] if c["link"]["carrier"]], "the handoff holds what was shown")
+        # Boot 2: the collector with the cards down again; the link is left out of the comparison.
+        self.host.events.clear()
+        code, said = self.boot_once(["q"], at=NOW + datetime.timedelta(minutes=5))
+        self.assertTrue(any(s.startswith(f"{media.MARK} boot-step armed") for s in said), said)
+        other = copy.deepcopy(self.host.seen)
+        other["network"][0]["mac_permanent"] = "02:00:00:00:10:09"
+        self.assertEqual(model.across_boots_differences(self.host.seen, other), ["network"], "the MAC still counts")
+
+    def test_not_read_on_the_screens(self):
+        self.assertEqual([screens.carrier(link) for link in ({"carrier": True}, {"carrier": False}, {"carrier": None},
+                                                             None)], ["link up", "no carrier", "not read", "not read"])
+
+
+class Results(Stick):
+    """Point 10: the first-boot report an installed system wrote onto the stick, read back at the next live boot."""
+
+    def test_each_result_is_named_on_the_console(self):
+        results = self.data / "results"
+        results.mkdir()
+        good = (HERE / "fixtures/first-boot-report.json").read_bytes()
+        (results / "syn-pve-01-20270101T120000Z.json").write_bytes(good)
+        (results / "syn-pve-01-20270101T130000Z.json").write_text("{}")
+        _, said = self.boot_once()
+        import hashlib
+        claimed = json.loads(good)
+        self.assertIn(f"{media.MARK} result syn-pve-01-20270101T120000Z.json: host "
+                      f"{claimed['hostname'].splitlines()[0]}, done {claimed['done'].splitlines()[0]}, sha256 "
+                      f"{hashlib.sha256(good).hexdigest()}", said)
+        self.assertTrue([s for s in said if s.startswith(f"{media.MARK} result syn-pve-01-20270101T130000Z.json: not "
+                                                         "read (")], said)
+        self.assertLess(next(i for i, s in enumerate(said) if " result " in s),
+                        next(i for i, s in enumerate(said) if s.startswith(f"{media.MARK} observation ")))
+
+    def test_results_as_a_link_are_not_read(self):
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "x.json").write_text("{}")
+        (self.data / "results").symlink_to(elsewhere)
+        _, said = self.boot_once()
+        self.assertFalse([s for s in said if " result " in s])
 
 
 class AfterTheFirstWrite(Stick):

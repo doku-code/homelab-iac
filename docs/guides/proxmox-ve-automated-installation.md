@@ -491,7 +491,14 @@ machine into the boot step, which reads everything again and either arms the ins
   and `x` cancels the handoff; `x` works on every screen. Any other end of the console (an error, a termination, the
   terminal gone) clears the handoff and says so; Ctrl-C is ignored while the flow runs. A refusal's reasons stay on the
   screen until a key is pressed, and beside the refused handoff (`PROVDATA/refused/<time>-<digest>/refusal.txt`).
-- No network is brought up. How the console reads a card's link with the interfaces down is open (#1236).
+- No network is configured. Each wired card that is down is set up for a moment to read its link (#1236, comment
+  5510): IPv6 disabled on it first (no link-local address, so no router or neighbour solicitation and no duplicate
+  address detection), no address, no DHCP; its carrier and speed read; the card set down again. A card already up, or
+  whose IPv6 could not be disabled, stays "not read", and then only the base plan's card can be chosen. The console
+  shows the link; the boot step leaves it out of its comparison across boots. A card whose own firmware sends frames
+  (LLDP) does so outside what the flow controls. The run proves the silence on the VM by the frames its card sent.
+- At each live boot the console names every first-boot report found on the stick (`results/`): its host, its time and
+  its SHA-256, read bounded and never trusted.
 
 ## The console on the machine (#1235, to be proven on a VM)
 
