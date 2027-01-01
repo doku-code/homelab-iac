@@ -321,7 +321,12 @@ def render(session, view, rows, cols):
     """The terminal's lines: exactly `rows` of exactly `cols` characters (padded)."""
     if rows < MIN_ROWS or cols < MIN_COLS:
         message = f"terminal too small (needs {MIN_COLS}x{MIN_ROWS})"
-        return [fit(message, cols)] + [" " * cols for _ in range(rows - 1)]
+        if not (session.confirmed and session.handed_banner):
+            return [fit(message, cols)] + [" " * cols for _ in range(rows - 1)]
+        message += (f": the handoff is in force; q restarts into the installation only at {MIN_COLS}x{MIN_ROWS} or "
+                    "larger; x cancels the handoff")  # #1236 review 3, finding 7: what q and x do here
+        lines = textwrap.wrap(message, cols)[:rows] if cols > 0 else []
+        return [fit(line, cols) for line in lines] + [" " * cols for _ in range(rows - len(lines))]
     document = session.derived
     name = document["target"]["name"] if document else "no input"
     title = f"=== {view.screen} {TITLES[view.screen - 1]} "

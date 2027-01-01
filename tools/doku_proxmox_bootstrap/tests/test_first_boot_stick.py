@@ -315,7 +315,8 @@ class Step(unittest.TestCase):
         self.assertEqual(code, 0)
         (started,) = [line for line in log if line.startswith("systemd-run ")]
         self.assertEqual(started, f"systemd-run --no-block --collect --quiet --unit=doku-first-boot-stick "
-                                  f"-p RuntimeMaxSec=300 -p StandardOutput=append:{self.world.report}/stick "
+                                  f"-p RuntimeMaxSec=300 -p PrivateMounts=yes "
+                                  f"-p StandardOutput=append:{self.world.report}/stick "
                                   f"-p StandardError=append:{self.world.report}/stick /bin/sh "
                                   f"{self.world.report}/stick-step.sh /sys/block /run {self.world.report}")
         self.assertEqual((self.world.report / "stick-step.sh").read_text(), heredoc("STEP"))

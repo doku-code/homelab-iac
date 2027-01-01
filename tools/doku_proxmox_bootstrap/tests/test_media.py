@@ -614,6 +614,27 @@ class ConsoleEnds(Stick):
         self.assertFalse(self.handoff().exists())
         self.assertFalse([line for line in screens.render(session, view, 24, 80) if "HANDED OFF" in line])
 
+    def test_below_80x24_q_does_not_restart_into_the_installation(self):
+        """Round 3, finding 7: with the handoff in force on a terminal below 80x24, q is ignored and the screen says
+        why; x still cancels the handoff."""
+        session, view = self.handed()
+        env = app.Environment(clock=lambda: NOW, observe=lambda: SEEN, deliver=lambda a: None,
+                              void=lambda: self.events_void.append("void"))
+        self.events_void = []
+        after, _, done = app.handle(session, view, "q", env, rows=20, cols=70)
+        self.assertFalse(done, "q does not end the console: it would restart into the installation unseen")
+        self.assertEqual(after.confirmed, session.confirmed)
+        shown = " ".join(line.strip() for line in screens.render(session, view, 20, 70))
+        self.assertIn("terminal too small (needs 80x24): the handoff is in force; q restarts into the installation only "
+                      "at 80x24 or larger; x cancels the handoff", shown)
+        cancelled, _, done = app.handle(session, view, "x", env, rows=20, cols=70)
+        self.assertFalse(done)
+        self.assertIsNone(cancelled.confirmed)
+        self.assertEqual(cancelled.handed_banner, "")
+        self.assertEqual(self.events_void, ["void"])
+        self.assertTrue(app.handle(cancelled, view, "q", env, rows=20, cols=70)[2], "without a handoff q quits")
+        self.assertEqual(len(screens.render(session, view, 3, 20)), 3)
+
     def test_x_cancels_the_handoff_on_every_screen(self):
         for number in "123456":
             with self.subTest(screen=number):
@@ -1046,6 +1067,8 @@ class AfterTheFirstWrite(Stick):
         self.assertFalse((self.directory / media.CRYPT_FILE).exists())
         (moved,) = list((self.data / "refused").iterdir())
         self.assertIn("No space left on device", (moved / "refusal.txt").read_text())
+        self.assertEqual(self.host.events[-1], "sync", "the undo reaches the stick before anything else (round 3, "
+                                                       "finding 5)")
 
     def test_a_clearing_that_does_not_hold_is_named(self):
         """The write of the cleared block returns, but the medium keeps the flag: the read-back says so."""

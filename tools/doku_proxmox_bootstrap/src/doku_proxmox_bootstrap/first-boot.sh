@@ -185,7 +185,7 @@ $fh->sync or die "results/$host-$stamp.json: $!\n";
 close $fh or die "results/$host-$stamp.json: $!\n";
 print "written: results/$host-$stamp.json\n";
 PERL
-  timeout -k 5 20 systemd-run --no-block --collect --quiet --unit=doku-first-boot-stick -p RuntimeMaxSec=300 \
+  timeout -k 5 20 systemd-run --no-block --collect --quiet --unit=doku-first-boot-stick -p RuntimeMaxSec=300 -p PrivateMounts=yes \
     -p "StandardOutput=append:$report/stick" -p "StandardError=append:$report/stick" \
     /bin/sh "$report/stick-step.sh" /sys/block /run "$report" >> "$report/stick" 2>&1 \
     || echo "the step could not be started: nothing written" >> "$report/stick"

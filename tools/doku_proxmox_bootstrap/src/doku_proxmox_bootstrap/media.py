@@ -643,6 +643,10 @@ def arm_and_restart(found, host, now, say, names, made, text):
                 drop_crypt(found, names, lambda _: None)
             except Exception as again:  # noqa: BLE001
                 undone.append(reason_of(again))
+            try:  # the undo on the stick before anything else (round 3, finding 5): a power loss now keeps it
+                host.sync()
+            except Exception as again:  # noqa: BLE001
+                undone.append(f"the stick could not be synced after the undo ({reason_of(again)})")
             raise Refused(f"the boot step failed after its first write ({reason_of(error)}); "
                           + "; ".join(undone)) from None
     finally:

@@ -62,8 +62,17 @@ def parsed_request(text):
 
 def handle(session, view, key, env, rows=screens.MIN_ROWS, cols=screens.MIN_COLS):
     """(session, view, quit) after one key. Below the minimum size nothing is shown, so every key but q is ignored;
-    whenever a confirmation is voided, env.void clears what an earlier handoff wrote."""
+    while a handoff is in force there, q is ignored too (it would restart into the installation unseen) and x still
+    cancels (#1236 review 3, finding 7). Whenever a confirmation is voided, env.void clears what an earlier handoff
+    wrote."""
     if rows < screens.MIN_ROWS or cols < screens.MIN_COLS:
+        if session.confirmed and session.handed_banner:
+            if key == "x":
+                after = cancelled(session)
+                if env.void:
+                    env.void()
+                return dataclasses.replace(after, handed_banner=""), view, False
+            return session, view, False
         return session, view, key == "q"
     after, view, done = step(session, view, key, env, rows)
     if session.confirmed and not after.confirmed:
