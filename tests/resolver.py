@@ -39,6 +39,7 @@ MIXED_ROOTS = {
     "phase": ("vm", "configure-phase.yml"),
     "authentik": ("vm", "configure-authentik.yml"),
     "disposable-vm": ("vm", "configure-disposable-vm.yml"),
+    "provisioning": ("vm", "configure-provisioning.yml"),
     "edge": ("lxc", "configure-edge.yml"),
     "vaultwarden": ("lxc", "configure-vaultwarden.yml"),
     "media": ("lxc", "configure-media.yml"),
