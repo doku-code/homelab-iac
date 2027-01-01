@@ -401,7 +401,7 @@ committed, published or copied to the installation media share, and deleted with
 
 `make proxmox-install-validate-single-stick PROXMOX_VALIDATION_APPROVED=yes DISPOSABLE_OWNER=<who>` (optionally
 `PROXMOX_ISO_DOWNLOAD=yes`, which also fetches the pinned live image, and `DISPOSABLE_KEEP_ON_FAILURE=yes`) proves it on
-a `single-stick` slot (the installer machine with 8 GiB; Secure Boot off, no TPM), as the installation run does up to
+a `single-stick` slot (the installer machine with 6 GiB; Secure Boot off, no TPM), as the installation run does up to
 the plan and the release, then with four sticks on the same VM, each attached as a USB disk by one fixed QEMU `args` line whose only
 variable is the image's path (derived and checked by pattern on the host) and booted ahead of the blank target:
 

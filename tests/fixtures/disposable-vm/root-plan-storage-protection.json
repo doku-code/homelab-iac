@@ -208,7 +208,7 @@
         "machine": "q35",
         "memory": [
           {
-            "dedicated": 8192,
+            "dedicated": 6144,
             "floating": 0,
             "hugepages": null,
             "keep_hugepages": false,
@@ -739,7 +739,7 @@
                 "machine": "q35",
                 "memory": [
                   {
-                    "dedicated": 8192,
+                    "dedicated": 6144,
                     "floating": 0,
                     "hugepages": null,
                     "keep_hugepages": false,
@@ -995,7 +995,7 @@
           "machine": "q35",
           "memory": [
             {
-              "dedicated": 8192,
+              "dedicated": 6144,
               "floating": 0,
               "hugepages": null,
               "keep_hugepages": false,

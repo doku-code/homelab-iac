@@ -78,8 +78,8 @@ and its three custom fields once and leaves a released slot's VM record alone.
 disk; `up --machine installer` (medium only) that of the installation run (#1107 step 3, `make
 proxmox-install-validate-install`): UEFI, 4 GiB, a 32 GB installation target and a 4 GB disk that must survive; `up --machine single-stick` (medium
 only) that of the single-stick run (#1236, `make proxmox-install-validate-single-stick`): the installer's disks with
-8 GiB, for the installer image held in memory; `up --machine storage-protection` (medium only) that of the
-storage-protection cases (#1236 increment 2): UEFI, 8 GiB, two 32 GB targets on scsi1 and scsi2 (a ZFS mirror) and two
+6 GiB, for the installer image held in memory; `up --machine storage-protection` (medium only) that of the
+storage-protection cases (#1236 increment 2): UEFI, 6 GiB, two 32 GB targets on scsi1 and scsi2 (a ZFS mirror) and two
 4 GB disks on scsi3 and scsi4 that must survive. The
 plan policy refuses any other shape (firmware, EFI disk, disks, memory) for such a lease, and the standard machine is
 unchanged. The VM gets the operator's public key

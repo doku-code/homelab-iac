@@ -35,7 +35,7 @@ implements it.
 | `address` | string | the lease's address, `192.168.0.241` … `.244`, with or without `/24` (the root normalises to `/24`) |
 | `node` | string | `pve-lab` (validation: only that value) |
 | `size` | string | `small` (1 core, 1 GiB, 8 GB) or `medium` (2 cores, 2 GiB, 16 GB) |
-| `machine` | string | `standard` (default: SeaBIOS, the OS disk only, as before the input) or `live-discovery` (#1107 step 3: OVMF with an EFI disk without enrolled keys, an 8 GB disk on `scsi1` and a 1 GB disk on `scsi2`, all on `local-lvm`; size `medium` only) or `installer` (#1107 step 3: as `live-discovery`, with 4 GiB, a 32 GB disk on `scsi1` and a 4 GB disk on `scsi2`; size `medium` only) or `single-stick` (#1236: as `installer`, with 8 GiB; size `medium` only) |
+| `machine` | string | `standard` (default: SeaBIOS, the OS disk only, as before the input) or `live-discovery` (#1107 step 3: OVMF with an EFI disk without enrolled keys, an 8 GB disk on `scsi1` and a 1 GB disk on `scsi2`, all on `local-lvm`; size `medium` only) or `installer` (#1107 step 3: as `live-discovery`, with 4 GiB, a 32 GB disk on `scsi1` and a 4 GB disk on `scsi2`; size `medium` only) or `single-stick` (#1236: as `installer`, with 6 GiB; size `medium` only) |
 | `lease_id` | string | NetBox lease id; written into the VM description |
 | `image_id` | string | existing Debian 13 cloud image on the shared media storage, `media:import/…debian-13-genericcloud-amd64….qcow2` (never `local`, TASK-067) |
 | `ssh_public_key` | string | the operator's public key for user `debian` |

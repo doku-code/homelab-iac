@@ -3097,7 +3097,7 @@ def test_single_stick_entry_and_target():
             'single-stick --owner "$$DISPOSABLE_OWNER"') in recipe
     assert "proxmox-install-validate-single-stick" in text[text.index(".PHONY: proxmox-install-live-discovery"):][:200]
     machine = pv.dv.MACHINES[pv.STICK_MACHINE]
-    assert machine["memory_mib"] == 8192 and machine["disks"] == pv.dv.MACHINES[pv.INSTALL_MACHINE]["disks"]
+    assert machine["memory_mib"] == 6144 and machine["disks"] == pv.dv.MACHINES[pv.INSTALL_MACHINE]["disks"]
 
 
 def main():

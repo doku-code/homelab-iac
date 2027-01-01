@@ -59,7 +59,7 @@ observation, the input, the plan, the manifests, what the installed system print
 
 single-stick (#1236 increment 1; the lead's comments 5150 and 5167): the single provisioning stick on a VM.
   0. Refused before the lease when the workstation lacks the space for the release, one stick and a margin (run 2).
-  1. `up` of a single-stick VM (the installer machine's disks, 8 GiB: the installer image is held in memory); steps 2
+  1. `up` of a single-stick VM (the installer machine's disks, 6 GiB: the installer image is held in memory); steps 2
      and 3 of install up to the plan.
   2. The release stage. Each stick image is made in the work directory just before its control and deleted after it:
      two controls without an answer (stick.assemble's validation variants), then the stick stage's (the run's plan,
