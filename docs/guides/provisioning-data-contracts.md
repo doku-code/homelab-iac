@@ -27,6 +27,7 @@ schema files, their fixtures and the tests below are the contract.
 | `doku.deployment-input/1` | the generator's input: the intent merged with the observation | the input stage (not written yet: the inputs are made by hand or by `validation.vm_input`) | `…/schemas/deployment-input-1.schema.json` | `…/tests/fixtures/deployment-input.json` | the generator (`check-input`, `plan`, `iso`) |
 | `doku.deployment-plan/1` (`doku.installation-plan/1` until #1152) | DeploymentPlan: what the operator authorizes, and its digest | the generator (`plan.build`) | `…/schemas/deployment-plan-1.schema.json` | `…/tests/fixtures/deployment-plan.json` (the generator's output for the input fixture) | the iso stage (`plan.verify`), the operator's authorization |
 | `doku.authorization-envelope/1` | AuthorizationEnvelope: what the operator's decision for one machine allows to be installed on it, and the choices it leaves to the machine's console | controller-side code only: the `envelope` stage (`envelope.build`), behind the stick stage's gate (the authorized digest of the base input's plan) | `…/schemas/authorization-envelope-1.schema.json` | `…/tests/fixtures/authorization-envelope.json` (the producer's output for the input fixture) | the provisioning terminal interface (`envelope.read`, `envelope.derived_refusals`; #1235) |
+| `doku.onsite-authorization/1` | OnsiteAuthorization: the operator's decision that one named host may be installed on the machine a stick starts on, chosen on site; its intent holds no hardware identity (#1236, comment 5546) | controller-side code only: the `onsite-bundle` stage (`envelope.build_onsite`), in two steps (the digest authorized between them) | `…/schemas/onsite-authorization-1.schema.json` | `…/tests/fixtures/onsite-authorization.json` (the producer's output for the input fixture's intent) | the provisioning terminal interface and the stick's boot step (`envelope.read_onsite`, `envelope.derive`, `envelope.onsite_refusals`) |
 | `doku.installation-result/1` | InstallationResult: the first-boot report and the post-installation checks, bound to the plan and the device | first boot and the verification (`installation_result.verification`, `installation_result.build`) | `…/schemas/installation-result-1.schema.json` | `…/tests/fixtures/installation-result.json` (the producer's output for the synthetic plan and `installed-system.json`) | doku-netbox (post-installation reconciliation), the installation run's `report.md` (`installation_result.summary`, which reads the written file through `read`) |
 | `doku.first-boot-report/1` | FirstBootReport: the installed system's own first-boot report, as first boot wrote it onto the provisioning stick (#1236) | `first-boot.sh`, its step 4 (`results/<host>-<time>.json` on the stick's PROVDATA) | `…/schemas/first-boot-report-1.schema.json` | `…/tests/fixtures/first-boot-report.json` (what the script writes from `installed-system.json`'s report) | the stick's live system (`media.read_results` through `installation_result.read_report_file`, bounded: each report named on the console, never trusted); the single-media VM run (`installation_result.read_report`, compared by `installation_result.claim_check` in the verification as `claimed`). No controller stage reads it yet |
 
@@ -77,6 +78,22 @@ envelope. **Its window is read against the reader's clock:** offline that is the
 wrong, so an offline expiry is only as good as that clock; a clock before the creation time is refused as firmly as one
 after the expiry, and both times are shown. Connected, the controller's clock decides. An envelope holds serials and
 disk identities: it stays private (under `.local/` on the workstation), never committed; the fixture is synthetic.
+
+**`doku.onsite-authorization/1`** (#1236, the lead's decision of 2027-01-01, comment 5546) is the envelope of on-site
+selection, beside `doku.authorization-envelope/1`, which cannot carry it: every required field of that one binds the
+hardware (the device's identity, a whole base input, a plan bound to its disks and card, the candidates). It holds one
+named host's intent, a `doku.deployment-input/1` without its hardware (no `source.observation`, `target.identity`,
+`network.interfaces` or `disks`; its other parts' schemas are the input's, a test keeps them equal), `selection:
+on-site`, `plan_inputs` (the SHA-256 of the settings and of the first-boot script, in place of a plan digest, which
+needs the hardware; with the generator version), its window (at most 72 hours) and the decision. The console derives
+the input from the fresh observation and the operator's choices (`envelope.derive`: the one target, each of its
+signatures acknowledged, the management card; nothing preselected) and `onsite_refusals` holds every other field to
+the intent exactly (a difference is a change for the controller); from there `deployment_input.check`, `plan.build`,
+the typed host name bound to the plan's digest and the boot step are the known machine's. A profile of more than one
+disk is refused by the producer and by the console. The root password's crypt is salted from the intent
+(`answer.onsite_salt`: the asset tag, the NetBox device and the host name), since the serial and UUID are read only on
+site. It names the host's addresses and keys, no hardware identity; it stays private like the envelope. Known machines
+keep their envelope and its exact-match rule.
 
 What a consumer of `doku.installation-result/1` checks beyond the schema, which cannot state it (`read` does; the
 schema's `description` lists the same duties, so a copy of the schema carries them): every required check is listed

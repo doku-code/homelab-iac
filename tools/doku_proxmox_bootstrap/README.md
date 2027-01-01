@@ -34,6 +34,16 @@ Stages, each a separate command (`python -m doku_proxmox_bootstrap <stage> --set
   `--card MAC`, valid H hours and never beyond the plan. The console reads it (`envelope.read`) and checks what it
   derives (`envelope.derived_refusals`: only the target among the candidates, a candidate kept out, the card); it never
   makes one. Private: it holds serials and disk identities.
+- `onsite-bundle --settings S --intent N --workdir W --decision REF [--valid-hours H] [--authorized-digest D]`: on-site
+  selection (#1236, comment 5546), for a machine the controller has not observed. N is one named host's intent (a
+  deployment input without its hardware: no serial, UUID, disk or MAC). The first step prints what the
+  `doku.onsite-authorization/1` permits (`MAY BE ERASED`: exactly one internal, non-removable disk chosen on the
+  console) and its digest, and writes nothing usable; the second, given that digest, makes it again, compares and
+  writes `W/bundle/<host>/`: the authorization, the settings and the root password's crypt (salted by
+  `answer.onsite_salt`). Valid H hours, default 24, at most 72; a profile of one disk only. On the console
+  (`envelope.derive`, `envelope.onsite_refusals`): nothing preselected, the target chosen among the internal,
+  non-removable disks with distinct identities, each of its signatures acknowledged (`a`), the card among those with
+  a link; every other field is the intent's, exactly. From the plan on, nothing differs from a known machine.
 - `tui --settings S --observation O [--input I --envelope E --answer A] [--stick ID] [--collect] --out D`: the
   console on the machine itself (`tui/`, curses, standard library): seven screens (hardware, identity, network, storage,
   credentials, plan, approve), keyboard only, no colour, 80x24 at least. `tui/model.py` holds the rules and is tested

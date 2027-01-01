@@ -529,6 +529,35 @@ The stick's `args` are two fixed templates of their own with `removable=on` (ahe
 without a boot index when attached), in the list every stop compares exactly. `report.md` gives each point with the
 checks that show it; the screens are kept as text.
 
+### On-site selection (#1236, the operator's reprioritization of 2027-01-01; built, offline tests only)
+
+For a machine the controller has not observed, in one visit: boot the stick, read the hardware summary, choose the
+disk and the network card, review the host name and the network values, read the final summary, type the host name,
+install. The controller makes the machine's bundle with no hardware identity (`... onsite-bundle --settings S --intent
+N --workdir W --decision REF [--valid-hours H]`): the intent of one named host (host name, domain, address and prefix,
+gateway, DNS, profile, public keys, the secret reference), in two steps, the authorization's digest authorized between
+them, valid 24 hours by default and at most 72 (several machines racked over more than one day). Its contract:
+[`doku.onsite-authorization/1`](provisioning-data-contracts.md).
+
+- One target disk exactly, a profile of one disk (ext4 on LVM for the P340; a second NVMe may be absent or an identical
+  model and stays untouched). Nothing is preselected: no disk is the target and no card the management card until the
+  operator chooses them.
+- The storage screen lists each disk's kernel name, model, size, serial and existing signatures. The stick, a
+  removable or a USB disk and two disks that no stable identity tells apart are never offered (`never`). The target's
+  signatures are acknowledged one at a time (`a`); until each is, the plan is refused. Every other disk is excluded and
+  never written: the answer file selects the target by its identity alone.
+- The card is chosen among the wired cards with a link (read as the flow reads links). The host name, addresses and
+  DNS are the intent's and shown for review only: a different value is a change for the controller (a new bundle),
+  not typed here.
+- With more than one bundle offered (on-site ones, and a known machine's that names this machine), the launcher asks
+  for the host name of the one to use; anything else, or no bundle, is review and report only.
+- From the plan on nothing differs from a known machine: the typed host name bound to the plan's digest, the 15
+  minutes, the boot step's rechecks (the authorization's digest and window, the settings and first-boot script it
+  binds, every field of the intent), the one-time flag, the crypt removed after use or refusal.
+- Open: the site's wrapper that writes the intent from NetBox and the crypt from the secret store (the package stage
+  takes an intent file and the password's variable); a run on a disposable VM; the P340 itself (to validate on our
+  hardware).
+
 ## The console on the machine (#1235, to be proven on a VM)
 
 `... tui --settings S --observation O --input I --envelope E --answer A --stick ID --out D` is the provisioning
