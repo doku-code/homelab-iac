@@ -1197,7 +1197,7 @@ def package():
     text = (ROOT / "requirements-doku.txt").read_text()
     (version,) = re.findall(r"^doku-netbox @ https://git\.doku-lab\.net/doku-automation/doku-netbox-sdk/releases/download/"
                             r"v([0-9.]+)/doku_netbox-\1-py3-none-any\.whl \\\n\s+--hash=sha256:[0-9a-f]{64}$", text, re.M)
-    assert version == "0.5.1" and importlib.metadata.version("doku-netbox") == version
+    assert version == "0.6.0" and importlib.metadata.version("doku-netbox") == version
     options = [line.split()[0] for line in text.splitlines() if line.startswith("--")]
     # The registry's index only while a registry pin needs it (tests/doku-packages.py); nothing else.
     assert options in ([], ["--index-url"]) and "doku-netbox" not in (ROOT / "requirements-controller.txt").read_text(), "no second source"

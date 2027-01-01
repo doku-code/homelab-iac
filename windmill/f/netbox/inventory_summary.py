@@ -21,8 +21,8 @@ import wmill
 
 NETBOX_URL = "https://netbox.doku-lab.net"
 RELEASES = "https://git.doku-lab.net/doku-automation/doku-netbox-sdk/releases"
-DOKU_NETBOX = """doku-netbox @ https://git.doku-lab.net/doku-automation/doku-netbox-sdk/releases/download/v0.5.1/doku_netbox-0.5.1-py3-none-any.whl \\
-    --hash=sha256:73c9045237329afd00f960a660e6f0eea2f59ce8943474fd2da9d27f191e34e5
+DOKU_NETBOX = """doku-netbox @ https://git.doku-lab.net/doku-automation/doku-netbox-sdk/releases/download/v0.6.0/doku_netbox-0.6.0-py3-none-any.whl \\
+    --hash=sha256:a8de7947c3c1d0924e25ff08b0fe739ac9fb2351f57a14e0f12220a7c21d5bc7
 """
 
 
