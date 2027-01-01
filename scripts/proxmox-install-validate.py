@@ -2639,7 +2639,12 @@ def ppm_to_png(data):
 MEDIA_MACHINE = "single-media"
 MEDIA_GROUPS = {"ext4": {"profile": EXT4, "targets": ("scsi1",), "candidate": "scsi2", "installed": ("scsi2",)},
                 "mirror": {"profile": MIRROR, "targets": ("scsi1", "scsi2"), "candidate": None,
-                           "installed": ("scsi1", "scsi2")}}
+                           "installed": ("scsi1", "scsi2")},
+                # On-site selection (#1236, after review 5565): a bundle without hardware; scsi1 holds an existing
+                # installation (an LVM physical volume) and is chosen on the console, nothing preselected; scsi2 stays.
+                "onsite": {"profile": EXT4, "targets": ("scsi1",), "candidate": None, "installed": ("scsi1",),
+                           "onsite": True}}
+ONSITE_SLOT = "scsi1"
 UNCLEAN_SLOT, OLD_STICK_SLOT = "scsi3", "scsi4"
 MEDIA_DECISION = "#1236 comment 5488"  # the run authorizes its own envelope, as it does its plan (a disposable target)
 MEDIA_VALID_HOURS = 2
@@ -2684,8 +2689,17 @@ FIRST_BOOT_UNITS = ("for u in $(systemctl list-unit-files --no-legend --plain 'p
                     "echo DOKU-STICK-STEP; cat /root/doku-install-report/stick 2>/dev/null || true")
 
 
-def point_checks(checks, point):
-    return sorted(n for n in checks for p in POINTS[point] if n == p or (p.endswith(".") and n.startswith(p)))
+# The onsite group: point 4 is the choice on the console, point 5 the confirmation with the disk's short identity;
+# point 12 (the controls) is the ext4 group's.
+ONSITE_POINTS = {**{k: v for k, v in POINTS.items() if k != 12},
+                 4: ("onsite.nothing_preselected", "onsite.target_chosen", "onsite.signature_acknowledged",
+                     "onsite.card_chosen"),
+                 5: ("media.confirmed", "onsite.short_identity_required"),
+                 7: ("install.", "excluded.", "onsite.old_installation", "onsite.plan_recovered")}
+
+
+def point_checks(checks, point, points=None):
+    return sorted(n for n in checks for p in (points or POINTS)[point] if n == p or (p.endswith(".") and n.startswith(p)))
 
 
 class Live:
@@ -2800,12 +2814,14 @@ class SingleMedia(StorageProtection):
         if group not in MEDIA_GROUPS:
             raise Failure(dv.EXIT_GUARD, f"--group: one of {', '.join(MEDIA_GROUPS)}")
         self.group, self.spec, self.cases = group, MEDIA_GROUPS[group], ()
+        self.onsite = bool(self.spec.get("onsite"))
+        self.points = ONSITE_POINTS if self.onsite else POINTS
         self.nvme, self.nvme_made, self.nvme_state, self.stick_state = False, False, None, None
         self.zfs, self.zfs_built = self.spec["profile"] == MIRROR, False
         self.slots = [s for s in PROTECT_BYTES if not s.startswith("nvme")]
         self.protection_path = self.stage_settings = self.bundle = self.seen = self.stick_value = None
         self.crypt_dropped = False
-        self.installed_plan = self.installed_document = self.claimed = self.kept_before = None
+        self.installed_plan = self.installed_document = self.claimed = self.kept_before = self.handed_digest = None
         self.ssh_seen, self.report_bytes, self.names = None, None, {}
 
     def now(self):
@@ -2816,8 +2832,8 @@ class SingleMedia(StorageProtection):
                 "console_seen": {}, "screens": [], "controls": {}, "boots": []}
 
     def record(self, result):
-        for point in POINTS:
-            names = point_checks(result["checks"], point)
+        for point in self.points:
+            names = point_checks(result["checks"], point, self.points)
             result["points"][point] = {"checks": names,
                                        "ok": bool(names) and all(result["checks"][n]["ok"] for n in names)}
 
@@ -3004,6 +3020,32 @@ class SingleMedia(StorageProtection):
         self.tools.stage(["bundle", *common, "--authorized-digest", self.plan["digest"]], self.password)
         self.bundle = stage_dir / "bundle" / self.name
 
+    # 2'. The onsite group: an authorization without hardware, in its two steps, and its bundle.
+    def media_plan_onsite(self, result):
+        stage_dir = bootstrap.private_dir(self.work / "media")
+        document = validation.vm_input(self.seen, name=self.name, target_serial=serial_of(ONSITE_SLOT),
+                                       address=f"{self.ip}/24", gateway=GATEWAY, dns=DNS, domain=DOMAIN,
+                                       ssh_public_keys=[self.key], release=self.release, password_key=PASSWORD_KEY,
+                                       device_id=1, last_updated=self.now().strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                       profile=self.spec["profile"])
+        intent_path = stage_dir / "intent.json"
+        write_private(intent_path, json.dumps(validation.onsite_intent(document), indent=1, sort_keys=True) + "\n")
+        step = ["onsite-bundle", "--settings", self.stage_settings, "--intent", intent_path, "--workdir", stage_dir,
+                "--decision", MEDIA_DECISION, "--valid-hours", str(MEDIA_VALID_HOURS)]
+        self.tools.stage(step, self.password)
+        pending = json.loads((stage_dir / "onsite" / f"{self.name}-pending.json").read_text())["pending_authorization"]
+        self.tools.stage([*step, "--authorized-digest", pending["digest"]], self.password)  # the run authorizes it
+        self.bundle, self.document, self.plan = stage_dir / "bundle" / self.name, document, None
+        result["authorization"] = {"digest": pending["digest"], "expires": pending["expires"]}
+
+    def old_installation(self, result):
+        """scsi1 made an existing installation (an LVM physical volume) in the Debian system, before the observation."""
+        out = self.root_ok(f"{ONSITE_SLOT} was not made an existing installation", "old installation ready",
+                           validation.OLD_INSTALL, ONSITE_SLOT)
+        kinds = [line.split(" ", 1)[1] for line in out.splitlines() if line.startswith("signature ")]
+        if kinds != ["LVM2_member"]:
+            raise Failure(dv.EXIT_ERROR, f"{ONSITE_SLOT} holds {', '.join(kinds) or 'nothing'}, not an LVM volume")
+
     # 3. Point 12: each control its own stick, refused by the boot step at its boot.
     def control(self, case, vmid, up, result):
         now, expires = self.now(), None
@@ -3112,6 +3154,8 @@ class SingleMedia(StorageProtection):
         self.verdict(result, "media.discovered", validation.check(
             discovered, "the collector's observation kept on the stick" if discovered else "no observation line"),
             stop=True)
+        if self.onsite:
+            return self.drive_onsite(live, result)
         offered = live.text(rf"{MARK} bundle {re.escape(name)}: offered", SCREEN_WAIT)
         line = next((x for x in live.console.transcript.split("\n") if f"bundle {name}: offered" in x), "")
         self.verdict(result, "media.bundle_offered", validation.check(
@@ -3200,6 +3244,136 @@ class SingleMedia(StorageProtection):
         self.crypt_dropped = f"{MARK} bundle {self.name}: its crypt was removed" in live.console.transcript
         result["keys"] = list(live.keys)
 
+    def reviewed_screens(self, live, result):
+        reviewed = []
+        for number, words in ((2, "c request a change for the controller"), (3, "Space management card"),
+                              (5, console_screens.FOOTERS[5]), (6, "w write the session report")):
+            live.key(str(number).encode(), str(number))
+            reviewed.append((number, live.shows(words)))
+            self.shot(live, str(number))
+        self.verdict(result, "media.reviewed", validation.check(
+            all(ok for _, ok in reviewed), "screens 1, 2, 3, 5 and 6 shown" if all(ok for _, ok in reviewed) else
+            f"not shown: screen {', '.join(str(n) for n, ok in reviewed if not ok)}"))
+
+    def cursor_on(self, live, serial, limit=12):
+        """Down until the line under the cursor is the disk whose serial line names `serial` (two lines a disk);
+        False at the end of the list."""
+        for _ in range(limit):
+            live.settle()  # the cursor's line is drawn before its serial line: half a screen would skip the disk
+            lines = live.screen.text().split("\n")
+            at = next((i for i, line in enumerate(lines) if line.startswith(" > ")), None)
+            if at is not None and at + 1 < len(lines) and f"serial {serial} " in lines[at + 1] + " ":
+                return True
+            before = live.screen.text()
+            live.key(DOWN, "Down")
+            if not live.wait(lambda: live.screen.text() != before, SCREEN_WAIT):
+                return False
+        return False
+
+    def drive_onsite(self, live, result):
+        """The onsite group's console: the bundle offered for on-site selection; nothing preselected; scsi1 chosen by
+        its serial, its one signature acknowledged, the card chosen; the host name alone refused, then the host name
+        and the disk's short identity; the handoff, q."""
+        name = self.name
+        offered = live.text(rf"{MARK} bundle {re.escape(name)}: offered for on-site selection", SCREEN_WAIT)
+        self.verdict(result, "media.bundle_offered", validation.check(
+            offered, f"bundle {name} offered for on-site selection" if offered else f"bundle {name} not offered"),
+            stop=True)
+        links = re.search(rf"{MARK} links, [^\n]*", live.console.transcript)
+        result["links"] = observed.printable(links.group(0))[:300] if links else "not shown"
+        if not live.shows(console_screens.FOOTERS[1][:40]):
+            raise Failure(dv.EXIT_VERIFY, "the terminal interface did not show its first screen")
+        self.shot(live, "1-hardware")
+        self.reviewed_screens(live, result)
+        live.key(b"4", "4")
+        live.shows(console_screens.FOOTERS[4][:30])
+        text = self.shot(live, "4-storage")
+        erase = [line for line in text.split("\n") if re.search(r"\sERASE\s", line)]
+        hint = "nothing is preselected" in " ".join(text.split())
+        self.verdict(result, "onsite.nothing_preselected", validation.check(
+            not erase and hint, "no disk is the target until one is chosen" if not erase and hint else
+            f"preselected: {erase[:1] or 'no hint shown'}"), stop=True)
+        short_serial = f"drive-{ONSITE_SLOT}"  # the serial line shows ID_SERIAL_SHORT
+        if not self.cursor_on(live, short_serial):
+            raise Failure(dv.EXIT_VERIFY, f"the storage screen lists no disk with serial {short_serial}")
+        live.key(b" ", "Space")
+        chosen = live.shows("It holds 1 signature(s)")
+        text = self.shot(live, "4-target")
+        marked = next((line for line in text.split("\n") if line.startswith(" > ")), "")
+        self.verdict(result, "onsite.target_chosen", validation.check(
+            chosen and " ERASE " in marked, f"{ONSITE_SLOT} chosen, one signature to acknowledge" if chosen and
+            " ERASE " in marked else f"not chosen: {observed.printable(marked.strip())[:120] or 'no cursor'}"), stop=True)
+        live.key(b"a", "a")
+        acknowledged = live.shows("Acknowledged for destruction: lvm2_member") and live.shows("1 of 1 acknowledged")
+        self.shot(live, "4-acknowledged")
+        self.verdict(result, "onsite.signature_acknowledged", validation.check(
+            acknowledged, "its lvm2_member acknowledged (1 of 1)" if acknowledged else "no acknowledgement shown"),
+            stop=True)
+        live.key(b"3", "3")
+        live.shows("Space management card")
+        live.key(b" ", "Space")
+        card = live.shows("Management card ->")
+        self.shot(live, "3-card")
+        self.verdict(result, "onsite.card_chosen", validation.check(
+            card, "the wired card chosen as the management card" if card else "no card chosen"), stop=True)
+        live.key(b"6", "6")
+        live.shows("Plan       ")
+        plan = re.search(r"Plan\s+([0-9a-f]{64})", self.shot(live, "6-plan"))
+        if plan is None:
+            raise Failure(dv.EXIT_VERIFY, "the plan screen shows no plan after the on-site choices")
+        digest = plan.group(1)
+        live.key(b"7", "7")
+        live.shows("the disk's short identity")
+        prompt = re.search(r"short identity (\S+), Esc", " ".join(self.shot(live, "7-approval").split()))
+        short = prompt.group(1) if prompt else None
+        for char in name:
+            live.key(char.encode(), char)
+        live.key(b"\r", "Enter")
+        refused = live.shows("That is not the host name and the disk's short identity")
+        self.shot(live, "7-host-name-alone")
+        self.verdict(result, "onsite.short_identity_required", validation.check(
+            refused and short == short_serial[-6:], f"the host name alone refused; the prompt names {short}" if
+            refused and short == short_serial[-6:] else f"the prompt names {short}; the host name alone "
+                                                        f"{'refused' if refused else 'not refused'}"), stop=True)
+        for char in f"{name} {short}":
+            live.key(char.encode(), char)
+        live.key(b"\r", "Enter")
+        confirmed = live.shows(f"plan {digest[:12]}")
+        self.shot(live, "7-confirmed")
+        self.verdict(result, "media.confirmed", validation.check(
+            confirmed, f"the host name and {short} typed: plan {digest[:12]} confirmed" if confirmed else
+            "no confirmation shown"), stop=True)
+        live.key(b"h", "h")
+        handed = live.shows("HANDED OFF: q RESTARTS INTO THE INSTALLATION")
+        self.shot(live, "7-handed-off")
+        live.key(b"q", "q")
+        self.verdict(result, "media.handed_off", validation.check(
+            handed, "handed off; every screen says what q and x do" if handed else "no handoff shown"), stop=True)
+        armed = live.text(rf"{MARK} boot-step armed: plan {digest}", MEDIA_BOOT_WAIT)
+        self.verdict(result, "media.boot_step_armed", validation.check(
+            armed, "the next boot's step checked the handoff and armed the installer, once" if armed else
+            f"the boot step did not arm plan {digest[:12]} within {MEDIA_BOOT_WAIT} s"), stop=True)
+        self.handed_digest = digest
+        self.crypt_dropped = f"{MARK} bundle {self.name}: its crypt was removed" in live.console.transcript
+        result["keys"] = list(live.keys)
+
+    def used_handoff(self, result):
+        """The onsite group: the handoff the console made, read back from the stick (READ_USED): the plan the boot step
+        armed, bound to scsi1 alone, and its input, whose plan the installation result names."""
+        out = self.root_ok("the stick's used handoff was not read", "used read", validation.READ_USED)
+        used = validation.used_of(out)
+        (entry,) = used.values() if len(used) == 1 else (None,)
+        plan, document = (entry or {}).get("plan"), (entry or {}).get("input")
+        bound = (plan or {}).get("bound", {}).get("target_disks")
+        ok = (isinstance(plan, dict) and plan.get("digest") == self.handed_digest and isinstance(bound, list)
+              and [x.get("value") for x in bound] == [serial_of(ONSITE_SLOT)]
+              and isinstance(document, dict) and document.get("host", {}).get("hostname") == self.name)
+        self.verdict(result, "onsite.plan_recovered", validation.check(ok, (
+            f"used/ holds the plan {plan['digest'][:12]} the boot step armed, its target {ONSITE_SLOT} alone")
+            if ok else f"{len(used)} used handoff(s); plan {(plan or {}).get('digest', 'none')[:12]}, target {bound}"),
+            stop=True)
+        self.installed_plan, self.installed_document = plan, document
+
     def install_from(self, live, vmid, result):
         started, failure = self.d.clock(), None
         while self.d.proxmox.vm_status(dv.NODE, vmid).get("status") != "stopped":
@@ -3241,7 +3415,10 @@ class SingleMedia(StorageProtection):
 
     def read_offline(self, vmid, up, result):
         self.own(self.name, up)
-        self.host.script("boot-disk", vmid, up["lease"], OS_SLOT)
+        if self.onsite:  # the stick attached: what the console handed off is read back from it (used_handoff)
+            self.boot_media("media", "attached", OS_SLOT, vmid, up)
+        else:
+            self.host.script("boot-disk", vmid, up["lease"], OS_SLOT)
         self.debian_up("the Debian system after the installation")
         targets = [by_id({"serial": serial_of(s)}) for s in self.spec["installed"]]
         if self.zfs:
@@ -3255,8 +3432,12 @@ class SingleMedia(StorageProtection):
         if code != 0 or found is None:
             raise Failure(dv.EXIT_VERIFY, f"the installed system was not read from its disk (exit {code}): "
                                           f"{observed.printable(err.strip()[-300:])}")
+        if self.onsite:
+            self.used_handoff(result)
         self.power_off(self.ip)
         self.wait_stopped(vmid, STOP_WAIT, "the Debian system's power-off")
+        if self.onsite:
+            self.stop_media(vmid, up)
         return found
 
     def media_ssh(self, vmid, up, result):
@@ -3360,7 +3541,12 @@ class SingleMedia(StorageProtection):
         self.debian_up("the Debian system with the stick attached")
         self.usb_ready(result)
         self.root_ok(f"{OLD_STICK_SLOT} was not wiped", "wiped", validation.WIPE, OLD_STICK_SLOT, timeout=1800)
+        if self.onsite:
+            self.old_installation(result)
         self.seen = self.observe(ip)
+        if self.onsite:
+            self.verdict(result, "onsite.old_installation", validation.signature_seen_check(
+                self.seen, serial_of(ONSITE_SLOT), "lvm2_member"), stop=True)
         sticks_seen = [d for d in self.seen["storage"] if d.get("kind") == "usb" and d.get("removable") is True]
         self.power_off(ip)
         self.wait_stopped(vmid, STOP_WAIT, "the Debian system's power-off")
@@ -3373,10 +3559,10 @@ class SingleMedia(StorageProtection):
         if self.stick_value is None:  # round 3, finding 3
             raise Failure(dv.EXIT_ERROR, "the stick in the observation has no udev identity (serial or WWN)")
         self.free_stick(name, vmid, up, "universal")
-        self.media_plan(result)
+        (self.media_plan_onsite if self.onsite else self.media_plan)(result)
         self.media_stick("media", [self.bundle])
         self.put_media("media", vmid, up)
-        for case in ("stale", "expired"):
+        for case in () if self.onsite else ("stale", "expired"):  # point 12 is the ext4 group's
             self.control(case, vmid, up, result)
         self.handoff_flow(vmid, up, result)
         pinned = self.media_first_boot(vmid, up, result)
@@ -3403,7 +3589,7 @@ class SingleMedia(StorageProtection):
     def report(self, result):
         lines = [f"# Single media, group {self.group} (#1236 increment 3)", "", "| point | shown by | outcome |",
                  "|---|---|---|"]
-        for point in POINTS:
+        for point in self.points:
             entry = (result.get("points") or {}).get(point) or {}
             names = entry.get("checks", [])
             outcome = "passed" if entry.get("ok") else "not shown" if not names else "failed"

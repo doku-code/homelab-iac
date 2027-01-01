@@ -373,6 +373,56 @@ esac
         self.assertIn('mkfs.ext4 -q -F -L DOKUKEEP "$disk"', validation.EXCLUDED_DISK)
 
 
+class OnsiteGroupScripts(unittest.TestCase):
+    """The onsite group's guest scripts (#1236, after review 5565): the existing installation made only on a blank disk
+    of the allowed slots; the stick's used/ read only from one removable USB disk's PROVDATA, read-only."""
+
+    def run_script(self, script, *args, tools):
+        with tempfile.TemporaryDirectory() as bin_dir, tempfile.TemporaryDirectory() as state:
+            for name, text in {"readlink": GuestScripts.READLINK, **tools}.items():
+                Path(bin_dir, name).write_text("#!/bin/sh\n" + text.replace("STATE", state))
+                os.chmod(Path(bin_dir, name), 0o755)
+            for name in ("tr", "grep", "wc", "awk", "cat"):
+                os.symlink(shutil.which(name), Path(bin_dir, name))
+            done = subprocess.run([shutil.which("bash"), "-c", script, "doku", *args], capture_output=True, text=True,
+                                  timeout=30, env={"PATH": bin_dir})
+            calls = Path(state, "calls").read_text().splitlines() if Path(state, "calls").exists() else []
+            return done, calls
+
+    def test_old_install_on_a_blank_disk_only(self):
+        # disk_of's `[ -b ]` needs a real block device (none where the merge gate runs): the refusals of any other slot
+        # run, the order is read from the script: the disk unused and blank before pvcreate, the signature read back.
+        for slot in ("scsi0", "sda", "nvme3", "scsi1;x"):
+            done, calls = self.run_script(validation.OLD_INSTALL, slot, tools={"pvcreate": 'echo x >> STATE/calls\n'})
+            self.assertEqual((done.returncode, done.stderr.strip(), calls), (2, f"refused: slot '{slot}'", []))
+        script = validation.OLD_INSTALL
+        order = ['disk="$(disk_of "$1")"', 'unused "$disk"', 'blank "$disk" || { echo "refused: $disk ($1) is not blank"',
+                 'pvcreate -q -y "$disk"', 'echo "signature $(blkid -p -o value -s TYPE "$disk")"',
+                 'echo "old installation ready"']
+        self.assertEqual([script.index(x) for x in order], sorted(script.index(x) for x in order))
+
+    def test_read_used_needs_one_stick_and_mounts_it_read_only(self):
+        mount = 'echo "mount $*" >> STATE/calls\n'
+        for disks, why in (("sda sata 0\n", "refused: not one removable USB disk ()"),
+                           ("sdf usb 1\nsdg usb 1\n", "refused: not one removable USB disk (/dev/sdf\n/dev/sdg)")):
+            lsblk = f"case \"$*\" in -dnr*) printf '{disks}' ;; esac\n"
+            done, calls = self.run_script(validation.READ_USED, tools={"lsblk": lsblk, "mount": mount})
+            self.assertEqual((done.returncode, done.stderr.strip(), calls), (2, why, []))
+        lsblk = "case \"$*\" in -dnr*) echo 'sdf usb 1' ;; *) echo '/dev/sdf3 PROVLIVE' ;; esac\n"
+        done, calls = self.run_script(validation.READ_USED, tools={"lsblk": lsblk, "mount": mount})
+        self.assertEqual((done.returncode, done.stderr.strip(), calls), (2, "refused: no one PROVDATA on /dev/sdf", []))
+        self.assertIn('mount -o ro,noload,nosuid,nodev,noexec "$data" /mnt/doku-stick', validation.READ_USED)
+
+    def test_used_of(self):
+        import base64
+        plan_text = base64.b64encode(json.dumps({"digest": "a" * 64}).encode()).decode()
+        out = f"DOKU-USED 20270101T000000Z-aaaaaaaaaaaa\nDOKU-USED-FILE plan.json {plan_text}\nused read\n"
+        self.assertEqual(validation.used_of(out), {"20270101T000000Z-aaaaaaaaaaaa": {"plan": {"digest": "a" * 64}}})
+        self.assertEqual(validation.used_of("used read\n"), {})
+        with self.assertRaises(Refused):
+            validation.used_of("DOKU-USED x\nDOKU-USED-FILE input.json not-base64!\n")
+
+
 class Report(unittest.TestCase):
     def test_assumption_states(self):
         every = {c for item in validation.ASSUMPTIONS for c in item["checks"]}
