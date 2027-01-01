@@ -2080,7 +2080,7 @@ class SingleStick(Installation):
         generated = teardown.get("generated", self.generated)
         parts = [f"stick images: {generated}" if generated in ("removed", "none uploaded") else
                  f"stick images: {generated}; on pve-lab, qm set {self.vmid} --delete args and pvesm free "
-                 f"local:iso/doku-validation-{self.vmid}-stick-<case>.img (cases {', '.join(STICK_CASES)})"]
+                 f"local:iso/doku-validation-{self.vmid}-stick-<case>.img (cases {', '.join(STICK_CASES + MEDIA_CASES)})"]
         seen = teardown.get("stick_leftovers", self.leftovers_seen)
         if seen != "none":
             parts.append(f"leftovers on pve-lab: {seen}")
@@ -2669,8 +2669,13 @@ class Live:
         self.screen, self.keys = terminal.Screen(24, 80), []
 
     def pump(self, seconds):
-        """One read; False once nothing came and the VM is stopped."""
-        chunk = self.console.read_bytes(max(0.1, min(5.0, seconds)))
+        """One read; False once nothing came and the VM is stopped. The console closing (the VM powered off: QEMU, socat
+        and ssh end) is no failure: a short wait, then whether the VM still runs (#1236 round 3, finding 1)."""
+        try:
+            chunk = self.console.read_bytes(max(0.1, min(5.0, seconds)))
+        except bootstrap.Refused:
+            self.run.d.sleep(1)
+            return self.run.d.proxmox.vm_status(dv.NODE, self.vmid).get("status") != "stopped"
         if chunk:
             self.console.raw += chunk
             self.console.pending += chunk.decode("utf-8", "replace")
@@ -3040,7 +3045,10 @@ class SingleMedia(StorageProtection):
         self.shot(live, "4-storage")
         rows = json.loads((self.bundle / "input.json").read_text())["disks"]
         second = serial_of(spec["candidate"] or spec["targets"][1])
-        for _ in range(next(i for i, d in enumerate(rows) if second in d["udev"].values())):
+        row = next((i for i, d in enumerate(rows) if second in d["udev"].values()), None)
+        if row is None:  # a Failure, never StopIteration, which would skip the teardown (round 3, finding 3)
+            raise Failure(dv.EXIT_ERROR, f"the disk {second} is not in the bundle's input: no row to move to")
+        for _ in range(row):
             live.key(DOWN, "Down")
         expected = self.plan
         if spec["candidate"]:
@@ -3263,7 +3271,10 @@ class SingleMedia(StorageProtection):
         self.verdict(result, "media.stick_seen", validation.check(
             len(sticks_seen) == 1, f"{len(sticks_seen)} removable USB disk(s) in the observation: the stick's"),
             stop=True)
-        self.stick_value = next(sticks_seen[0]["udev"][k] for k in observed.FILTER_KEYS if sticks_seen[0]["udev"].get(k))
+        self.stick_value = next((sticks_seen[0]["udev"][k] for k in observed.FILTER_KEYS
+                                 if sticks_seen[0]["udev"].get(k)), None)
+        if self.stick_value is None:  # round 3, finding 3
+            raise Failure(dv.EXIT_ERROR, "the stick in the observation has no udev identity (serial or WWN)")
         self.free_stick(name, vmid, up, "universal")
         self.media_plan(result)
         self.media_stick("media", [self.bundle])

@@ -3614,8 +3614,15 @@ class MediaWorld(ProtectWorld):
             source = Source()
 
         class Stream:
-            def read(self, timeout):
-                return source.read(timeout)
+            def read(self, timeout):  # as SerialStream: once the VM stopped, its console has closed (round 3, finding 1)
+                if world.proxmox.status == "stopped":
+                    world.clock.sleep(0.1)
+                    raise pv.bootstrap.Refused("the serial console closed")
+                data = source.read(timeout)
+                world.tick()  # the VM may have powered off while the read waited: QEMU gone, the console with it
+                if world.proxmox.status == "stopped" and not data:
+                    raise pv.bootstrap.Refused("the serial console closed")
+                return data
 
             def write(self, data):
                 source.write(data)
