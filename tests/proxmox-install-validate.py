@@ -3765,6 +3765,58 @@ def test_the_single_media_runs():
             assert "| 12 | `expired." in report and "Status: ok" in report, report[:2000]
 
 
+def test_a_control_that_never_powers_off():
+    """The second ext4 run (main ceecd2be): the stale control's live system did not power off and its console was lost.
+    A live system whose systemctl poweroff fails (the launcher then leaves a shell) and one whose refusal never pauses:
+    the control stops naming what did not come and the console's last line, its console text already on disk while
+    the run still waits, kept after the failure, and the run tears down."""
+    real_wait = pv.SingleMedia.wait_stopped
+    for injection, wanted in (
+            ("poweroff-fails", "the live system's power-off after the stale control: VM 902 still running after 300 s; "
+                               "the console's last line: DOKU-MEDIA refused: systemctl poweroff failed (exit 1): "
+                               "Failed to power off system (console-control-stale.txt)"),
+            ("no-pause", "the stale control: the refusal's pause did not come within 120 s; the console's last line: ")):
+        with media_world() as w, contextlib.ExitStack() as patches:
+            seen_while_waiting = []
+
+            def wait(run, vmid, seconds, what, detail=None):
+                if "stale control" in what:  # the file is there, filtered, while the run still waits
+                    path = run.work / "console-control-stale.txt"
+                    seen_while_waiting.append(path.read_text() if path.is_file() else None)
+                return real_wait(run, vmid, seconds, what, detail=detail)
+            patches.enter_context(unittest.mock.patch.object(pv.SingleMedia, "wait_stopped", wait))
+
+            def poweroff(host):
+                host.events.append("poweroff")
+                if host.launcher.case == "stale":
+                    host.launcher.emit("root:$6$synthetic$notarealhash:0:0\r\n")  # a line the filter must drop
+                    raise fake_media.media.Refused("systemctl poweroff failed (exit 1): Failed to power off system")
+            if injection == "poweroff-fails":
+                patches.enter_context(unittest.mock.patch.object(LiveHost, "poweroff", poweroff, create=True))
+            else:
+                real_pause = LiveHost.pause
+
+                def pause(host, prompt):  # no terminal: the flow reads no key and prints no prompt
+                    if host.launcher.case != "stale":
+                        return real_pause(host, prompt)
+                patches.enter_context(unittest.mock.patch.object(LiveHost, "pause", pause))
+            code, result = single_media(w, "ext4")
+            assert not w.thread_errors, w.thread_errors
+            assert code == dv.EXIT_VERIFY and wanted in result["error"], (injection, code, result.get("error"))
+            assert result["teardown"]["status"] == "ok", result["teardown"]
+            kept = (w.run_object.work / "console-control-stale.txt").read_text()
+            assert "DOKU-MEDIA boot-step refused" in kept and not any(pv.secret(x, None) for x in kept.split("\n")), kept
+            assert "$6$" not in kept and not any("$6$" in x for x in result["console_seen"]["control-stale"])
+            assert any("DOKU-MEDIA" in line for line in result["console_seen"]["control-stale"])
+            if injection == "poweroff-fails":
+                assert seen_while_waiting and seen_while_waiting[0] and "nothing handed off" in seen_while_waiting[0], \
+                    seen_while_waiting
+                assert "DOKU-MEDIA refused: systemctl poweroff failed" in kept
+            else:
+                assert not seen_while_waiting, "no wait for a power-off after a missing line"
+                assert not result.get("controls"), "the run stopped at the stale control"
+
+
 def test_single_media_failures():
     """A frame from the guest, a report on the stick that is not the system's, a first boot that wrote none, a control
     refused for another reason than its own, a crypt the refusal left, an old stick the launcher did not see, a flag
@@ -4003,7 +4055,7 @@ def main():
                  test_blank_probe, test_metadata_beside_the_enumeration, test_zfs_for_every_kernel, test_the_storage_protection_runs, test_storage_protection_entry_and_target,
                  test_secret_lines, test_stage_detail, test_single_stick_entry_and_target,
                  test_ppm_to_png, test_media_host_scripts, test_single_media_entry_and_target,
-                 test_the_single_media_runs, test_single_media_failures):
+                 test_the_single_media_runs, test_single_media_failures, test_a_control_that_never_powers_off):
         test()
         print(f"ok {test.__name__}")
     print("proxmox-install-validate: all checks passed")

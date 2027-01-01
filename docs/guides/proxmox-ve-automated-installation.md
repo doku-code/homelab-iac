@@ -530,7 +530,10 @@ point 4 as the refused exchange, a target kept out and the undo. In order:
 
 The stick's `args` are two fixed templates of their own with `removable=on` (ahead of the boot order for a live boot,
 without a boot index when attached), in the list every stop compares exactly. `report.md` gives each point with the
-checks that show it; the screens are kept as text.
+checks that show it; the screens are kept as text. Each live boot's console is written to `console-<boot>.txt` as it
+arrives (whole lines, through the same filter as the report), so it can be read while the run goes on and survives a
+failure; a control stops at the first awaited line that does not come, naming it and the console's last line, and never
+types a key blind (the second ext4 run, 2027-01-01).
 
 ## The console on the machine (#1235, to be proven on a VM)
 

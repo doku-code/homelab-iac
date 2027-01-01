@@ -1030,11 +1030,12 @@ class Run:
         raise NotImplementedError
 
     # Shared.
-    def wait_stopped(self, vmid, seconds, what):
+    def wait_stopped(self, vmid, seconds, what, detail=None):
         ends = self.d.clock() + seconds
         while self.d.proxmox.vm_status(dv.NODE, vmid).get("status") != "stopped":
             if self.d.clock() > ends:
-                raise Failure(dv.EXIT_VERIFY, f"{what}: VM {vmid} still running after {seconds} s")
+                raise Failure(dv.EXIT_VERIFY, f"{what}: VM {vmid} still running after {seconds} s"
+                                              + (f"; {detail()}" if detail else ""))
             self.d.sleep(5)
 
     def wait_installed(self, vmid, ip, started):
@@ -2677,10 +2678,28 @@ class Live:
     """The stick's serial console while the VM boots from it: the transcript (live_route.Console) and the screen it
     draws (vt.Screen, 24x80) from the same bytes; each key the run types kept as it would be named."""
 
-    def __init__(self, run, vmid):
-        self.run, self.vmid, self.stream = run, vmid, run.host.console(vmid)
+    def __init__(self, run, vmid, name):
+        self.run, self.vmid, self.name, self.stream = run, vmid, name, run.host.console(vmid)
         self.console = live_route.Console(self.stream.read, self.stream.write, clock=run.d.clock, sleep=run.d.sleep)
-        self.screen, self.keys = terminal.Screen(24, 80), []
+        self.screen, self.keys, self.kept = terminal.Screen(24, 80), [], 0
+
+    def keep(self, final=False):
+        """console-<name>.txt as the text arrives (the lead, after the second ext4 run: a failure lost it), through the
+        run's filter. Until the end only whole lines: the filter drops a line that names a secret, which a part of one
+        might not show yet."""
+        text = self.console.transcript
+        if not final:
+            text = text[:text.rfind("\n") + 1]
+            if len(text) == self.kept:
+                return
+        self.kept = len(text)
+        self.run.keep_console(self.name, text)
+
+    def last_line(self):
+        """The console's last non-empty line the filter keeps, printable and bounded: what a failure names."""
+        lines = [observed.printable(line.strip())[:200] for line in self.console.transcript.split("\n")
+                 if line.strip() and not secret(line, self.run.password)]
+        return lines[-1] if lines else "nothing"
 
     def pump(self, seconds):
         """One read; False once nothing came and the VM is stopped. The console closing (the VM powered off: QEMU, socat
@@ -2694,6 +2713,7 @@ class Live:
             self.console.raw += chunk
             self.console.pending += chunk.decode("utf-8", "replace")
             self.screen.feed(chunk)
+            self.keep()
             return True
         return self.run.d.proxmox.vm_status(dv.NODE, self.vmid).get("status") != "stopped"
 
@@ -2854,9 +2874,21 @@ class SingleMedia(StorageProtection):
         except (KeyError, ValueError):
             raise Failure(dv.EXIT_ERROR, f"the VM's card counters were not read: {out[-200:]!r}") from None
 
-    def keep_live(self, name, live):
-        text = live.console.transcript
+    def awaited(self, live, case, found, what, seconds):
+        """found, or the control stopped there, naming the text that did not come and the console's last line."""
+        if not found:
+            raise Failure(dv.EXIT_VERIFY, f"the {case} control: {what} did not come within {seconds} s; the console's "
+                                          f"last line: {live.last_line()} (console-control-{case}.txt)")
+        return found
+
+    def keep_console(self, name, text):
         write_private(self.work / f"console-{name}.txt", without_secrets(text, self.password))
+
+    def keep_live(self, name, live):
+        """The whole console text kept and its launcher lines recorded; called in each live boot's finally, so a failure
+        keeps it too, before the teardown."""
+        text = live.console.transcript
+        live.keep(final=True)
         self.result["console_seen"][name] = [observed.printable(line.strip())[:200] for line in text.split("\n")
                                              if (MARK in line or STICK_FOUND in line) and not secret(line, self.password)
                                              ][:60]
@@ -2891,12 +2923,12 @@ class SingleMedia(StorageProtection):
         self.kept_before = dict(before)
         stick_before = self.stick_digest(vmid, "universal")
         self.boot_media("universal", "live", self.spec["targets"][0], vmid, up)
-        live = Live(self, vmid)
+        live = Live(self, vmid, "kept-disks")
         try:
             refused = live.text(r"carry the stick's labels or identities", MEDIA_BOOT_WAIT)
         finally:
             live.close()
-        text = self.keep_live("kept-disks", live)
+            text = self.keep_live("kept-disks", live)
         self.stop_media(vmid, up)
         mounted = re.search(rf"{MARK} stick /dev/", text) is not None
         self.verdict(result, "kept.launcher_refused", validation.check(
@@ -2958,20 +2990,26 @@ class SingleMedia(StorageProtection):
             self.d.sleep(10)
         before = self.slot_digests(vmid, ())
         self.boot_media(case, "live", self.spec["targets"][0], vmid, up)
-        live = Live(self, vmid)
-        try:
-            refused = live.text(rf"{MARK} boot-step refused", MEDIA_BOOT_WAIT)
-            if refused and live.text(rf"{MARK} boot-step: the handoff was refused", SCREEN_WAIT):
-                live.key(b"\r", "Enter")  # the pause: the operator has read the reasons
-            offered = live.text(rf"{MARK} bundle \S+: ", MEDIA_BOOT_WAIT)
-            if live.shows(console_screens.FOOTERS[1][:40]):
-                self.shot(live, f"{case}-console-after-the-refusal")
+        live = Live(self, vmid, f"control-{case}")
+        try:  # each awaited text stops the control when it does not come: no key is sent blind
+            refused = self.awaited(live, case, live.text(rf"{MARK} boot-step refused", MEDIA_BOOT_WAIT),
+                                   "the boot step's refusal", MEDIA_BOOT_WAIT)
+            self.awaited(live, case, live.text(rf"{MARK} boot-step: the handoff was refused", SCREEN_WAIT),
+                         "the refusal's pause", SCREEN_WAIT)
+            live.key(b"\r", "Enter")  # the pause: the operator has read the reasons
+            offered = self.awaited(live, case, live.text(rf"{MARK} bundle \S+: ", MEDIA_BOOT_WAIT),
+                                   "the bundle's line", MEDIA_BOOT_WAIT)
+            self.awaited(live, case, live.shows(console_screens.FOOTERS[1][:40]), "the console's first screen",
+                         SCREEN_WAIT)
+            self.shot(live, f"{case}-console-after-the-refusal")
             live.key(b"q", "q")
-            live.text(rf"{MARK} nothing handed off", SCREEN_WAIT)
-            self.wait_stopped(vmid, LIVE_STOP_WAIT, f"the live system's power-off after the {case} control")
+            self.awaited(live, case, live.text(rf"{MARK} nothing handed off", SCREEN_WAIT),
+                         "the line 'nothing handed off' after q", SCREEN_WAIT)
+            self.wait_stopped(vmid, LIVE_STOP_WAIT, f"the live system's power-off after the {case} control",
+                              detail=lambda: f"the console's last line: {live.last_line()} (console-control-{case}.txt)")
         finally:
             live.close()
-        text = self.keep_live(f"control-{case}", live)
+            text = self.keep_live(f"control-{case}", live)
         self.stop_media(vmid, up)
         reasons = STEP_REASON.findall(text)
         result["controls"][case] = {"reasons": reasons}
@@ -2994,7 +3032,7 @@ class SingleMedia(StorageProtection):
         before = self.slot_digests(vmid, ())
         self.boot_media("media", "live", spec["targets"][0], vmid, up)
         counted = {"at_start": self.tap(vmid)}
-        live = Live(self, vmid)
+        live = Live(self, vmid, "main")
         try:
             self.drive(live, result)
             counted["at_the_boot_step"] = self.tap(vmid)
@@ -3216,17 +3254,18 @@ class SingleMedia(StorageProtection):
         bundle without its credential, no boot step, no installer, no disk written."""
         before = self.slot_digests(vmid, self.spec["installed"])
         self.boot_media("media", "live", self.spec["installed"][0], vmid, up)
-        live = Live(self, vmid)
+        live = Live(self, vmid, "result-boot")
         try:
             reached = live.text(rf"{MARK} bundle {re.escape(self.name)}: ", MEDIA_BOOT_WAIT)
             if live.shows(console_screens.FOOTERS[1][:40]):
                 self.shot(live, "result-boot")
             live.key(b"q", "q")
             live.text(rf"{MARK} nothing handed off", SCREEN_WAIT)
-            self.wait_stopped(vmid, LIVE_STOP_WAIT, "the live system's power-off after the result was read")
+            self.wait_stopped(vmid, LIVE_STOP_WAIT, "the live system's power-off after the result was read",
+                              detail=lambda: f"the console's last line: {live.last_line()} (console-result-boot.txt)")
         finally:
             live.close()
-        text = self.keep_live("result-boot", live)
+            text = self.keep_live("result-boot", live)
         self.stop_media(vmid, up)
         shown = validation.results_shown(text)
         result["results_shown"] = {k: list(v) for k, v in shown.items()}
