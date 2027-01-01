@@ -377,7 +377,11 @@ is built in files, without root, in the pinned assistant container (`stick.py`):
   (Debian 13's signed shim and GRUB, pinned in `settings.stick` by their snapshot.debian.org address and SHA-256, our
   menu and its `grubenv`, Proxmox's shim and GRUB), `PVEREL` (the release), `PROVLIVE` (the pinned live image),
   `PROXMOX-AIS` (the plan's answer) and `PROVDATA`, each sized to its content. The manifest names the shim and GRUB
-  versions, the partitions, the plan digest and its validity.
+  versions, the partitions, the plan digest and its validity. `mkfs.fat` prints "Warning: block count mismatch: found
+  … but assuming …" once per FAT partition (`PROVBOOT`, `PVEREL`, `PROXMOX-AIS`): with `--offset` it counts from the
+  partition's start to the end of the image file, and the recipe gives it the partition's own size, which it uses
+  (dosfstools 4.2, `src/mkfs.fat.c`). The warning is harmless. Giving the size it "found" instead would run the file
+  system past its partition.
 
 The menu boots discovery by default; the installer entry exists only after its one-time flag was found, cleared and
 read back cleared, and it chainloads Proxmox's shim, whose GRUB adds the ISO to the installer's initial RAM disk
@@ -387,7 +391,7 @@ committed, published or copied to the installation media share, and deleted with
 `make proxmox-install-validate-single-stick PROXMOX_VALIDATION_APPROVED=yes DISPOSABLE_OWNER=<who>` (optionally
 `PROXMOX_ISO_DOWNLOAD=yes`, which also fetches the pinned live image, and `DISPOSABLE_KEEP_ON_FAILURE=yes`) proves it on
 a `single-stick` slot (the installer machine with 8 GiB; Secure Boot off, no TPM), as the installation run does up to
-the plan, then with four sticks on the same VM, each attached as a USB disk by one fixed QEMU `args` line whose only
+the plan and the release, then with four sticks on the same VM, each attached as a USB disk by one fixed QEMU `args` line whose only
 variable is the image's path (derived and checked by pattern on the host) and booted ahead of the blank target:
 
 - (a) the installer entry without the ISO in its initial RAM disk: its init must say "no device with valid ISO found";
@@ -398,7 +402,12 @@ variable is the image's path (derived and checked by pattern on the host) and bo
 - (d) the same stick again, its flag cleared by its own first boot: the live system's prompt and no line of the
   installer.
 
-After each, the Debian disk, the target's first 64 MiB and the kept disk are compared as in the installation run. Every
+After each, the Debian disk, the target's first 64 MiB and the kept disk are compared as in the installation run. Each
+stick is made just before its control and deleted from the work directory after it: the workstation holds the release
+and one image at most (run 2 built all three first, about 4 GiB each, and filled the workstation's disk). Before the
+lease the run is refused when the work directory's file system has less free than the release (the cached ISO and
+512 MiB), one stick (its size from the layout) and 4 GiB left for the other sessions; an image still to fetch is counted
+at its estimate (ISO 2 GiB, live image 4 GiB). Every
 stop removes exactly the stick's `args` (and refuses any other), each image leaves `local` after its control (also when
 removing the `args` failed), and the host is read before the run and after the destroy: no `args` on any VM of the
 disposable range, no stick image. That read fails rather than answer "none" when `/etc/pve` is not mounted or `local`'s

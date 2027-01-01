@@ -1637,6 +1637,9 @@ class StickWorld(InstallWorld):
         self.hangup_on = None  # the console boot whose first read gets SIGHUP (a closed terminal), args set
         self.leftovers_read = 0
         self.live = self.base / "debian-live.iso"
+        self.free = 1024 ** 4  # the workstation's free bytes where the run works
+        self.cached = None  # cached_bytes' answer; None: the fixture images' own sizes
+        self.images_at = []  # (script, case, the stick images in the run's work directory) at each put-stick and free-stick
 
     def tick(self):
         again = self.installed and self.boot == "install" and self.stops_at is not None and self.clock() >= self.stops_at
@@ -1645,6 +1648,9 @@ class StickWorld(InstallWorld):
             self.target = CHANGED
 
     def script(self, name, *args, timeout=1800, data_path=None):
+        if self.images_at and self.images_at[-1][0] == "free-stick":
+            # The first host script after a removal from `local`: the run has deleted that image from its work directory.
+            self.images_at.append((name, "after", sorted(p.name for p in self.run_object.work.rglob("*-stick*.img"))))
         if name in ("stop", "detach"):
             out = super().script(name, *args, timeout=timeout, data_path=data_path)
             self.args = None
@@ -1656,6 +1662,8 @@ class StickWorld(InstallWorld):
         args = tuple(map(str, args))
         self.scripts.append((name, *args))
         self.tick()
+        if name in ("put-stick", "free-stick") and len(args) > 1:
+            self.images_at.append((name, args[1], sorted(p.name for p in self.run_object.work.rglob("*-stick*.img"))))
         if name == "put-stick":
             vmid, case, sha, size = args
             if case == self.put_interrupt:
@@ -1720,6 +1728,15 @@ class FakeStickTools(FakeTools):
     def live_iso(self, settings):
         return self.world.live
 
+    def cached_bytes(self, settings):
+        if self.world.cached is not None:
+            return self.world.cached
+        return {"iso": self.world.source.stat().st_size, "live": self.world.live.stat().st_size}
+
+    def free_bytes(self, path):
+        assert Path(path) == self.world.run_object.work, path
+        return self.world.free
+
     def stage(self, args, password):
         out = super().stage(args, password)
         if args[0] == "stick" and self.world.tamper == "stick-password":  # the password in the image, its manifest updated
@@ -1754,6 +1771,20 @@ def stick_artifacts(result):
     return out, {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()}
 
 
+def test_workstation_space():
+    """Tools.cached_bytes reads the cache without fetching; Tools.free_bytes measures the nearest existing directory."""
+    with tempfile.TemporaryDirectory() as directory:
+        cache = Path(directory) / "iso"
+        cache.mkdir()
+        settings = {"iso": {"url": "https://example.test/a/pve.iso"}, "live": {"url": "https://example.test/b/live.iso"}}
+        (cache / "pve.iso").write_bytes(b"x" * 1234)
+        with unittest.mock.patch.object(pv.site_install, "WORK", Path(directory)), \
+                unittest.mock.patch.object(pv.site_install.urllib.request, "urlretrieve", side_effect=AssertionError("fetched")):
+            assert pv.Tools().cached_bytes(settings) == {"iso": 1234, "live": None}
+        free = pv.Tools().free_bytes(Path(directory) / "not" / "yet")
+        assert free == shutil.disk_usage(directory).free and free > 0
+
+
 def test_the_single_stick_run():
     with install_world(StickWorld) as w:
         code, result = single_stick(w)
@@ -1766,6 +1797,17 @@ def test_the_single_stick_run():
         assert [s[3] for s in w.scripts if s[0] == "boot-stick"] == ["no-newc", "no-answer", "install", "install"]
         assert [s[1:] for s in w.scripts if s[0] == "free-stick"] == [("902", "no-newc"), ("902", "no-answer"),
                                                                       ("902", "install"), ("902",)], w.scripts
+        # Each stick made just before its upload and deleted after its control (run 2 of #1236): at every upload and
+        # every removal from `local` the work directory holds that stick's image and no other; none at the end.
+        after = ("digest", "after", [])
+        assert [(a, b, c) if a != DIGESTS[0] else ("digest", b, c) for a, b, c in w.images_at] == [
+            ("put-stick", "no-newc", ["lab-disp-02-stick-no-newc.img"]),
+            ("free-stick", "no-newc", ["lab-disp-02-stick-no-newc.img"]), after,
+            ("put-stick", "no-answer", ["lab-disp-02-stick-no-answer.img"]),
+            ("free-stick", "no-answer", ["lab-disp-02-stick-no-answer.img"]), after,
+            ("put-stick", "install", ["lab-disp-02-stick.img"]),
+            ("free-stick", "install", ["lab-disp-02-stick.img"]), after], w.images_at
+        assert not list(w.run_object.work.rglob("*-stick*.img"))
         for name in ("stick.built", "stick.no_plain_password", "stick.no-newc.iso_not_found", "stick.no-newc.debian_silent",
                      "stick.no-newc.target_unchanged", "stick.no-newc.os_unchanged", "stick.no-newc.excluded_unchanged",
                      "stick.no-answer.iso_found", "stick.no-answer.no_power_off", "stick.no-answer.screen",
@@ -1833,6 +1875,28 @@ def test_single_stick_failures():
         code, result = single_stick(w)
         assert code == dv.EXIT_ERROR and result["teardown"]["status"] == "failed", result["teardown"]
         assert "leftovers on pve-lab: args on VM 903" in result["leftovers"], result["leftovers"]
+    # Too little space where the run works (run 2 of #1236): refused before anything is leased or read on pve-lab, with
+    # what it needs; the same with an image still to fetch, counted at its estimate.
+    with install_world(StickWorld) as w:
+        iso, live = w.source.stat().st_size, w.live.stat().st_size
+        release = iso + pv.RELEASE_EXTRA
+        need = release + pv.sticks.layout(release, live)[1] + pv.SPACE_MARGIN
+        w.free = need - 1
+        code, result = single_stick(w)
+        assert code == dv.EXIT_GUARD and "refused before anything is leased" in result["error"], result.get("error")
+        assert f"the release {release / pv.GIB:.1f} GiB" in result["error"] and "to fetch" not in result["error"]
+        assert not w.scripts and not w.events and "up" not in result, (w.scripts, w.events)
+    with install_world(StickWorld) as w:
+        w.free = need
+        code, result = single_stick(w)
+        assert code == 0, result.get("error")
+    with install_world(StickWorld) as w:
+        w.cached, w.free = {"iso": iso, "live": None}, need
+        code, result = single_stick(w)
+        total = release + pv.sticks.layout(release, pv.LIVE_ESTIMATE)[1] + pv.LIVE_ESTIMATE + pv.SPACE_MARGIN
+        assert code == dv.EXIT_GUARD and f"the images to fetch {pv.LIVE_ESTIMATE / pv.GIB:.1f} GiB" in result["error"] \
+            and f"it needs {total / pv.GIB:.1f} GiB" in result["error"], result.get("error")
+        assert not w.scripts and not w.events
     # Leftovers of an earlier (killed) run on pve-lab: refused before anything is leased (security review, finding 4).
     with install_world(StickWorld) as w:
         w.leftover_before = "image doku-validation-903-stick-install.img"
@@ -1868,7 +1932,9 @@ def test_single_stick_failures():
         w.tamper = "stick-password"
         code, result = single_stick(w)
         assert code == dv.EXIT_VERIFY and not result["checks"]["stick.no_plain_password"]["ok"], result["checks"]
-        assert "put-stick" not in [s[0] for s in w.scripts] and result["teardown"]["generated"] == "none uploaded"
+        # The install stick is made after the two controls (one image at a time): they ran; it was never uploaded.
+        assert [s[2] for s in w.scripts if s[0] == "put-stick"] == ["no-newc", "no-answer"], w.scripts
+        assert result["teardown"]["generated"] == "removed" and not w.local
         out, kept = stick_artifacts(result)
         assert not [k for k in kept if k.endswith(".img")], kept
 
@@ -2103,7 +2169,7 @@ def main():
     for test in (test_the_run, test_failures, test_teardown_after_every_failure, test_host_scripts_behave, test_entry_point,
                  test_host_scripts_refuse, test_make_target, test_the_install_run, test_install_failures,
                  test_install_network_matches_the_root, test_install_entry_point, test_install_host_scripts, test_host_transport,
-                 test_real_stage_and_installed, test_the_single_stick_run, test_single_stick_failures,
+                 test_real_stage_and_installed, test_workstation_space, test_the_single_stick_run, test_single_stick_failures,
                  test_stick_host_scripts, test_secret_lines, test_stage_detail, test_single_stick_entry_and_target,
                  test_ppm_to_png):
         test()
