@@ -2620,8 +2620,10 @@ class ProtectWorld(World):
         if script == validation.PROTECT_TOOLS:
             if self.tools_fail:
                 return 100, "", "E: Unable to locate package zfs-dkms"
-            zfs = "kernel 6.12.0-syn-cloud-amd64 zfs 2.3.2-1\nzfs 2.3.2-1\nseconds_zfs 310\n"
-            return 0, "seconds_base 40\n" + (zfs if args == ("yes",) else "") + "tools ready\n", ""
+            zfs = ("kernel 6.12.0-syn-cloud-amd64 zfs 2.3.2-1\nkernel 6.12.0-syn-amd64 zfs 2.3.2-1\nzfs 2.3.2-1\n"
+                   "seconds_zfs 310\n")
+            return 0, ("kernel_default 6.12.0-syn-amd64\nseconds_base 40\n" + (zfs if args == ("yes",) else "")
+                       + "tools ready\n"), ""
         if script == validation.ZFS_READY:
             self.zfs_ready_calls += 1
             if self.zfs_unloadable and self.zfs_ready_calls >= self.zfs_unloadable:
@@ -2947,7 +2949,8 @@ def test_the_storage_protection_runs():
             ("rpool", "scsi3"), ("scsi3",), ("dokuforeign", "scsi3"), ("scsi3",),
             (f"/dev/disk/by-id/scsi-{pv.serial_of('scsi3')}", 4 * 1024 ** 3)]
         assert result["tools"] == {"zfs": True, "seconds_base": 40, "seconds_zfs": 310, "zfs_version": "2.3.2-1",
-                                   "zfs_kernels": {"6.12.0-syn-cloud-amd64": "2.3.2-1"}}
+                                   "zfs_kernels": {"6.12.0-syn-cloud-amd64": "2.3.2-1", "6.12.0-syn-amd64": "2.3.2-1"},
+                                   "kernel_default": "6.12.0-syn-amd64"}
         # ZFS loaded after each boot once built (comment 5409): the three boots after the refusals, each recorded.
         assert w.zfs_ready_calls == 3 and [b["zfs"] for b in result["boots"]] == [True] * 3, result.get("boots")
         assert result["boots"][0] == {"what": "the Debian system after the refusal", "kernel": "6.12.0-syn-cloud-amd64",
@@ -3451,6 +3454,9 @@ class MediaWorld(ProtectWorld):
         self.old_stick_hidden = False  # the launcher does not see the old stick's labels
         self.grub_keeps_flag = False  # GRUB starts the installer without clearing the flag
         self.break_confirmation = False  # the stale control's handoff: its confirmation damaged on the stick
+        # The VM's Debian after its attached boot: the kernel that runs (the generic one PROTECT_TOOLS made the default)
+        # and whether it sees the stick; the genericcloud kernel has no USB at all.
+        self.debian_kernel, self.debian_usb = "6.12.123+deb13-amd64", True
 
     def now(self):
         """Real time and the fake clock's advance: the stages stamp envelopes and plans on the real clock."""
@@ -3633,6 +3639,10 @@ class MediaWorld(ProtectWorld):
 
     # the VM's Debian system
     def root(self, ip, script, *args, data=b"", timeout=900):
+        if script == validation.USB_READY:
+            self.guest_calls.append((script, args))
+            sees = self.debian_usb and "-cloud-" not in self.debian_kernel and self.boot == "debian"
+            return 0, f"kernel {self.debian_kernel}\n" + ("usb sdf\n" if sees else "") + "usb listed\n", ""
         if script == validation.OLD_STICK:
             (slot,) = args
             assert self.disks[slot] == "blank"
@@ -3762,7 +3772,8 @@ def test_single_media_failures():
     cases = [("rx", "media.network_silent"), ("report", "media.result_recovered"),
              ("no-report", "media.result_recovered"), ("other-reason", "stale.refused_by_the_boot_step"),
              ("keep-crypt", "stale.crypt_removed"), ("hidden-old-stick", "kept.launcher_refused"),
-             ("flag-kept", "media.no_second_installation")]
+             ("flag-kept", "media.no_second_installation"), ("cloud-kernel", "media.usb_ready"),
+             ("no-usb", "media.usb_ready")]
     real_handoff = validation.offline_handoff
 
     def unaltered(*args, alter=None, **kwargs):  # the stale control's plan as it was confirmed
@@ -3774,6 +3785,9 @@ def test_single_media_failures():
             w.no_first_boot_report = injection == "no-report"
             w.old_stick_hidden = injection == "hidden-old-stick"
             w.grub_keeps_flag = injection == "flag-kept"
+            if injection == "cloud-kernel":
+                w.debian_kernel = "6.12.123+deb13-cloud-amd64"
+            w.debian_usb = injection != "no-usb"
             if injection == "other-reason":
                 w.break_confirmation = True
                 patches.enter_context(unittest.mock.patch.object(validation, "offline_handoff", unaltered))
@@ -3785,9 +3799,83 @@ def test_single_media_failures():
             assert result["teardown"]["status"] == "ok", result["teardown"]
             if injection in ("report", "no-report"):
                 assert "stick.report_agrees" in failed_checks(result)
+            if injection in ("cloud-kernel", "no-usb"):  # before the wipe and the observation: no disk touched
+                detail = result["checks"]["media.usb_ready"]["detail"]
+                assert ("the cloud kernel 6.12.123+deb13-cloud-amd64, built without USB" in detail
+                        if injection == "cloud-kernel" else "0 removable USB disk(s) under kernel" in detail), detail
+                assert validation.WIPE not in [c[0] for c in w.guest_calls] and "media.stick_seen" not in result["checks"]
             if injection == "other-reason":
                 reasons = result["controls"]["stale"]["reasons"]
                 assert reasons and not any(r.startswith(pv.CONTROLS["stale"]) for r in reasons), reasons
+
+
+def test_the_generic_kernel_and_usb_ready():
+    """The VM's Debian gets Debian's generic kernel as GRUB's default (the cloud one has no USB), and the attached boot
+    is checked for it and for the one stick (the lead's first single-media run, 2027-01-01)."""
+    tools = validation.PROTECT_TOOLS
+    assert "apt-get install -y -q --no-install-recommends linux-image-amd64" in tools
+    assert "! -name '*-cloud-*'" in tools and "/etc/default/grub.d/99-doku-generic-kernel.cfg" in tools
+    assert tools.index("linux-image-amd64") < tools.index("zfs_kernels /boot"), "ZFS built for the generic kernel too"
+    assert 'set default=' in tools and "echo \"kernel_default $generic\"" in tools
+    assert validation.usb_ready("kernel 6.12.123+deb13-amd64\nusb sdf\nusb listed\n") == ("6.12.123+deb13-amd64",
+                                                                                         ["sdf"])
+    for out, reason in (("kernel 6.12.123+deb13-cloud-amd64\nusb listed\n", "cloud kernel"),
+                        ("kernel 6.12.123+deb13-amd64\nusb listed\n", "0 removable USB disk(s)"),
+                        ("kernel 6.12.123+deb13-amd64\nusb sdf\nusb sdg\nusb listed\n", "2 removable USB disk(s)"),
+                        ("kernel 6.12.123+deb13-amd64\n", "could not be listed")):
+        try:
+            validation.usb_ready(out)
+            raise AssertionError(out)
+        except validation.Refused as refusal:
+            assert reason in str(refusal), refusal
+    bash = shutil.which("bash")
+    if bash:
+        assert subprocess.run([bash, "-n", "-c", tools], capture_output=True).returncode == 0
+        assert subprocess.run([bash, "-n", "-c", validation.USB_READY], capture_output=True).returncode == 0
+        generic_kernel_in_bash(bash)
+
+
+def generic_kernel_in_bash(bash):
+    """GENERIC_KERNEL run by bash against a synthetic /boot and GRUB: apt-get a stand-in, update-grub one that writes
+    grub.cfg the way grub-mkconfig names its entries (with or without the submenu) and takes GRUB_DEFAULT from the
+    drop-in only when it honours it."""
+    uuid = "0123abcd-0000-4000-8000-00000000cafe"
+    for submenu, honours, kernels, wanted in (
+            (True, True, ["6.12.123+deb13-cloud-amd64", "6.12.123+deb13-amd64"], "kernel_default 6.12.123+deb13-amd64"),
+            (False, True, ["6.12.123+deb13-cloud-amd64", "6.12.123+deb13-amd64"], "kernel_default 6.12.123+deb13-amd64"),
+            (True, True, ["6.12.123+deb13-cloud-amd64"], "no generic kernel in "),
+            (True, False, ["6.12.123+deb13-cloud-amd64", "6.12.123+deb13-amd64"], "GRUB's default is not")):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "boot/grub").mkdir(parents=True)
+            (tmp / "bin").mkdir()
+            for k in kernels:
+                (tmp / f"boot/vmlinuz-{k}").write_text("")
+            (tmp / "bin/apt-get").write_text("#!/bin/sh\nexit 0\n")
+            entries = "".join(f"menuentry 'Debian, with Linux {k}' $menuentry_id_option 'gnulinux-{k}-advanced-{uuid}' {{\n}}\n"
+                              for k in kernels)
+            (tmp / "bin/update-grub").write_text(
+                "#!/bin/bash\ndefault=0\n"
+                + (f"[ -r {tmp}/grubd/99-doku-generic-kernel.cfg ] && . {tmp}/grubd/99-doku-generic-kernel.cfg && "
+                   "default=\"$GRUB_DEFAULT\"\n" if honours else "")
+                + f"cat > {tmp}/boot/grub/grub.cfg <<CFG\nset default=\"$default\"\n"
+                + f"menuentry 'Debian' \\$menuentry_id_option 'gnulinux-simple-{uuid}' {{\n}}\n"
+                + (f"submenu 'Advanced options' \\$menuentry_id_option 'gnulinux-advanced-{uuid}' {{\n"
+                   if submenu else "")
+                + entries.replace("$", "\\$") + ("}\n" if submenu else "") + "CFG\n")
+            for f in ("apt-get", "update-grub"):
+                (tmp / "bin" / f).chmod(0o755)
+            script = "set -euo pipefail\n" + validation.GENERIC_KERNEL.replace("/etc/default/grub.d", f"{tmp}/grubd") \
+                .replace("/boot", f"{tmp}/boot")
+            done = subprocess.run([bash, "-c", script], capture_output=True, text=True,
+                                  env={**os.environ, "PATH": f"{tmp}/bin:{os.environ['PATH']}"})
+            said = done.stdout + done.stderr
+            assert wanted in said and (done.returncode == 0) == wanted.startswith("kernel_default"), (submenu, honours,
+                                                                                                      kernels, said)
+            if done.returncode == 0:
+                cfg = (tmp / "boot/grub/grub.cfg").read_text()
+                entry = f"gnulinux-6.12.123+deb13-amd64-advanced-{uuid}"
+                assert f'set default="{f"gnulinux-advanced-{uuid}>" if submenu else ""}{entry}"' in cfg, cfg
 
 
 def test_media_host_scripts():

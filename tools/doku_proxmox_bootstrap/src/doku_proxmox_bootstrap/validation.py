@@ -510,6 +510,24 @@ zfs_kernels() {
 # only (the lead's decision 3, comment 5322), for every kernel it can boot (ZFS_KERNELS), its time measured, and no
 # kernel installed behind the run's back afterwards (apt's daily timers masked). Debian's own boots then leave what the
 # run prepares alone: no volume group activated (lvmlocal.conf, read back), no pool imported (the import units masked).
+GENERIC_KERNEL = r"""# The genericcloud image's kernel is built without USB (CONFIG_USB_SUPPORT is not set): the stick attached as a USB
+# disk would not exist in this system. Debian's generic kernel, made GRUB's default; it runs from the next boot on,
+# which USB_READY checks (the lead's first single-media run, 2027-01-01).
+apt-get install -y -q --no-install-recommends linux-image-amd64 >/dev/null
+generic="$(find /boot -maxdepth 1 -name 'vmlinuz-*' ! -name '*-cloud-*' -printf '%f\n' | sed 's/^vmlinuz-//' | sort -V | tail -n 1)"
+[ -n "$generic" ] || { echo "no generic kernel in /boot after installing linux-image-amd64" >&2; exit 1; }
+update-grub >/dev/null 2>&1
+ids="$(grep -o "gnulinux-[^' ]*" /boot/grub/grub.cfg || true)"
+entry="$(printf '%s\n' "$ids" | grep -F -- "gnulinux-${generic}-advanced-" | head -n 1 || true)"
+[ -n "$entry" ] || { echo "GRUB lists no entry for $generic" >&2; exit 1; }
+submenu="$(printf '%s\n' "$ids" | grep -- "^gnulinux-advanced-" | head -n 1 || true)"  # none: no submenu
+mkdir -p /etc/default/grub.d
+printf 'GRUB_DEFAULT="%s"\n' "${submenu:+$submenu>}$entry" > /etc/default/grub.d/99-doku-generic-kernel.cfg
+update-grub >/dev/null 2>&1
+grep -qF "set default=\"${submenu:+$submenu>}$entry\"" /boot/grub/grub.cfg || { echo "GRUB's default is not $generic" >&2; exit 1; }
+echo "kernel_default $generic"
+"""
+
 PROTECT_TOOLS = r"""set -euo pipefail
 shopt -s inherit_errexit
 zfs="$1"
@@ -527,6 +545,7 @@ global {
 }
 LVM
 lvmconfig activation/auto_activation_volume_list >/dev/null || { echo "lvmlocal.conf was not read" >&2; exit 1; }
+__GENERIC_KERNEL__
 echo "seconds_base $(( $(date +%s) - started ))"
 if [ "$zfs" = yes ]; then
   started="$(date +%s)"
@@ -550,7 +569,34 @@ SOURCES
   echo "seconds_zfs $(( $(date +%s) - started ))"
 fi
 echo "tools ready"
-""".replace("export DEBIAN_FRONTEND=noninteractive\n", "export DEBIAN_FRONTEND=noninteractive\n" + ZFS_KERNELS, 1)
+""".replace("export DEBIAN_FRONTEND=noninteractive\n", "export DEBIAN_FRONTEND=noninteractive\n" + ZFS_KERNELS, 1) \
+    .replace("__GENERIC_KERNEL__\n", GENERIC_KERNEL, 1)
+
+# After the boot of the VM's Debian system with the stick attached, before the wipe and the observation: the kernel that
+# runs (never the cloud one, which has no USB) and the removable USB disks it sees (exactly one: the stick).
+USB_READY = r"""set -uo pipefail
+echo "kernel $(uname -r)"
+lsblk -dnr -o NAME,TRAN,RM | while read -r name tran rm; do
+  [ "$tran" = usb ] && [ "$rm" = 1 ] && echo "usb $name"
+done
+echo "usb listed"
+"""
+
+
+def usb_ready(out):
+    """(kernel, the removable USB disks) from USB_READY's output, or Refused with the reason."""
+    lines = out.strip().splitlines()
+    if lines[-1:] != ["usb listed"]:
+        raise Refused("the removable USB disks could not be listed")
+    kernel = next((line.split(" ", 1)[1] for line in lines if line.startswith("kernel ")), "not read")
+    disks = [line.split(" ", 1)[1] for line in lines if line.startswith("usb ") and line != "usb listed"]
+    if "-cloud-" in kernel:
+        raise Refused(f"the VM's Debian runs the cloud kernel {kernel}, built without USB: the generic kernel "
+                      "(linux-image-amd64) is not the one that booted")
+    if len(disks) != 1:
+        raise Refused(f"{len(disks)} removable USB disk(s) under kernel {kernel}, not the one stick")
+    return kernel, disks
+
 
 # After each boot of the VM's Debian system once ZFS is built: the module loaded in the kernel that runs, or a refusal
 # that names that kernel and DKMS's state, before any listing or case reads a pool.
