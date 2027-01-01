@@ -28,6 +28,12 @@ Stages, each a separate command (`python -m doku_proxmox_bootstrap <stage> --set
   checked, the pinned `proxmox-auto-install-assistant` validates and embeds the answer and `first-boot.sh` in its
   container, the embedded answer is read back and compared before the ISO gets its name, and a sanitized
   `manifest.json` (no identity, hashed or not) is written.
+- `envelope --authorized-digest D --decision REF --valid-hours H`: the controller side's, behind the same gate; writes
+  `envelope.json` (`doku.authorization-envelope/1`, `envelope.py`), what the operator's decision allows on the
+  machine's console: the input's target and any `--candidate ID=FP,FP` as candidate disks, the input's card and any
+  `--card MAC`, valid H hours and never beyond the plan. The console reads it (`envelope.read`) and checks what it
+  derives (`envelope.derived_refusals`: only the target among the candidates, a candidate kept out, the card); it never
+  makes one. Private: it holds serials and disk identities.
 
 - the installation result: `installation_result.verification` makes the post-installation checks from what the
   installed system shows over SSH (`VERIFY_COMMANDS`, the two scans, the pinned host key), `installation_result.build`

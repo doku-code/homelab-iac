@@ -7,6 +7,8 @@
   python -m doku_proxmox_bootstrap release     --settings S --workdir R --source-iso ISO
   python -m doku_proxmox_bootstrap stick       --settings S --input I --workdir W --release R/release --live-iso L
                                                --authorized-digest D [--serial-console]
+  python -m doku_proxmox_bootstrap envelope    --settings S --input I --workdir W --authorized-digest D --decision REF
+                                               --valid-hours H [--candidate ID=FP,FP ...] [--card MAC ...]
 
 check-observation checks a doku.hardware-observation/1 (the collector's output) and prints what the operator chooses
 the target disk from. check-input reads nothing secret. plan and iso need the root password in the environment variable the input's secret
@@ -15,10 +17,15 @@ plan.json and plan.txt; iso refuses unless D is the digest the operator authoriz
 and of the plan the same inputs give now (unaltered, not expired), then writes the ISO and manifest.json.
 release prepares one Proxmox VE release for the single stick (#1236; no secret, once per release and first-boot
 script) into R/release; stick checks the plan as iso does and writes W/<target>-stick.img, the stick with this plan's
-answer and its one-time flag, and its manifest (stick.py).
+answer and its one-time flag, and its manifest (stick.py). envelope is the controller side's, behind the same gate as
+stick: it writes W/envelope.json, the doku.authorization-envelope/1 of the operator's decision REF for this input
+(envelope.py): the input's target the first candidate, --candidate adds a disk of the input with every fingerprint it
+holds approved for destruction (ID=, with nothing after it, for an empty disk), --card another card of the input; valid
+H hours from now, never beyond the input's plan. It holds serials and disk identities: keep W private.
 Exit codes: 0 done, 1 refused, 2 usage.
 """
 import argparse
+import datetime
 import json
 import os
 import re
@@ -29,7 +36,7 @@ from pathlib import Path
 
 import yaml
 
-from . import Refused, answer, deployment_input, hardware, iso, observation, plan, stick
+from . import Refused, answer, deployment_input, envelope, hardware, iso, observation, plan, stick
 
 FIRST_BOOT = Path(__file__).resolve().parent / "first-boot.sh"
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -177,9 +184,9 @@ def command_plan(args):
     print(f"written: {workdir / 'plan.json'}, {workdir / 'plan.txt'}")
 
 
-def authorized(args):
-    """The iso and stick stages' gate: the saved plan is the one the inputs give now, unaltered, not expired, and its
-    digest is the one the operator authorized."""
+def authorized(args, engine=True):
+    """The iso, stick and envelope stages' gate: the saved plan is the one the inputs give now, unaltered, not expired,
+    and its digest is the one the operator authorized. engine: whether the stage needs the container engine."""
     if not SHA256.fullmatch(args.authorized_digest or ""):
         raise Refused("--authorized-digest: the plan digest the operator authorized (64 hex digits)")
     settings, document = checked(args)
@@ -194,7 +201,7 @@ def authorized(args):
                       "an authorization covers one plan; have this one authorized or plan what was authorized")
     # The engine's client never holds the password (it is not passed into the container either).
     env = {k: v for k, v in os.environ.items() if k != document["secrets"]["root_password"]["key"]}
-    return settings, document, text, first_boot, verified, workdir, engine_of(args), env
+    return settings, document, text, first_boot, verified, workdir, engine_of(args) if engine else None, env
 
 
 def engine_of(args):
@@ -233,11 +240,33 @@ def command_stick(args, run=subprocess.run):
     print(f"manifest: {workdir / (path.stem + '.json')}; sensitive: {record['disposal']}")
 
 
+def candidate_arg(value):
+    """ID=FP,FP (ID= alone: an empty disk): one more candidate disk and the fingerprints approved on it."""
+    disk, sep, approved = value.partition("=")
+    if not sep or not disk:
+        raise argparse.ArgumentTypeError("ID=FP,FP: a udev identity of a disk of the input, then its fingerprints")
+    return {"id": disk, "approved": [f for f in approved.split(",") if f]}
+
+
+def command_envelope(args):
+    settings, document, _, _, verified, workdir, _, _ = authorized(args, engine=False)
+    if not 1 <= args.valid_hours <= 24 * 30:
+        raise Refused("--valid-hours: from 1 to 720")
+    now = plan.utcnow()
+    made = envelope.build(document, settings["deployment_profiles"], settings, decision=args.decision, created=now,
+                          expires=now + datetime.timedelta(hours=args.valid_hours), candidates=args.candidate or (),
+                          cards=args.card or ())
+    iso.write_private(workdir / "envelope.json", (json.dumps(made, indent=2, sort_keys=True) + "\n").encode())
+    print(f"{workdir / 'envelope.json'}: {envelope.SCHEMA} {made['digest']} for plan {verified['digest']}, "
+          f"{len(made['candidate_disks'])} candidate disk(s), {len(made['management_macs'])} card(s), valid until "
+          f"{made['expires']} (decision {made['decision']['reference']}); private: serials and disk identities")
+
+
 def parser():
     p = argparse.ArgumentParser(prog="doku_proxmox_bootstrap", description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("check-observation").add_argument("--observation", required=True, type=Path)
-    for name in ("check-input", "plan", "iso", "stick"):
+    for name in ("check-input", "plan", "iso", "stick", "envelope"):
         s = sub.add_parser(name)
         s.add_argument("--settings", required=True, type=Path)
         s.add_argument("--input", required=True, type=Path)
@@ -251,7 +280,13 @@ def parser():
             s.add_argument("--serial-console", action="store_true", help="menus and kernels on ttyS0 as well")
         if name in ("iso", "stick"):
             s.add_argument("--engine", help="the container engine (default: docker, else podman)")
+        if name in ("iso", "stick", "envelope"):
             s.add_argument("--authorized-digest", help="the plan digest the operator authorized (required)")
+        if name == "envelope":
+            s.add_argument("--decision", required=True, help="where the operator's decision is recorded")
+            s.add_argument("--valid-hours", required=True, type=int)
+            s.add_argument("--candidate", action="append", type=candidate_arg, help="ID=FP,FP: one more candidate disk")
+            s.add_argument("--card", action="append", help="one more card allowed for the management address")
     s = sub.add_parser("release")
     s.add_argument("--settings", required=True, type=Path)
     s.add_argument("--workdir", required=True, type=Path)
@@ -273,6 +308,8 @@ def main(argv=None, run=subprocess.run):
             command_iso(args, run)
         elif args.command == "release":
             command_release(args, run)
+        elif args.command == "envelope":
+            command_envelope(args)
         else:
             command_stick(args, run)
     except Refused as refusal:

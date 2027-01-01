@@ -1,0 +1,159 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://doku.invalid/schemas/doku.authorization-envelope/1",
+ "title": "doku.authorization-envelope/1",
+ "description": "AuthorizationEnvelope: what the operator's decision for one machine allows to be installed on it, made by controller-side code only (envelope.build) from a checked doku.deployment-input/1, the base input. It binds the base input by its SHA-256 and opens three choices on the machine's console: which candidate disk is the target (with that candidate's fingerprints approved for destruction, copied from here), a candidate kept out, and the management card among management_macs. Every other field of the base input is fixed: a different value is a change for the controller, which makes a new envelope. Valid from created to expires by the reader's clock. digest is the SHA-256 of the canonical JSON of every other property. It holds serials and disk identities: private, never committed.",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "schema",
+  "generator",
+  "device",
+  "base_input",
+  "candidate_disks",
+  "management_macs",
+  "layouts",
+  "created",
+  "expires",
+  "decision",
+  "digest"
+ ],
+ "properties": {
+  "schema": {
+   "const": "doku.authorization-envelope/1"
+  },
+  "generator": {
+   "description": "the doku_proxmox_bootstrap version that made the envelope",
+   "type": "string",
+   "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+  },
+  "device": {
+   "description": "the machine the decision is for, as the base input names it",
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "netbox_device_id",
+    "asset_tag",
+    "system_identity"
+   ],
+   "properties": {
+    "netbox_device_id": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "asset_tag": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9._-]{1,50}$"
+    },
+    "system_identity": {
+     "type": "object",
+     "additionalProperties": false,
+     "minProperties": 1,
+     "properties": {
+      "system_serial": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9._-]{1,64}$"
+      },
+      "system_uuid": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      }
+     }
+    }
+   }
+  },
+  "base_input": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "sha256"
+   ],
+   "properties": {
+    "sha256": {
+     "description": "deployment_input.digest of the base input",
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$"
+    }
+   }
+  },
+  "candidate_disks": {
+   "description": "the disks that may be the target: the base input's target first, then any the controller side added",
+   "type": "array",
+   "minItems": 1,
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "property",
+     "value",
+     "approved_for_destruction"
+    ],
+    "properties": {
+     "property": {
+      "enum": [
+       "ID_SERIAL",
+       "ID_SERIAL_SHORT",
+       "ID_WWN"
+      ]
+     },
+     "value": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9#+.:=@_-]{1,128}$"
+     },
+     "approved_for_destruction": {
+      "description": "every signature the disk holds",
+      "type": "array",
+      "items": {
+       "type": "string",
+       "pattern": "^[0-9a-f]{16,64}$"
+      }
+     }
+    }
+   }
+  },
+  "management_macs": {
+   "description": "the cards that may carry the management address: the base input's first",
+   "type": "array",
+   "minItems": 1,
+   "items": {
+    "type": "string",
+    "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"
+   }
+  },
+  "layouts": {
+   "description": "the storage layouts allowed: today the base input's deployment profile, by name",
+   "type": "array",
+   "minItems": 1,
+   "items": {
+    "type": "string",
+    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+   }
+  },
+  "created": {
+   "type": "string",
+   "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+  },
+  "expires": {
+   "type": "string",
+   "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+  },
+  "decision": {
+   "description": "where the operator's decision is recorded (a work package and its comment)",
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "reference"
+   ],
+   "properties": {
+    "reference": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9#:._/ -]{1,120}$"
+    }
+   }
+  },
+  "digest": {
+   "type": "string",
+   "pattern": "^[0-9a-f]{64}$"
+  }
+ }
+}

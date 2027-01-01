@@ -18,6 +18,7 @@ CONTRACTS = {
     "doku.deployment-input/1": "deployment-input-1.schema.json",
     "doku.deployment-plan/1": "deployment-plan-1.schema.json",
     "doku.installation-result/1": "installation-result-1.schema.json",
+    "doku.authorization-envelope/1": "authorization-envelope-1.schema.json",
 }
 
 
