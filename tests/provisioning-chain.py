@@ -3,7 +3,7 @@
 deployment input made from it, its check, the answer and the plan, the iso stage's reading of the plan, the installed
 system's verification and the installation result, each document checked against its contract at each edge.
 
-The links through doku-netbox, pinned at 0.5.0 (#1104), run against an in-memory NetBox:
+The links through doku-netbox, pinned in requirements-doku.txt (0.6.0, #1104), run against an in-memory NetBox:
 - doku-netbox reads the collector's observation and reconciles it into the planned device (bound explicitly, then by
   its serial);
 - the device's address is reserved and it is staged;
@@ -209,7 +209,7 @@ def main():
                 continue
             raise AssertionError(f"the consumer of {contract} read {wrong['schema']}")
     print("provisioning-chain: PASS: observation → deployment input → plan → iso stage's reading → installation result, "
-          "each edge checked against its contract; doku-netbox 0.5.0 reads the observation and the result (the host "
+          "each edge checked against its contract; the pinned doku-netbox reads the observation and the result (the host "
           "intent waits for the input stage, #1137)")
 
 

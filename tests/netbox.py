@@ -399,17 +399,14 @@ def reconciliation():
     api.strict_devices = True  # NetBox holds the inventory's devices now: a port filter on an unknown device is refused
     again = run(False)
     assert again.operations == [], f"a second run changes nothing: {again.operations}"
-    # A retired cable naming a device NetBox does not have stops every plan and sync (the pve-infra entry after the
-    # rename to pve-rack, #1104 review finding 2): the real inventory names none.
+    # A retired cable naming a device NetBox does not have (the pve-infra entry after the rename to pve-rack, #1104 review
+    # finding 2) matches nothing since doku-netbox 0.5.1 (#1264): NetBox's HTTP 400 to the port filter of an unknown
+    # device no longer stops every plan and sync.
     gone = copy.deepcopy(seed)
     gone["retired"] = [*gone.get("retired", []), {"path": "dcim/cables", "between": [["pve-infra", "nic0"], ["switch", "7"]],
                                                   "reason": "synthetic: a device renamed since"}]
-    try:
-        run(False, inventory=gone)
-    except __import__("doku_netbox.client").client.NetBoxError as error:
-        assert error.status == 400 and "pve-infra is not one of the available choices" in str(error), error
-    else:
-        raise AssertionError("a port filter on a device NetBox does not have is refused, as by NetBox")
+    quiet = run(False, inventory=gone)
+    assert quiet.operations == [], f"nothing to retire and nothing else changes: {quiet.operations}"
     # Serial numbers and hardware addresses go to NetBox, never to the output.
     printed = "\n".join(plan.operations + applied.operations + applied.review)
     assert not any(value in printed for value in (SERIAL, HOST_MAC, GUEST_MAC, "MEM-SYNTHETIC", "DISK-SYNTHETIC"))
@@ -798,9 +795,11 @@ def offline_node():
     # apply: that one write, nothing about the five guests (their records, ports, disks, addresses, tunnel end), and
     # the command ends 0 with the review line printed.
     writes = len(api.writes)
-    saved = {name: getattr(sync, name) for name in ("load_seed", "load_snapshots", "load_iac", "load_facts", "NetBox", "OVERLAY")}
+    saved = {name: getattr(sync, name) for name in ("load_seed", "load_snapshots", "load_iac", "load_facts", "NetBox", "OVERLAY", "CONFLICTS")}
     printed = []
+    reports = tempfile.TemporaryDirectory()
     try:
+        sync.CONFLICTS = Path(reports.name) / "sync-conflicts.txt"  # never the checkout's report
         sync.load_seed, sync.load_iac, sync.load_facts = (lambda: seed), (lambda _: CORE_MACHINES), (lambda _: {})
         sync.load_snapshots = lambda _: ({k: dict(v) for k, v in core_snapshot(offline=True, memory_310=8192).items()}, [])
         sync.NetBox, sync.OVERLAY = (lambda url, token: api), ROOT / ".local/netbox/absent-in-tests.json"
@@ -812,6 +811,7 @@ def offline_node():
         sync.os.environ.pop("NETBOX_SYNC_TOKEN", None)
         for name, value in saved.items():
             setattr(sync, name, value)
+        reports.cleanup()
     assert api.writes[writes:] == [("update", vms, api.get(vms, name="k3s-server-01")["id"])], api.writes[writes:]
     assert f"review: {line}" in printed, printed
     after = copy.deepcopy(api.objects)
@@ -1200,7 +1200,7 @@ def package():
     text = (ROOT / "requirements-doku.txt").read_text()
     (version,) = re.findall(r"^doku-netbox @ https://git\.doku-lab\.net/doku-automation/doku-netbox-sdk/releases/download/"
                             r"v([0-9.]+)/doku_netbox-\1-py3-none-any\.whl \\\n\s+--hash=sha256:[0-9a-f]{64}$", text, re.M)
-    assert version == "0.5.0" and importlib.metadata.version("doku-netbox") == version
+    assert version == "0.6.0" and importlib.metadata.version("doku-netbox") == version
     options = [line.split()[0] for line in text.splitlines() if line.startswith("--")]
     # The registry's index only while a registry pin needs it (tests/doku-packages.py); nothing else.
     assert options in ([], ["--index-url"]) and "doku-netbox" not in (ROOT / "requirements-controller.txt").read_text(), "no second source"
@@ -1576,7 +1576,7 @@ def reviewed_plan():
     seed = yaml.safe_load((DIR / "inventory.yaml").read_text())
     seed["cables"] = []
     api = FakeNetBox()
-    saved = {name: getattr(sync, name) for name in ("load_seed", "load_snapshots", "load_iac", "load_facts", "NetBox", "OVERLAY", "PLAN_FILE")}
+    saved = {name: getattr(sync, name) for name in ("load_seed", "load_snapshots", "load_iac", "load_facts", "NetBox", "OVERLAY", "PLAN_FILE", "CONFLICTS")}
 
     def command(argv):
         printed, code = [], 0
@@ -1595,6 +1595,7 @@ def reviewed_plan():
             sync.load_seed, sync.load_iac, sync.load_facts = (lambda: seed), (lambda _: MACHINES), (lambda _: facts())
             sync.load_snapshots = lambda _: ({"doku-lab": snapshots()["doku-lab"]}, [])
             sync.NetBox, sync.OVERLAY, sync.PLAN_FILE = (lambda url, token: api), ROOT / ".local/netbox/absent-in-tests.json", plan_file
+            sync.CONFLICTS = Path(directory) / "netbox" / "sync-conflicts.txt"
             sync.os.environ["NETBOX_SYNC_TOKEN"] = "synthetic-token"
             code, out = command(["plan"])
             assert code == 0 and not api.writes and stat.S_IMODE(plan_file.stat().st_mode) == 0o600, (code, out)
@@ -1641,6 +1642,8 @@ def reviewed_plan():
             plan_file.unlink()
             code, out = command(["sync"])
             assert code == 0 and api.get("virtualization/virtual-machines", name="k3s-server-01")["memory"] == 16384 and not plan_file.exists()
+            report = sync.CONFLICTS.read_text().splitlines()  # written on every run, the operator's only; no conflict here
+            assert stat.S_IMODE(sync.CONFLICTS.stat().st_mode) == 0o600 and len(report) == 1 and report[0].endswith(": 0 conflict(s), left as NetBox holds them")
         finally:
             sync.os.environ.pop("NETBOX_SYNC_TOKEN", None)
             for name, value in saved.items():
@@ -1868,6 +1871,142 @@ def device_out_of_cluster():
     assert held.get("dcim/devices", name="pve-infra")["serial"] == SERIAL
 
 
+def fill_only():
+    """#1104 review finding 3 (doku-netbox 0.6.0, #1267): on a device NetBox has, outside the lifecycle, what the host
+    reports fills what NetBox holds empty and never replaces what it holds: a different serial number, another primary
+    hardware address of a port, a part recorded with another serial number are conflicts, never operations. `plan`
+    refuses such a plan with nothing saved, `apply` refuses it with nothing written, `sync` writes its operations and
+    prints each conflict and keeps them in a private report. Values are shown only as the package shows them."""
+    import json
+    import stat
+    seed = yaml.safe_load((DIR / "inventory.yaml").read_text())
+    seed["cables"] = []
+    taken = lambda: {"doku-lab": snapshots()["doku-lab"]}  # noqa: E731
+    api = FakeNetBox()
+    sync.reconcile(seed, MACHINES, taken(), api, True, facts(), parked=())
+    assert sync.reconcile(seed, MACHINES, taken(), api, False, facts(), parked=()).operations == []
+    core = api.get("dcim/devices", name="pve-core")
+    nic0 = api.get("dcim/interfaces", device=core["id"], name="nic0")
+    parts = {i["name"]: i for i in api.objects["dcim/inventory-items"] if i["device"] == core["id"]}
+
+    def plan():
+        return sync.reconcile(seed, MACHINES, taken(), api, False, facts(), parked=())
+
+    def touching(result, words):
+        return [op for op in result.operations if all(w in op for w in words)]
+
+    # Empty in NetBox: filled. The serial, a port's primary address, a part's part number, a part that is gone.
+    core["serial"], parts["CPU"]["part_id"] = "", ""
+    nic0["primary_mac_address"] = None
+    api.objects["dcim/inventory-items"].remove(parts["nvme0n1"])
+    filled = plan()
+    assert not filled.plan.conflicts, [c.line() for c in filled.plan.conflicts]
+    assert touching(filled, ("update  device pve-core", "serial")), filled.operations
+    assert touching(filled, ("pve-core", "nic0")) and touching(filled, ("create", "nvme0n1")), filled.operations
+    sync.reconcile(seed, MACHINES, taken(), api, True, facts(), parked=())
+    nvme = api.get("dcim/inventory-items", device=core["id"], name="nvme0n1")
+    assert core["serial"] == SERIAL and parts["CPU"]["part_id"].startswith("11th Gen Intel")
+    assert nvme["serial"] == "DISK-SYNTHETIC" and nvme["discovered"] is True and nvme["role"] == api.get("dcim/inventory-item-roles", slug="disk")["id"]
+    assert api.get("dcim/interfaces", id=nic0["id"])["primary_mac_address"] == api.get("dcim/mac-addresses", mac_address=HOST_MAC)["id"]
+    assert plan().operations == [], "filled once"
+    # A part renamed in NetBox is found by its serial number: not recorded a second time, and what the sync keeps on
+    # it besides the observed fields (its role) is kept on that record; so on a part of its own name.
+    parts["Memory 1"]["name"] = "DIMM A"
+    assert not touching(plan(), ("Memory 1",)) and not plan().plan.conflicts
+    memory_role = parts["Memory 1"].pop("role")
+    del parts["Memory 2"]["role"]
+    sync.reconcile(seed, MACHINES, taken(), api, True, facts(), parked=())
+    assert [i["name"] for i in api.objects["dcim/inventory-items"] if i["device"] == core["id"] and i.get("serial") == "MEM-SYNTHETIC"] == ["DIMM A"]
+    assert parts["Memory 1"]["role"] == memory_role == parts["Memory 2"]["role"], (parts["Memory 1"], parts["Memory 2"])
+    parts["Memory 1"]["name"] = "Memory 1"
+    assert plan().operations == []
+    # A device under the lifecycle keeps the lifecycle's rule: its serial and parts are not filled by the sync.
+    owned = copy.deepcopy(seed)
+    next(d for d in owned["devices"] if d["name"] == "pve-core")["lifecycle"] = True
+    core["serial"], parts["CPU"]["part_id"] = "", ""
+    lifecycle = sync.reconcile(owned, MACHINES, taken(), api, False, facts(), parked=())
+    assert not touching(lifecycle, ("device pve-core", "serial")) and not touching(lifecycle, ("CPU",)), lifecycle.operations
+    assert not lifecycle.plan.conflicts and any("pve-core" in line and "lifecycle" in line for line in lifecycle.review), lifecycle.review
+    core["serial"], parts["CPU"]["part_id"] = SERIAL, facts()["pve-core"]["cpu"]["model"][:50]
+
+    # Held differently: conflicts, no operation, nothing changed by sync.
+    core["serial"], parts["Memory 1"]["serial"] = "SYN-HELD-0001", "MEM-HELD"
+    other = api.create("dcim/mac-addresses", {"mac_address": "6C:24:08:00:00:99", "assigned_object_type": "dcim.interface", "assigned_object_id": nic0["id"]})
+    api.get("dcim/interfaces", id=nic0["id"])["primary_mac_address"] = other["id"]
+    held = plan()
+    kinds = sorted((c.kind, c.object, c.field) for c in held.plan.conflicts)
+    assert kinds == [("hardware_address", "device pve-core port nic0", "mac_address"), ("inventory", "pve-core Memory 1", "serial"),
+                     ("serial", "pve-core", "serial")], kinds
+    assert not touching(held, ("device pve-core",)) and not touching(held, ("Memory 1",)) and not touching(held, ("nic0",)), held.operations
+    shown = "\n".join(c.line() for c in held.plan.conflicts)
+    assert not any(v in shown for v in (SERIAL, "SYN-HELD-0001", "MEM-SYNTHETIC", "MEM-HELD", HOST_MAC, "6C:24:08:00:00:99")), shown
+    assert sync.Plan.from_json(held.plan.to_json()).conflicts == held.plan.conflicts, "the conflicts survive the plan file"
+    writes = len(api.writes)
+    try:
+        sync.apply_saved(held.plan, api, api.url)
+    except sync.PlanError as error:
+        assert "3 conflict(s) that need a person's decision; nothing was written" in str(error) and len(api.writes) == writes, error
+    else:
+        raise AssertionError("a plan with conflicts is applied only by sync")
+
+    saved = {name: getattr(sync, name) for name in ("load_seed", "load_snapshots", "load_iac", "load_facts", "NetBox", "OVERLAY", "PLAN_FILE", "CONFLICTS")}
+
+    def command(argv):
+        printed, errors, code = [], [], 0
+        sync.print = lambda *args, **kw: (errors if kw.get("file") is sync.sys.stderr else printed).append(" ".join(str(a) for a in args))
+        try:
+            sync.main(argv)
+        except SystemExit as error:
+            code = error.code
+        finally:
+            del sync.print
+        return code, "\n".join(printed).splitlines(), errors
+
+    with tempfile.TemporaryDirectory() as directory:
+        try:
+            sync.load_seed, sync.load_iac, sync.load_facts = (lambda: seed), (lambda _: MACHINES), (lambda _: facts())
+            sync.load_snapshots = lambda _: (taken(), [])
+            sync.NetBox, sync.OVERLAY = (lambda url, token: api), ROOT / ".local/netbox/absent-in-tests.json"
+            sync.PLAN_FILE, sync.CONFLICTS = Path(directory) / "plan.json", Path(directory) / "sync-conflicts.txt"
+            sync.os.environ["NETBOX_SYNC_TOKEN"] = "synthetic-token"
+            writes = len(api.writes)
+            code, out, errors = command(["plan"])
+            assert code == 2 and not sync.PLAN_FILE.exists() and len(api.writes) == writes, (code, out[-3:], errors)
+            assert "3 conflict(s) that need a person's decision" in "".join(errors) and "nothing saved" in "".join(errors), errors
+            assert len([line for line in out if line.startswith("conflict: ")]) == 3 and not sync.CONFLICTS.exists()
+            # A person's edit that is no conflict is still written by sync, beside the three left open.
+            vm = api.get("virtualization/virtual-machines", name="k3s-server-01")
+            vm["memory"] = 2048
+            code, out, errors = command(["sync"])
+            assert code == 0, (code, out[-5:], errors)
+            assert api.get("virtualization/virtual-machines", name="k3s-server-01")["memory"] == 4096, "the operations are written"
+            assert core["serial"] == "SYN-HELD-0001" and parts["Memory 1"]["serial"] == "MEM-HELD"
+            assert api.get("dcim/interfaces", id=nic0["id"])["primary_mac_address"] == other["id"]
+            printed = [line for line in out if line.startswith("conflict: ")]
+            assert len(printed) == 3 and out[-1].startswith("3 conflict(s) left as NetBox holds them, for a person's decision: "), out[-4:]
+            report = sync.CONFLICTS.read_text().splitlines()
+            assert stat.S_IMODE(sync.CONFLICTS.stat().st_mode) == 0o600 and report[0].endswith(": 3 conflict(s), left as NetBox holds them")
+            assert report[1:] == [line.removeprefix("conflict: ") for line in printed], report
+            text = "\n".join(out + errors) + sync.CONFLICTS.read_text()
+            assert not any(v in text for v in (SERIAL, "SYN-HELD-0001", "MEM-SYNTHETIC", "MEM-HELD", HOST_MAC, "6C:24:08:00:00:99")), text
+            # The same saved plan given to `apply`: refused, nothing written (the package's rule, kept).
+            (Path(directory) / "held.json").write_text(held.plan.to_json())
+            writes = len(api.writes)
+            code, out, errors = command(["apply", "--digest", held.plan.digest(), "--plan", str(Path(directory) / "held.json")])
+            assert code == 2 and len(api.writes) == writes and "conflict(s) that need a person's decision" in "".join(errors), (code, errors)
+            # Resolved in NetBox: the next sync reports none, and the report says so.
+            core["serial"], parts["Memory 1"]["serial"] = SERIAL, "MEM-SYNTHETIC"
+            api.get("dcim/interfaces", id=nic0["id"])["primary_mac_address"] = api.get("dcim/mac-addresses", mac_address=HOST_MAC)["id"]
+            code, out, errors = command(["sync"])
+            assert code == 0 and not [line for line in out if line.startswith("conflict: ")]
+            assert sync.CONFLICTS.read_text().splitlines()[0].endswith(": 0 conflict(s), left as NetBox holds them")
+            assert json.loads(held.plan.to_json())["conflicts"], "the plan file names its conflicts"
+        finally:
+            sync.os.environ.pop("NETBOX_SYNC_TOKEN", None)
+            for name, value in saved.items():
+                setattr(sync, name, value)
+
+
 def main():
     try:
         chart()
@@ -1879,6 +2018,7 @@ def main():
     reconciliation()
     offline_node()
     lifecycle_serial()
+    fill_only()
     reviewed_plan()
     parked_guests()
     device_out_of_cluster()
