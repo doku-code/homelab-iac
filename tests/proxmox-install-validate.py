@@ -785,6 +785,9 @@ class InstallWorld(World):
             # The firmware's identity, the observed machine's (#1152: installed.identity).
             "cat /sys/class/dmi/id/product_uuid": INSTALLED_SYSTEM["uuid"] + "\n",
             "cat /sys/class/dmi/id/product_serial": INSTALLED_SYSTEM["serial"] + "\n",
+            # The components a machine without a usable serial is identified by (#1294; unused for this one).
+            "dmidecode -t 17": "Memory Device\n\tSerial Number: Not Specified\n",
+            "lsblk -dn -o SERIAL": "drive-scsi0\ndrive-scsi1\n",
             "sshd -T": "permitrootlogin prohibit-password\npasswordauthentication yes\n",
             "test -e /etc/pve/corosync.conf && echo present || echo absent": "absent\n",
             "cat /root/doku-install-report/status": "".join(f"{f} 0\n" for f in validation.FIRST_BOOT_FACTS),

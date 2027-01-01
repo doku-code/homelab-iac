@@ -13,6 +13,7 @@ import hashlib
 import json
 
 from . import Refused, __version__, contracts
+from . import identity as machine
 from .deployment_input import digest as input_digest, filters, pin
 from .iso import STAGING, assistant_script
 
@@ -144,7 +145,8 @@ def text(document, plan, settings, profile):
              f"{t['lifecycle']}" + (f"; replaces {t['previous']['name']} (retired, {t['previous']['work_package']})"
                                      if t["previous"] else ""),
              "Confirmed hardware identity (from the observation)",
-             *[f"  {k}: {v}" for k, v in b["system_identity"].items()],
+             f"  identified by {machine.describe(b['system_identity'])}",
+             *[f"  {k}: {', '.join(v) if isinstance(v, list) else v}" for k, v in b["system_identity"].items()],
              f"  observation {document['source']['observation']['session']} of {document['source']['observation']['collected']}"
              f" (sha256 {document['source']['observation']['sha256'][:16]}…)",
              "Hardware discrepancies",

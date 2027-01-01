@@ -13,6 +13,7 @@ import json
 import re
 
 from . import Refused, __version__, contracts, validation
+from . import identity as machine
 from .collector import identity_value, uuid_value
 from .deployment_input import digest as input_digest
 from .observation import printable
@@ -70,7 +71,9 @@ VERIFY_COMMANDS = {"hostname": "hostname -f", "pveversion": "pveversion -v", "ad
                    "host_keys": f"cat {REPORT}/host-keys", "report_hostname": f"cat {REPORT}/hostname",
                    "report_pveversion": f"cat {REPORT}/pveversion",
                    # The firmware's identity, as the collector reads it (/sys/class/dmi/id, root only for the serial).
-                   "system_uuid": "cat /sys/class/dmi/id/product_uuid", "system_serial": "cat /sys/class/dmi/id/product_serial"}
+                   "system_uuid": "cat /sys/class/dmi/id/product_uuid", "system_serial": "cat /sys/class/dmi/id/product_serial",
+                   # A machine identified by its components (identity.py, #1294): its memory modules and its disks.
+                   "memory": "dmidecode -t 17", "disk_serials": "lsblk -dn -o SERIAL"}
 
 
 def finished_at(done):
@@ -84,20 +87,40 @@ def finished_at(done):
         return None
 
 
-def identity_check(addresses_json, uuid_text, serial_text, bound):
+def memory_serials(dmidecode_text):
+    """The memory modules' serials in `dmidecode -t 17`, as the collector reads them (placeholders left out)."""
+    return {s for s in (machine.plain(m.group(1)) for m in re.finditer(r"^\s*Serial Number:\s*(.*?)\s*$", dmidecode_text or "", re.M)) if s}
+
+
+def disk_serials(lsblk_text):
+    return {s for s in (machine.plain(line) for line in (lsblk_text or "").splitlines()) if s}
+
+
+def identity_check(addresses_json, uuid_text, serial_text, bound, memory_text=None, disks_text=None):
     """installed.identity: the installed system is the machine the plan was bound to. The management card's MAC is on
-    one of its interfaces (`ip -j address`), and every system identity the plan names (UUID, serial) is the one its
-    firmware reports, read and normalized as the collector does. The detail names no MAC, UUID or serial (the report
+    one of its interfaces (`ip -j address`), and the identity the plan names is the installed system's: every system
+    identity (UUID, serial) the one its firmware reports, read and normalized as the collector does; or, for a machine
+    identified by its components (identity.py), every wired card's address on one of its interfaces and a memory
+    module's serial (a fixed disk's when the plan names no module). The detail names no MAC, UUID or serial (the report
     prints every detail: review 2, minor 2); the values stay in the result's own fields."""
     try:
         cards = json.loads(addresses_json)
     except (TypeError, ValueError):
         cards = None
     macs = {str(c.get("address", "")).lower() for c in cards if isinstance(c, dict)} if isinstance(cards, list) else set()
-    seen = {"system_uuid": uuid_value(uuid_text), "system_serial": identity_value(first_line(serial_text) or None)}
     wanted = bound["system_identity"]
-    differs = sorted(k for k, v in wanted.items() if seen.get(k) != v)
     card = bound["management_mac"] in macs
+    if machine.form(wanted) == "components":
+        found = sum(m in macs for m in wanted["wired_macs"])
+        kind, serials, read = (("memory module", wanted["memory_serials"], memory_serials(memory_text)) if wanted["memory_serials"]
+                               else ("fixed disk", wanted["disk_serials"], disk_serials(disks_text)))
+        component = bool(set(serials) & read)
+        return validation.check(card and found == len(wanted["wired_macs"]) and component,
+                                f"management card {'found' if card else 'NOT found'}; identified by its cards and component "
+                                f"serials: {found} of {len(wanted['wired_macs'])} wired cards found, a {kind} serial "
+                                + ("matches" if component else "does NOT match"))
+    seen = {"system_uuid": uuid_value(uuid_text), "system_serial": identity_value(first_line(serial_text) or None)}
+    differs = sorted(k for k, v in wanted.items() if seen.get(k) != v)
     return validation.check(card and not differs and bool(wanted),
                             f"management card {'found' if card else 'NOT found'}; "
                             + ", ".join(f"{k.replace('system_', 'system ')} {'differs' if k in differs else 'matches'}"
@@ -135,7 +158,8 @@ def verification(document, observed, pinned_key, claimed=None):
             finished_at(done) is not None and validation.fingerprint(pinned_key) in listed,
             "its done mark is not a UTC time" if finished_at(done) is None else "the pinned key's line is not readable"),
         "installed.identity": identity_check(observed["addresses"], observed.get("system_uuid"),
-                                             observed.get("system_serial"), plan_bound(document)),
+                                             observed.get("system_serial"), plan_bound(document),
+                                             observed.get("memory"), observed.get("disk_serials")),
         "installed.standalone": validation.standalone_check(observed["cluster"], observed["corosync"].strip() == "present"),
         "installed.root_login": validation.root_login_check(observed["sshd"]),
         "installed.secrets": validation.secrets_check(observed["keys"], observed["passwords"]),

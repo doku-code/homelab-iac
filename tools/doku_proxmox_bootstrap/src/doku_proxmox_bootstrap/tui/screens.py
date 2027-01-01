@@ -14,6 +14,7 @@ import dataclasses
 import textwrap
 
 from .. import deployment_input, observation, plan as plan_module
+from .. import identity as machine
 from . import model
 
 MIN_ROWS, MIN_COLS = 24, 80
@@ -152,11 +153,10 @@ def identity(session, view):
         return [" Inventory       none at hand: review only, nothing is planned", "",
                 " Without a deployment input no installation is permitted."]
     t = document["target"]
-    agrees = not any("serial or UUID" in f.text for f in session.findings)
-    matched = (", ".join(k.replace("system_", "system ") for k in sorted(t["identity"])) + " read on this machine "
+    agrees = not any(f.text.startswith(model.IDENTITY_DIFFERS) for f in session.findings)
+    matched = (machine.describe(t["identity"]) + " read on this machine "
                "(on-site selection: the plan binds them)") if model.onsite(context) else \
-        ", matched by " + ", ".join(k.replace("system_", "system ") for k in sorted(t["identity"])) \
-        + (" (exact)" if agrees else ": DOES NOT MATCH this machine")
+        ", identified by " + machine.describe(t["identity"]) + (" (exact)" if agrees else ": DOES NOT MATCH this machine")
     lines = [f" Inventory       {'on-site selection' if model.onsite(context) else 'deployment input'} for "
              f"{t['name']} ({context.mode.lower()})",
              f" NetBox device   {document['source']['netbox']['device_id']}" + (", " if model.onsite(context) else "")

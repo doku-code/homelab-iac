@@ -45,6 +45,7 @@ sys.path.insert(0, str(ROOT / "tools/doku_proxmox_bootstrap/src"))
 # as one no script may define, and `cli` or `main` are names other scripts use for their own functions.
 import doku_proxmox_bootstrap.cli as bootstrap  # noqa: E402
 import doku_proxmox_bootstrap.collector as discovery  # noqa: E402
+import doku_proxmox_bootstrap.identity as machine  # noqa: E402
 import doku_proxmox_bootstrap.iso as artifacts  # noqa: E402
 import doku_proxmox_bootstrap.observation as observed  # noqa: E402
 
@@ -89,7 +90,8 @@ def tail(text, length):
 def observe(workdir, host, device, run=bounded_run):
     """The collector piped to python3 over root SSH; its output checked, then kept (0600) as observation.json, even
     when a disk could not be read (the summary says so; only planning refuses it). An observation of another machine
-    (another system serial or UUID, or none to compare) is never overwritten."""
+    (another identity by the one rule, identity.py: the system serial and UUID, or the cards and component serials; or
+    none to compare) is never overwritten."""
     script = Path(discovery.__file__).read_bytes()
     try:
         result = run(SSH + [f"root@{host}", *REMOTE], input=script, timeout=OBSERVE_TIMEOUT)
@@ -113,20 +115,28 @@ def observe(workdir, host, device, run=bounded_run):
         raise SystemExit(f"proxmox-install: nothing kept from {host}: {shown[:2000]}") from None
     system = seen["identity"]["system"]
     kept = workdir / "observation.json"
+    try:
+        now = machine.of(seen)
+    except observed.Refused:
+        now = None
     if kept.exists():
         try:
-            before = json.loads(kept.read_text())["identity"]["system"]
-            before = (before["serial"], before["uuid"])
-        except (OSError, ValueError, KeyError, TypeError):
-            before = (None, None)
-        if before != (system["serial"], system["uuid"]) or before == (None, None):
+            before = machine.of(json.loads(kept.read_text()))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, observed.Refused):
+            before = None
+        if before is None or before != now:
             raise SystemExit(f"proxmox-install: {kept} is the observation of a machine with another (or no) system "
-                             f"serial and UUID: not overwritten; move it aside if {host} really is {device}")
+                             f"serial and UUID, or cards and component serials: not overwritten; move it aside if {host} "
+                             f"really is {device}")
     bootstrap.private_dir(workdir)
     artifacts.write_private(kept, (json.dumps(seen, indent=1, sort_keys=True) + "\n").encode())
     print(bootstrap.summary(seen), end="")
-    print(f"system serial {tail(system['serial'], 4)}, UUID {tail((system['uuid'] or '').split('-')[-1], 12)}: "
-          f"not proven to be {device}: compare with the label")
+    if now is not None and machine.form(now) == "components":
+        print(f"identified by {machine.describe(now)}: {machine.shown(now, tail)}: not proven to be {device}: compare "
+              "with the labels")
+    else:
+        print(f"system serial {tail(system['serial'], 4)}, UUID {tail((system['uuid'] or '').split('-')[-1], 12)}: "
+              f"not proven to be {device}: compare with the label")
     print(f"observation of {host} written to {kept}")
 
 
