@@ -61,6 +61,13 @@ Stages, each a separate command (`python -m doku_proxmox_bootstrap <stage> --set
   (GRUB's command line, then the shell) over any byte transport, and the verdicts read from its transcript. The site's
   runner drives the VM; `cli.check_live` checks the image pins (`settings.live`, optional for the other stages).
 
+- the single-media run's pieces (#1236): `vt.Screen`, a terminal's screen rebuilt from what a serial console received
+  (ncurses for vt220, the launcher's TERM there: the run's screenshots of the console); in `validation`, the controls'
+  sticks (`offline_handoff`, a handoff confirmed then altered; `expiring_bundle`, one whose envelope expires before the
+  boot; `stick.assemble(..., handoff=)` puts it on PROVDATA, a variant the CLI never builds), the console's change of
+  target made again (`changed_target`), the kept disks (`UNCLEAN_EXT4`, `OLD_STICK`), and the first-boot report made
+  again from its six files (`first_boot_report_bytes`, byte for byte what the script writes).
+
 Contracts: `contracts.CONTRACTS` lists the documents this package is authoritative for, one closed schema each, with a
 fixture each in `tests/fixtures/`; `contracts.check` is what producers and consumers call (another major is refused as
 such). The policy and how to change a contract: homelab-iac's `docs/guides/provisioning-data-contracts.md`.

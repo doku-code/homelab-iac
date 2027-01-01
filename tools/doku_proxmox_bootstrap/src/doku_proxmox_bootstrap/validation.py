@@ -1,6 +1,8 @@
 """What the end-to-end validation of an installation needs that no stage provides (#1107 step 3): the deployment
 input of a validation machine built from its real observation, the deliberately wrong answers of the negative runs,
-the parsing of each check's output, the mapping of the step 1 review's assumptions to checks, and the report.
+the parsing of each check's output, the mapping of the step 1 review's assumptions to checks, and the report; for the
+single-media run (#1236) its controls' handoffs and bundles, the kept disks it prepares, and the first-boot report made
+again from its files.
 
 Nothing here runs a command or reaches a machine: the site's runner executes, this module decides. The negative
 answers are made only here, by editing the validated answer of a throw-away plan, and carry a marker line; the
@@ -892,3 +894,180 @@ def report(result):
     if result.get("error"):
         lines += ["", f"Stopped: {result['error']}"]
     return "\n".join(lines) + "\n"
+
+
+# ── The single-media run's controls (#1236, comments 5487 and 5488) ──────────────────────────────────────────────────
+# Stick images the CLI never builds: a handoff already on PROVDATA, as the console writes it, confirmed and then
+# altered (its plan's content changed under the digest that was confirmed), or confirmed under an envelope that expires
+# before the stick boots. The boot step itself must refuse each.
+
+ALTERATIONS = ("plan", None)
+
+
+def offline_handoff(directory, bundle, seen, now, stick_value, alter=None):
+    """A handoff made as the console makes it, offline: the bundle's context, the observation, the plan confirmed with
+    its host name at `now` and handed off (model.handoff, every check of it) into `directory` (a FileHandoff). alter
+    "plan": the handed-off plan's answer digest changed afterwards, its recorded digest kept (what the boot step reads
+    as a plan altered after it was confirmed). The handoff's directory."""
+    from pathlib import Path
+    from . import media
+    from .tui import model
+    if alter not in ALTERATIONS:
+        raise Refused(f"alter: one of {ALTERATIONS}")
+    context = media.bundle_context(Path(bundle), stick_value)
+    session = model.start(context, seen, now)
+    confirmed = model.confirm(session, context.base["host"]["hostname"], now)
+    if not confirmed.confirmed:
+        raise Refused(f"the offline handoff was not confirmed: {confirmed.message}")
+    target = model.handoff(confirmed, seen, now, model.FileHandoff(Path(directory)))
+    if alter == "plan":
+        path = Path(target) / "plan.json"
+        plan = json.loads(path.read_text())
+        plan["digests"]["answer"] = hashlib.sha256(b"an answer the console never showed").hexdigest()
+        path.write_text(json.dumps(plan, indent=2, sort_keys=True) + "\n")
+    return Path(target)
+
+
+def expiring_bundle(source, parent, settings, base_plan, created, expires):
+    """The bundle `source` made again into parent/<host>/ with an envelope of other times (the same decision,
+    candidates and cards): the expired-envelope control's, valid when its handoff is confirmed and expired when the
+    stick boots. The directory; stick.check_bundle checks it at the assembly's time."""
+    import shutil
+    from pathlib import Path
+    from . import envelope, iso, stick
+    source, parent = Path(source), Path(parent)
+    document = json.loads((source / "input.json").read_text())
+    made = json.loads((source / "envelope.json").read_text())
+    targets = {envelope.identity(d)["value"] for d in document["disks"] if d["role"] == "target"}
+    extra = [{"id": c["value"], "approved": c["approved_for_destruction"]} for c in made["candidate_disks"]
+             if c["value"] not in targets]
+    again = envelope.build(document, settings["deployment_profiles"], settings, decision=made["decision"]["reference"],
+                           created=created, expires=expires, base_plan=base_plan, candidates=extra,
+                           cards=made["management_macs"][1:])
+    target = parent / source.name
+    if target.is_symlink():
+        raise Refused(f"{target}: a link")
+    shutil.rmtree(target, ignore_errors=True)
+    target.mkdir(mode=0o700, parents=True)
+    for name in (*stick.BUNDLE_FILES, stick.CRYPT_FILE):
+        data = (json.dumps(again, indent=2, sort_keys=True) + "\n").encode() if name == "envelope.json" else \
+            (source / name).read_bytes()
+        iso.write_private(target / name, data)
+    return target
+
+
+
+def changed_target(bundle, seen, value, now, stick_value):
+    """What the console makes of a target changed among the envelope's candidates (point 4, the ext4 group): the
+    session after select_target, whose derived input, plan and answer the run checks the installation against."""
+    from pathlib import Path
+    from . import media
+    from .tui import model
+    context = media.bundle_context(Path(bundle), stick_value)
+    changed = model.select_target(model.start(context, seen, now), value, now)
+    if changed.plan is None:
+        raise Refused(f"the target {value} makes no plan: {changed.message}")
+    return changed
+
+
+# The kept disks of the single-media run (#1236 comment 5499 (c)): an ext4 file system left unclean (mounted, written,
+# synced, the machine then stopped hard, so its journal is never replayed; any mount but noload would replay it and
+# change the disk), and a disk holding an old stick image, armed (the fs labels the launcher identifies a stick by, the
+# one-time flag set, an answer file, a handoff on PROVDATA). After a live boot both must read as they were.
+UNCLEAN_EXT4 = r"""set -euo pipefail
+shopt -s inherit_errexit
+""" + PROTECT_DISK + BLANK + r"""disk="$(disk_of "$1")"
+unused "$disk"
+blank "$disk" || { echo "refused: $disk ($1) is not blank" >&2; exit 2; }
+mkfs.ext4 -q -F -L DOKUUNCLEAN "$disk"
+mkdir -p /mnt/doku-unclean
+mount -o rw,nosuid,nodev,noexec "$disk" /mnt/doku-unclean
+echo "a kept disk left unclean (doku validation)" > /mnt/doku-unclean/unclean-marker
+sync
+dumpe2fs -h "$disk" 2>/dev/null | sed -n 's/^Filesystem features: */features /p'
+echo "unclean ext4 mounted"
+"""
+OLD_STICK = r"""set -euo pipefail
+shopt -s inherit_errexit
+""" + PROTECT_DISK + BLANK + r"""disk="$(disk_of "$1")"
+unused "$disk"
+blank "$disk" || { echo "refused: $disk ($1) is not blank" >&2; exit 2; }
+sfdisk -q "$disk" <<'LAYOUT'
+label: gpt
+start=2048, size=131072, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name="PROVBOOT"
+size=131072, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7, name="PVEREL"
+size=131072, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name="PROVLIVE"
+size=131072, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7, name="PROXMOX-AIS"
+size=131072, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name="PROVDATA"
+LAYOUT
+udevadm settle
+part() { printf '%s%s' "$disk" "$1"; }
+mkfs.vfat -n PROVBOOT "$(part 1)" >/dev/null
+mkfs.vfat -n PVEREL "$(part 2)" >/dev/null
+mkfs.ext4 -q -F -L PROVLIVE "$(part 3)"
+mkfs.vfat -n PROXMOX-AIS "$(part 4)" >/dev/null
+mkfs.ext4 -q -F -L PROVDATA "$(part 5)"
+mkdir -p /mnt/doku-old
+mount "$(part 1)" /mnt/doku-old
+mkdir -p /mnt/doku-old/EFI/debian
+printf '# GRUB Environment Block\nnext_entry=install\n' > /mnt/doku-old/EFI/debian/grubenv
+umount /mnt/doku-old
+mount "$(part 4)" /mnt/doku-old
+echo '# an old stick answer (doku validation): never used' > /mnt/doku-old/answer.toml
+umount /mnt/doku-old
+mount "$(part 5)" /mnt/doku-old
+mkdir -p /mnt/doku-old/session/handoff
+echo '{"contract": "doku.provisioning-stick/1", "old": true}' > /mnt/doku-old/stick.json
+echo '{}' > /mnt/doku-old/session/handoff/plan.json
+umount /mnt/doku-old
+sync
+udevadm settle
+lsblk -nro NAME,LABEL "$disk" | sed 's/^/label /'
+echo "old stick ready"
+"""
+
+# The first-boot report as the installed system wrote it onto the stick (first-boot.sh's stick-write.pl: JSON::PP,
+# canonical and pretty, UTF-8), made again from the same six files read over SSH: the run compares its SHA-256 with
+# the one the stick's console shows at the next live boot, and then the report's claims with what SSH observed.
+REPORT_FACTS = ("status", "done", "cluster", "host-keys", "hostname", "pveversion")
+REPORT_LIMIT = 65536
+REPORT_FACTS_MARK = "DOKU-REPORT-FACT"
+
+
+def report_facts_command():
+    """Each of the six files, base64, as stick-write.pl's slurp reads it (a link, not a regular file, or more than 64
+    KiB: empty)."""
+    return ("d=/root/doku-install-report; for f in " + " ".join(REPORT_FACTS) + "; do p=\"$d/$f\"; "
+            f"if [ -f \"$p\" ] && [ ! -L \"$p\" ] && [ \"$(stat -c %s -- \"$p\")\" -le {REPORT_LIMIT} ]; then "
+            f"printf '{REPORT_FACTS_MARK} %s %s\\n' \"$f\" \"$(base64 -w0 -- \"$p\")\"; "
+            f"else printf '{REPORT_FACTS_MARK} %s -\\n' \"$f\"; fi; done")
+
+
+def report_facts_of(text):
+    found = {}
+    for line in text.splitlines():
+        parts = line.split(" ")
+        if len(parts) == 3 and parts[0] == REPORT_FACTS_MARK and parts[1] in REPORT_FACTS and parts[1] not in found:
+            try:
+                found[parts[1]] = "" if parts[2] == "-" else base64.b64decode(parts[2], validate=True).decode("utf-8")
+            except (ValueError, UnicodeDecodeError):
+                raise Refused(f"the report fact {parts[1]} is not base64 UTF-8 text") from None
+    if sorted(found) != sorted(REPORT_FACTS):
+        raise Refused(f"the report's facts were not all read: {sorted(found)}")
+    return found
+
+
+def first_boot_report_bytes(facts):
+    """JSON::PP->new->utf8->canonical->pretty of {schema, the six facts}: three-space indent, " : ", sorted keys, a
+    final newline, non-ASCII text as UTF-8."""
+    document = {"schema": "doku.first-boot-report/1", **{k: facts[k] for k in REPORT_FACTS}}
+    return (json.dumps(document, indent=3, sort_keys=True, separators=(",", " : "), ensure_ascii=False) + "\n").encode()
+
+
+RESULT_LINE = re.compile(r"DOKU-MEDIA result (?P<name>\S+): host (?P<host>.*?), done (?P<done>.*?), "
+                         r"sha256 (?P<sha256>[0-9a-f]{64})\s*$", re.M)
+
+
+def results_shown(text):
+    """The first-boot reports the stick's console named (media.read_results): {file name: (host, done, sha256)}."""
+    return {m["name"]: (m["host"], m["done"], m["sha256"]) for m in RESULT_LINE.finditer(text)}

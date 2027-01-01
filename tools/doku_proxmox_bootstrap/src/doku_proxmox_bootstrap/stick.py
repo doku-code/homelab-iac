@@ -469,8 +469,9 @@ def check_bundle(directory, settings, now):
     return name, made["expires"]
 
 
-def data_tree(directory, settings, bundles, now):
-    """PROVDATA's content: the stick's marker, its settings as JSON (no secret), and each bundle, private."""
+def data_tree(directory, settings, bundles, now, handoff=None):
+    """PROVDATA's content: the stick's marker, its settings as JSON (no secret), and each bundle, private. handoff: a
+    handoff directory (model.FileHandoff's files) put at session/handoff, the single-media run's controls only."""
     data = directory / "datafs"
     data.mkdir(mode=0o700)
     write_private(data / "stick.json", (json.dumps({"contract": STICK_CONTRACT, "generator": __version__,
@@ -489,21 +490,30 @@ def data_tree(directory, settings, bundles, now):
         for file in (*BUNDLE_FILES, CRYPT_FILE):
             write_private(target / file, (Path(source) / file).read_bytes())
         names.append(name)
+    if handoff is not None:
+        from .tui import model
+        (data / "session").mkdir(mode=0o700)
+        (data / "session/handoff").mkdir(mode=0o700)
+        for file in model.FileHandoff.FILES:
+            write_private(data / "session/handoff" / file, (Path(handoff) / file).read_bytes())
     return data, names
 
 
 def assemble(settings, release_dir, live_iso, answer_text, workdir, name, engine, run, first_boot, plan=None,
-             serial=False, newc=True, armed=None, env=None, now=None, media=None):
+             serial=False, newc=True, armed=None, env=None, now=None, media=None, handoff=None):
     """A stick image in workdir (mode 0600) and its manifest. answer_text: the plan's answer, written to PROXMOX-AIS
     (None: the partition stays empty); armed: the one-time flag, by default set exactly when there is an answer.
     With a plan, the release's first-boot script and source ISO must be the plan's. newc and armed=True without an
     answer are the validation's negative variants; the CLI builds neither. media: the single-media stick (#1236
     increment 3), a list of bundle directories (empty: the universal stick, no credential at all); it holds no answer
-    and no flag, its live system starts the launcher, and PROVDATA carries the bundles."""
+    and no flag, its live system starts the launcher, and PROVDATA carries the bundles. handoff: a handoff already on
+    PROVDATA (the single-media run's stale-plan and expired-envelope controls); the CLI never builds one."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
     armed = answer_text is not None if armed is None else armed
     if media is not None and (answer_text is not None or armed or plan is not None):
         raise Refused("a single-media stick holds no answer, no flag and no plan: its boot step writes them")
+    if handoff is not None and media is None:
+        raise Refused("a handoff goes only onto a single-media stick")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", name):
         raise Refused(f"{name!r}: not a stick name")
     record = check_release(release_dir, settings, first_boot)
@@ -527,7 +537,7 @@ def assemble(settings, release_dir, live_iso, answer_text, workdir, name, engine
         media_bytes = 0
         if media is not None:
             doku, launcher, media_bytes = media_tree(box)
-            data, names = data_tree(box, settings, media, now)
+            data, names = data_tree(box, settings, media, now, handoff)
             extra = [(doku.resolve(), f"{MEDIA_SOURCE}/{MEDIA_DIR}", "ro"), (data.resolve(), f"{MEDIA_SOURCE}/datafs", "ro")]
         parts, total = layout(release_bytes, live_iso.stat().st_size + media_bytes)
         (box / "menu").mkdir()
@@ -565,7 +575,8 @@ def assemble(settings, release_dir, live_iso, answer_text, workdir, name, engine
         "answer_sha256": hashlib.sha256(answer_text.encode()).hexdigest() if answer_text is not None else None,
         "plan_digest": plan["digest"] if plan is not None else None,
         "valid_until": plan["valid_until"] if plan is not None else None,
-        "media": {"launcher_sums_sha256": launcher, "bundles": names} if media is not None else None,
+        "media": {"launcher_sums_sha256": launcher, "bundles": names, "handoff": handoff is not None}
+        if media is not None else None,
         "disposal": ("sensitive (password hash, public keys): never publish it; delete the image and wipe the stick's "
                      "answer once the installation is accepted or the plan expires") if answer_text is not None else
                     (f"sensitive (the root-password crypts of {', '.join(names)}): never publish it; delete the image "
