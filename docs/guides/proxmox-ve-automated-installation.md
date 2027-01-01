@@ -553,9 +553,23 @@ them, valid 24 hours by default and at most 72 (several machines racked over mor
 - From the plan on nothing differs from a known machine: the typed host name bound to the plan's digest, the 15
   minutes, the boot step's rechecks (the authorization's digest and window, the settings and first-boot script it
   binds, every field of the intent), the one-time flag, the crypt removed after use or refusal.
-- Open: the site's wrapper that writes the intent from NetBox and the crypt from the secret store (the package stage
-  takes an intent file and the password's variable); a run on a disposable VM; the P340 itself (to validate on our
-  hardware).
+- The site's stick: `make proxmox-install-onsite-stick PROXMOX_DEVICES="<device> ..." PROXMOX_DECISION='<work package
+  and comment>' PROXMOX_COUNTRY=.. PROXMOX_TIMEZONE=.. PROXMOX_KEYBOARD=..` (`scripts/proxmox-install-onsite.py`) makes
+  each host's intent from what the repository declares (the site's network context, the device's primary port or the
+  address whose `reserved_for` names it, the one deployment profile of its type's hardware profile, the keys the
+  workstation trusts, `retired_in` for a repurposed device) and the device's NetBox record (read-only token: id, last
+  change, status planned or staged, asset tag). It refuses a device the inventory declares in use, one NetBox records
+  as active or in a cluster, and a management address that answers (ping, SSH, the Proxmox port). The first run prints
+  each authorization and its digest; with `PROXMOX_ONSITE_DIGESTS='<device>=<digest> ...'`, once the operator has
+  authorized them, it checks the free space, makes each bundle (the crypt under the secret store's runner for
+  `/hosts/<device>`, key `PROXMOX_ROOT_PASSWORD`, the password reaching openssl on standard input only) and one image,
+  `.local/proxmox-install/onsite/onsite-stick.img` (0600), with its SHA-256, size and earliest expiry; the bundles'
+  directories are then removed. One stick per set of machines: a second stick from the same authorization within its
+  window needs its own confirmation at a machine, nothing more (the lead's decision, #1236 comment 5559).
+- To the Mac and onto the stick, with the manual guide's checks of the stick's device: `scp
+  ubuntu@<workstation>:repos/homelab-iac/.local/proxmox-install/onsite/onsite-stick.img .`, compare `shasum -a 256` with
+  the printed SHA-256, then `diskutil unmountDisk /dev/diskN` and `sudo dd if=onsite-stick.img of=/dev/rdiskN bs=4m`.
+- Open: a run on a disposable VM; the P340 itself (to validate on our hardware).
 
 ## The console on the machine (#1235, to be proven on a VM)
 
