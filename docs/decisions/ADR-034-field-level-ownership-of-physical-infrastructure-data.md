@@ -3,10 +3,10 @@ id: ADR-034
 title: Field-level ownership of physical infrastructure data
 summary: "NetBox is the authoritative inventory and IPAM of physical infrastructure; per field: owner, writer, when, on a difference, public or private (extends ADR-016 and ADR-018)"
 type: decision
-status: proposed
+status: accepted
 importance: 4
 created: 2026-12-31
-updated: 2026-12-31
+updated: 2027-01-01
 tags: [netbox, inventory, ipam, provisioning, ownership]
 component: netbox
 related: [ADR-016, ADR-018]
@@ -18,7 +18,7 @@ superseded_by: []
 
 # Field-level ownership of physical infrastructure data
 
-Proposed (#1155, the operator's requirement of 2026-12-31 on #1099). Acceptance is the operator's. It extends
+Accepted by the operator on 2027-01-01 (#1233, #1099 comment 5545); proposed in #1155. It extends
 [ADR-016](ADR-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f.md) (who owns which table) and
 [ADR-018](ADR-018-netbox-holds-the-physical-inventory-git-says-what-a-device-i.md) (three owners per device) down to
 the field, for the NetBox-first host lifecycle (#1099) and its provisioning contracts (#1152: the guide

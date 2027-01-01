@@ -102,6 +102,11 @@ def settings():
     same = lambda p: {k: v for k, v in p.items() if k not in ("description", "role")}  # noqa: E731
     assert same(deployment["validation"]) == same(deployment[rack["deployment_profiles"][0]]), \
         "the validation profile differs from pve-rack's: the VM run would not prove what pve-rack installs"
+    # The P340 too, membership aside (the operator, #1099 comment 5545): one disk, ext4, no mirror.
+    storage = lambda p: {k: v for k, v in same(p).items() if k != "cluster"}  # noqa: E731
+    member = deployment[p340["deployment_profiles"][0]]
+    assert member["filesystem"] == "ext4" and member["disks"] == 1 and "zfs" not in member, "the P340: one ext4 disk"
+    assert storage(member) == storage(deployment["validation"]), "the VM run would not prove what the P340 installs"
     types = {t["slug"] for t in inventory["device_types"]}
     assert {t for p in values["hardware_profiles"].values() for t in p["device_types"]} <= types, "device types of the inventory"
     text = SETTINGS.read_text()
