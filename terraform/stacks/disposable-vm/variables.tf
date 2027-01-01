@@ -56,7 +56,7 @@ variable "size" {
 }
 
 variable "machine" {
-  description = "standard (SeaBIOS, the OS disk only), live-discovery (#1107: UEFI with an EFI disk, plus an 8 GB disk on scsi1 that the run prepares as an old Proxmox VE disk and a 1 GB stick on scsi2; size medium) or installer (#1107: UEFI with an EFI disk, 4 GiB, a 32 GB installation target on scsi1 and a 4 GB disk on scsi2 that must survive; size medium) or single-stick (#1236: the installer's disks with 8 GiB; size medium) or storage-protection (#1236: UEFI with an EFI disk, 8 GiB, two 32 GB targets on scsi1 and scsi2 and two 4 GB disks on scsi3 and scsi4 that must survive; size medium)."
+  description = "standard (SeaBIOS, the OS disk only), live-discovery (#1107: UEFI with an EFI disk, plus an 8 GB disk on scsi1 that the run prepares as an old Proxmox VE disk and a 1 GB stick on scsi2; size medium) or installer (#1107: UEFI with an EFI disk, 4 GiB, a 32 GB installation target on scsi1 and a 4 GB disk on scsi2 that must survive; size medium) or single-stick (#1236: the installer's disks with 6 GiB; size medium) or storage-protection (#1236: UEFI with an EFI disk, 6 GiB, two 32 GB targets on scsi1 and scsi2 and two 4 GB disks on scsi3 and scsi4 that must survive; size medium)."
   type        = string
   default     = "standard"
   validation {

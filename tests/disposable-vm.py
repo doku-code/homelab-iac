@@ -191,7 +191,7 @@ def test_machines():
     assert set(dv.MACHINES) == {"standard", "live-discovery", "installer", "single-stick", "storage-protection"}
     assert '[{ interface = "scsi1", size = 8 }, { interface = "scsi2", size = 1 }]' in main_tf
     assert '[{ interface = "scsi1", size = 32 }, { interface = "scsi2", size = 4 }]' in main_tf
-    assert 'memory     = local.stick || local.protect ? 8192 : local.installer ? 4096 : local.sizes[var.size].memory' in main_tf
+    assert 'memory     = local.stick || local.protect ? 6144 : local.installer ? 4096 : local.sizes[var.size].memory' in main_tf
     assert ('local.protect ? [{ interface = "scsi1", size = 32 }, { interface = "scsi2", size = 32 }, { interface = "scsi3", size = 4 }, '
             '{ interface = "scsi4", size = 4 }] : []') in main_tf
     assert 'uefi       = local.live || local.installer || local.protect' in main_tf
@@ -242,8 +242,8 @@ def test_installer_machine():
 
 
 def test_single_stick_machine():
-    """#1236: the single-stick machine (the installer's disks, 8 GiB) is accepted for its own lease only; the installer
-    plan is refused for it on its memory alone, and the node must have 8 GiB free."""
+    """#1236: the single-stick machine (the installer's disks, 6 GiB) is accepted for its own lease only; the installer
+    plan is refused for it on its memory alone, and the node must have 6 GiB and the headroom free."""
     stick = fixture("root-plan-single-stick.json")
     lease = {**LEASE, "machine": "single-stick", "size": "medium"}
     assert dv.plan_violations(stick, lease, "create") == [], dv.plan_violations(stick, lease, "create")
@@ -251,7 +251,7 @@ def test_single_stick_machine():
     for plan, other in ((stick, {**lease, "machine": "installer"}), (installer, lease)):
         problems = dv.plan_violations(plan, other, "create")
         assert [p.split(": ", 1)[1].split(" ")[0] for p in problems] == ["memory"], problems
-    assert dv.memory_mib("single-stick", "medium") == 8192
+    assert dv.memory_mib("single-stick", "medium") == 6144
     dv.check_lease(lease)
     for bad in ({**lease, "size": "small"},):
         try:
@@ -260,7 +260,7 @@ def test_single_stick_machine():
         except dv.Failure as error:
             assert error.code == dv.EXIT_GUARD
     with world() as w:
-        w.proxmox.free = 8192 * 1024 ** 2  # 8 GiB, but not the headroom too
+        w.proxmox.free = 6144 * 1024 ** 2  # 6 GiB, but not the headroom too
         code, result = run(w, "up", "--owner", "fixture-owner", "--size", "medium", "--machine", "single-stick")
         assert code == dv.EXIT_GUARD and "needs" in result["error"] and not w.commands("doku-netbox"), result
     with world() as w:
@@ -273,7 +273,7 @@ def test_single_stick_machine():
 
 
 def test_storage_protection_machine():
-    """#1236 increment 2: the storage-protection machine (UEFI, 8 GiB, two 32 GB targets, two 4 GB kept disks) is
+    """#1236 increment 2: the storage-protection machine (UEFI, 6 GiB, two 32 GB targets, two 4 GB kept disks) is
     accepted for its own lease only; the single-stick plan is refused for it on its disks alone, and the reverse."""
     protect = fixture("root-plan-storage-protection.json")
     lease = {**LEASE, "machine": "storage-protection", "size": "medium"}
@@ -283,7 +283,7 @@ def test_storage_protection_machine():
         problems = dv.plan_violations(plan, other, "create")
         assert [p.split(": ", 1)[1].split(" ")[0] for p in problems] == ["disks"], problems
     assert dv.MACHINES["storage-protection"]["disks"] == {"scsi0": None, "scsi1": 32, "scsi2": 32, "scsi3": 4, "scsi4": 4}
-    assert dv.memory_mib("storage-protection", "medium") == 8192
+    assert dv.memory_mib("storage-protection", "medium") == 6144
     dv.check_lease(lease)
     try:
         dv.check_lease({**lease, "size": "small"})
@@ -291,9 +291,16 @@ def test_storage_protection_machine():
     except dv.Failure as error:
         assert error.code == dv.EXIT_GUARD
     with world() as w:
-        w.proxmox.free = 8192 * 1024 ** 2  # 8 GiB, but not the headroom too
+        w.proxmox.free = 6144 * 1024 ** 2  # 6 GiB, but not the headroom too
         code, result = run(w, "up", "--owner", "fixture-owner", "--size", "medium", "--machine", "storage-protection")
         assert code == dv.EXIT_GUARD and "needs" in result["error"] and not w.commands("doku-netbox"), result
+    # The memory pve-lab reported on 2027-01-01 (about 9.1 GiB free, #1236 comment 5400): enough for 6 GiB and the
+    # headroom, exactly 6 GiB and the headroom too.
+    for free in (int(9.1 * 1024 ** 3), 6144 * 1024 ** 2 + dv.MEMORY_HEADROOM):
+        with world() as w:
+            w.proxmox.free, w.up_plan = free, protect
+            code, result = run(w, "up", "--owner", "fixture-owner", "--size", "medium", "--machine", "storage-protection")
+            assert code == 0, (free, result)
     # The thin pool local-lvm (review of #1236 increment 2, finding 5): the machine's disks in full (16 + 32 + 32 + 4 +
     # 4 GiB and the EFI disk) and the headroom free, or refused before the lease; not read, refused too.
     assert dv.disk_bytes("storage-protection", "medium") == 89 * 1024 ** 3

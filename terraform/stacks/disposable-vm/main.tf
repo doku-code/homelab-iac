@@ -14,8 +14,8 @@ locals {
   }
   # live-discovery and installer (#1107 step 3): the shapes scripts/disposable-vm.py's plan policy accepts for them, and
   # nothing else. installer: the Proxmox VE target on scsi1, the disk it must leave alone on scsi2, 4 GiB of memory.
-  # single-stick (#1236): the installer's disks and 8 GiB (the installer image is held in memory). storage-protection
-  # (#1236 increment 2): 8 GiB, two 32 GB targets on scsi1 and scsi2, two 4 GB disks to leave alone on scsi3 and scsi4.
+  # single-stick (#1236): the installer's disks and 6 GiB (the installer image is held in memory). storage-protection
+  # (#1236 increment 2): 6 GiB, two 32 GB targets on scsi1 and scsi2, two 4 GB disks to leave alone on scsi3 and scsi4.
   live       = var.machine == "live-discovery"
   installer  = var.machine == "installer" || local.stick
   stick      = var.machine == "single-stick"
@@ -24,7 +24,7 @@ locals {
   bios       = local.uefi ? "ovmf" : "seabios"
   efi_disk   = local.uefi ? { datastore_id = "local-lvm", pre_enrolled_keys = false } : null
   data_disks = local.live ? [{ interface = "scsi1", size = 8 }, { interface = "scsi2", size = 1 }] : local.installer ? [{ interface = "scsi1", size = 32 }, { interface = "scsi2", size = 4 }] : local.protect ? [{ interface = "scsi1", size = 32 }, { interface = "scsi2", size = 32 }, { interface = "scsi3", size = 4 }, { interface = "scsi4", size = 4 }] : []
-  memory     = local.stick || local.protect ? 8192 : local.installer ? 4096 : local.sizes[var.size].memory
+  memory     = local.stick || local.protect ? 6144 : local.installer ? 4096 : local.sizes[var.size].memory
   # What the orchestrator's guards look for: the lease id in the VM description.
   description = "Disposable VM, lease ${var.lease_id}. Managed by scripts/disposable-vm.py (homelab-iac terraform/stacks/disposable-vm); removed with make disposable-vm-down."
 }

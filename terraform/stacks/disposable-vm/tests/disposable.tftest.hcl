@@ -331,7 +331,7 @@ run "installer_machine" {
   }
 }
 
-# single-stick (#1236): the installer's shape with 8 GiB (the Proxmox VE installer image is held in memory).
+# single-stick (#1236): the installer's shape with 6 GiB (the Proxmox VE installer image is held in memory).
 run "single_stick_machine" {
   command = plan
   variables {
@@ -356,8 +356,8 @@ run "single_stick_machine" {
   }
 
   assert {
-    condition     = module.vm.vm.memory[0].dedicated == 8192 && module.vm.vm.cpu[0].cores == 2
-    error_message = "single-stick has 2 cores and 8 GiB."
+    condition     = module.vm.vm.memory[0].dedicated == 6144 && module.vm.vm.cpu[0].cores == 2
+    error_message = "single-stick has 2 cores and 6 GiB."
   }
 
   assert {
