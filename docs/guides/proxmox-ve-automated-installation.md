@@ -500,6 +500,35 @@ machine into the boot step, which reads everything again and either arms the ins
 - At each live boot the console names every first-boot report found on the stick (`results/`): its host, its time and
   its SHA-256, read bounded and never trusted.
 
+`make proxmox-install-validate-single-media PROXMOX_MEDIA_GROUP=ext4|mirror` (`PROXMOX_VALIDATION_APPROVED=yes`, the
+storage-protection runs' gates; built, not run yet: its host scripts get a security review first) proves the twelve
+points of #1236 on one `storage-protection` VM with one reusable stick, the console driven over the serial port with
+keys as an operator would. `ext4` changes the target on the console to the envelope's other candidate (the installation
+result names the plan the console handed off); `mirror` installs the two-disk ZFS whose set the envelope fixes, and shows
+point 4 as the refused exchange, a target kept out and the undo. In order:
+
+1. The kept disks (comment 5499 (c)): an old stick image on a 4 GB disk (the stick's labels, the flag set, an answer, a
+   handoff) and an ext4 left unclean on the other (the VM stopped hard, its journal not replayed). A live boot of the
+   universal stick must refuse before any mount; every disk and the stick are compared. The old stick is wiped from
+   Debian before the rest (the flow refuses any copy of a stick).
+2. Debian with the stick attached: the observation, the input (the stick one more excluded disk), the plan, the envelope
+   (for `ext4` the second 32 GB disk one more candidate, authorized in its second step), the bundle, the machine's stick.
+3. Point 12: a stale plan and an expired envelope, each on a stick of its own built offline with a handoff already on it;
+   the boot step itself must refuse each (its reasons in the report), nothing installed, the crypt removed, every disk
+   as it was.
+4. Points 1 to 7: the launcher's lines, screens 1 to 7, point 4, the host name, the handoff, `q`; the next boot's step
+   arms; the installation powers off; only the targets written. The VM's card is counted on the host (its tap): the
+   guest must have sent no frame over both live boots, or `media.network_silent` fails.
+5. Points 8 and 9: the first boot with the stick attached (its report onto the stick), the installed system read with it
+   off (`READ_INSTALLED`, or `READ_INSTALLED_ZFS` for the mirror: the pool imported read-only under an alternate root),
+   the key pinned, the checks over SSH, and what waits for Proxmox's first-boot units (evidence).
+6. Points 10 and 11: a live boot of the stick reads the report back, its SHA-256 the one the system's files give, offers
+   the bundle without a credential, installs nothing and writes no disk.
+
+The stick's `args` are two fixed templates of their own with `removable=on` (ahead of the boot order for a live boot,
+without a boot index when attached), in the list every stop compares exactly. `report.md` gives each point with the
+checks that show it; the screens are kept as text.
+
 ## The console on the machine (#1235, to be proven on a VM)
 
 `... tui --settings S --observation O --input I --envelope E --answer A --stick ID --out D` is the provisioning
@@ -556,8 +585,9 @@ the generator accepts, the input's refusals, the answer
 file's exact structure, the digest's sensitivity, the iso stage on a fake container engine, the console's rules
 without a terminal, its screens as text at 80x24 and 132x43 and its loop on a pseudo-terminal) and the site's
 (`tests/proxmox-install.py`: settings and pins, the seam, the recipe shared with the PBS installer, the wrapper, the Make
-targets; `tests/proxmox-install-validate.py`: the three VM runs against fakes of the workflow, the host, the VM and, for the
-installation run, the package's own stages on its fake engine; the host scripts against fake `qm`, `pvesm` and `pvesh`).
+targets; `tests/proxmox-install-validate.py`: the VM runs against fakes of the workflow, the host, the VM and, for the
+installation runs, the package's own stages on its fake engine; for the single-media run the package's own launcher and
+console on the fake VM's serial port; the host scripts against fake `qm`, `pvesm` and `pvesh`).
 
 ## Operator procedures
 
