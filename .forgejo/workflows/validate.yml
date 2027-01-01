@@ -49,10 +49,15 @@ jobs:
           set -euo pipefail
           apt-get update
           # php-cli: tests/suricata-pfsense.py runs the PHP program it sends to pfSense against stubs (#588).
+          # dosfstools, e2fsprogs, fdisk, util-linux: the on-site stick's layout test writes a small disk image (#1236).
           apt-get install -y --no-install-recommends \
+            dosfstools \
+            e2fsprogs \
+            fdisk \
             php-cli \
             python3 \
-            unzip
+            unzip \
+            util-linux
 
       - name: Install standalone Compose v2 for static validation
         env:
