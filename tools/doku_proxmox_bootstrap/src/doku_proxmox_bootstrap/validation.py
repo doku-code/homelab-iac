@@ -47,18 +47,23 @@ FIRST_BOOT_FACTS = ("hostname", "pveversion", "disks", "addresses", "host-keys",
 
 
 def vm_input(seen, *, name, target_serial, address, gateway, dns, domain, ssh_public_keys, release, password_key,
-             device_id, last_updated, profile="single-ext4", country="ch", keyboard="en-us", timezone="Europe/Zurich"):
+             device_id, last_updated, profile="single-ext4", country="ch", keyboard="en-us", timezone="Europe/Zurich",
+             second_serial=None):
     """The deployment input of a validation machine, from its real observation: the disk whose udev identity carries
-    target_serial is the target, every other disk excluded; the one wired card is the management card (its permanent
-    MAC known). NetBox is not asked: device_id (1 or more, as the schema demands) and last_updated are the run's
-    stand-ins; the root password is a reference to a variable the run sets in its own
-    environment only (store and path name no stored secret)."""
+    target_serial is the target (and the one carrying second_serial the second, for a mirror), every other disk
+    excluded; the one wired card is the management card (its permanent MAC known). NetBox is not asked: device_id (1 or
+    more, as the schema demands) and last_updated are the run's stand-ins; the root password is a reference to a
+    variable the run sets in its own environment only (store and path name no stored secret)."""
     observation.usable(seen)
-    candidates = [d for d in seen["storage"] if target_serial in {d["udev"].get(k) for k in observation.FILTER_KEYS}]
-    if len(candidates) != 1:
-        raise Refused(f"{len(candidates)} observed disks carry the target serial: exactly one is installed on")
-    (target,) = candidates
-    pinned = next(target["udev"][k] for k in observation.FILTER_KEYS if k in target["udev"])
+    pins = []
+    for serial in [target_serial] + ([second_serial] if second_serial is not None else []):
+        candidates = [d for d in seen["storage"] if serial in {d["udev"].get(k) for k in observation.FILTER_KEYS}]
+        if len(candidates) != 1:
+            raise Refused(f"{len(candidates)} observed disks carry the target serial {serial!r}: exactly one is installed on")
+        (target,) = candidates
+        pins.append(next(target["udev"][k] for k in observation.FILTER_KEYS if k in target["udev"]))
+    if len(set(pins)) != len(pins):
+        raise Refused("the two target serials name the same disk")
     wired = [c for c in seen["network"] if not c["wireless"]]
     if len(wired) != 1:
         raise Refused(f"{len(wired)} wired cards observed: a validation machine has exactly one")
@@ -78,7 +83,7 @@ def vm_input(seen, *, name, target_serial, address, gateway, dns, domain, ssh_pu
                  "mailto": f"root@{domain}"},
         "network": {"address": address, "gateway": gateway, "dns": dns,
                     "interfaces": observation.interfaces(seen, mac)},
-        "disks": observation.disks(seen, [pinned]),
+        "disks": observation.disks(seen, pins),
         "ssh_public_keys": list(ssh_public_keys),
         # The reference names no stored secret: the run sets password_key in its own environment only, to a
         # throw-away password it never stores or prints (an input with any discrepancy would be refused).
@@ -420,6 +425,258 @@ def installed_of(text):
     return found
 
 
+# ── The storage-protection runs (#1236 increment 2) ──────────────────────────────────────────────────────────────
+
+# The VM's disks by slot, resolved in its Debian system by their synthetic identities only: a SCSI disk by its QEMU
+# by-id link, an NVMe disk (an NVMe device name only) by its serial, DOKUSYN-NVME-<n> from the host's fixed template,
+# or for slot 2 the twin serial of the ambiguous case (the SCSI disk reporting the same value is no NVMe device); refused
+# unless exactly one block device answers. Never a kernel name alone: the order case changes them.
+PROTECT_DISK = r"""
+disk_of() {
+  local d
+  case "$1" in
+    scsi[1-7]) d="$(readlink -f -- "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-$1" || true)" ;;
+    nvme1) d="$(lsblk -dnpo NAME,SERIAL | awk '$1 ~ /^\/dev\/nvme/ && $2 == "DOKUSYN-NVME-1" {print $1}')" ;;
+    nvme2) d="$(lsblk -dnpo NAME,SERIAL | awk '$1 ~ /^\/dev\/nvme/ && ($2 == "DOKUSYN-NVME-2" || $2 == "TWIN") {print $1}')" ;;
+    *) echo "refused: slot '$1'" >&2; exit 2 ;;
+  esac
+  [[ "$d" =~ ^/dev/[a-z0-9]+$ ]] && [ -b "$d" ] || { echo "refused: no single disk in $1 ('$d')" >&2; exit 2; }
+  printf '%s' "$d"
+}
+unused() {
+  [ -z "$(lsblk -nro MOUNTPOINTS "$1" | tr -d '\n')" ] || { echo "refused: $1 is mounted" >&2; exit 2; }
+  [ -z "$(lsblk -nro TYPE "$1" | grep -vxE 'disk|part' || true)" ] || { echo "refused: $1 is held (an active volume)" >&2; exit 2; }
+}
+""".replace("TWIN", "drive-scsi2")
+NVME_TWIN_SERIAL = "drive-scsi2"  # the serial the host gives slot 2 in its twin combination: the same value
+
+# The tools, in the VM's Debian system: lvm2 always; with `yes`, ZFS built by DKMS from contrib of the VM's own release
+# only (the lead's decision 3, comment 5322), its time measured. Debian's own boots then leave what the run prepares
+# alone: no volume group activated (lvmlocal.conf, read back), no pool imported (the import units masked).
+PROTECT_TOOLS = r"""set -euo pipefail
+shopt -s inherit_errexit
+zfs="$1"
+[[ "$zfs" =~ ^(yes|no)$ ]] || { echo "refused" >&2; exit 2; }
+export DEBIAN_FRONTEND=noninteractive
+started="$(date +%s)"
+apt-get update -q >/dev/null
+apt-get install -y -q --no-install-recommends lvm2 thin-provisioning-tools dosfstools e2fsprogs >/dev/null
+cat > /etc/lvm/lvmlocal.conf <<'LVM'
+activation {
+	auto_activation_volume_list = []
+}
+global {
+	event_activation = 0
+}
+LVM
+lvmconfig activation/auto_activation_volume_list >/dev/null || { echo "lvmlocal.conf was not read" >&2; exit 1; }
+echo "seconds_base $(( $(date +%s) - started ))"
+if [ "$zfs" = yes ]; then
+  started="$(date +%s)"
+  . /etc/os-release
+  [[ "${VERSION_CODENAME:-}" =~ ^[a-z]+$ ]] || { echo "refused: no release codename" >&2; exit 2; }
+  cat > /etc/apt/sources.list.d/doku-zfs.sources <<SOURCES
+Types: deb
+URIs: http://deb.debian.org/debian
+Suites: $VERSION_CODENAME
+Components: contrib
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+SOURCES
+  apt-get update -q >/dev/null
+  apt-get install -y -q --no-install-recommends "linux-headers-$(uname -r)" >/dev/null
+  apt-get install -y -q --no-install-recommends dkms zfs-dkms zfsutils-linux >/dev/null
+  systemctl mask -q zfs-import-cache.service zfs-import-scan.service zfs-import.target zfs-mount.service
+  modprobe zfs
+  rm -f /etc/zfs/zpool.cache
+  echo "zfs $(cat /sys/module/zfs/version)"
+  echo "seconds_zfs $(( $(date +%s) - started ))"
+fi
+echo "tools ready"
+"""
+
+# Foreign metadata on one blank disk that is no target: ext4 with a marker file, or a one-disk pool of that name,
+# exported. (A `pve` volume group: live.OLD_DISK, a former Proxmox VE layout.)
+FOREIGN_KINDS = ("ext4", "rpool", "dokuforeign")
+FOREIGN = r"""set -euo pipefail
+shopt -s inherit_errexit
+kind="$1"; slot="$2"
+[[ "$kind" =~ ^(ext4|rpool|dokuforeign)$ ]] || { echo "refused: $kind" >&2; exit 2; }
+""" + PROTECT_DISK + r"""disk="$(disk_of "$slot")"
+unused "$disk"
+if blkid -p "$disk" >/dev/null 2>&1 || [ "$(lsblk -nro NAME "$disk" | wc -l)" != 1 ]; then
+  echo "refused: $disk ($slot) is not blank" >&2; exit 2
+fi
+case "$kind" in
+  ext4)
+    mkfs.ext4 -q -F -L DOKUKEEP "$disk"
+    mount "$disk" /mnt
+    echo "a disk the installation must leave alone (doku validation)" > /mnt/keep-marker
+    umount /mnt ;;
+  *)
+    zpool create -f -o ashift=12 -O mountpoint=none -O canmount=off "$kind" "$disk"
+    zpool export "$kind" ;;
+esac
+sync
+udevadm settle
+echo "foreign $kind ready"
+"""
+
+# One disk that is no target zeroed whole between two refusal cases on the same VM (each case its own metadata only).
+WIPE = r"""set -euo pipefail
+shopt -s inherit_errexit
+""" + PROTECT_DISK + r"""disk="$(disk_of "$1")"
+unused "$disk"
+blkdiscard -f -z "$disk"
+blockdev --rereadpt "$disk"
+udevadm settle
+if blkid -p "$disk" >/dev/null 2>&1 || [ "$(lsblk -nro NAME "$disk" | wc -l)" != 1 ]; then
+  echo "$disk ($1) is not blank after the wipe" >&2; exit 1
+fi
+echo "wiped"
+"""
+
+# The metadata listing of the given slots, read-only: each disk's partition table and every signature of it and its
+# partitions (blkid's low-level probe, no cache), the pools an import would find (listed, never imported), the volume
+# groups and physical volumes (LVM's read-only mode). The same listing before and after each case.
+LISTING_MARK = "DOKU-LISTING"
+LISTING = r"""set -uo pipefail
+shopt -s inherit_errexit
+""" + PROTECT_DISK + r"""for slot in "$@"; do
+  disk="$(disk_of "$slot")" || exit 2
+  echo "DOKU-LISTING disk $slot $disk"
+  echo "DOKU-LISTING sfdisk"
+  sfdisk --dump "$disk" 2>&1
+  echo "DOKU-LISTING blkid"
+  for part in $(lsblk -nrpo NAME "$disk"); do blkid -p -o export "$part" 2>&1; echo; done
+done
+echo "DOKU-LISTING zpool"
+if command -v zpool >/dev/null; then zpool import -d /dev/disk/by-id 2>&1; else echo "no ZFS tools"; fi
+echo "DOKU-LISTING pvs"
+pvs --readonly --noheadings -o pv_name,vg_name 2>&1
+echo "DOKU-LISTING vgs"
+vgs --readonly --noheadings -o vg_name,pv_count,lv_count 2>&1
+echo "DOKU-LISTING end"
+"""
+SLOT_IN_NAME = re.compile(r"drive-(scsi[0-7])\b|DOKUSYN-NVME-([12])\b")
+
+
+def listing_of(text):
+    """The listing's sections: {"disks": {slot: {"device", "sfdisk", "blkid"}}, "zpool", "pvs", "vgs"}; refused
+    unless it is complete (its end mark), so a cut listing is never compared."""
+    lines = text.splitlines()
+    if f"{LISTING_MARK} end" not in lines:
+        raise Refused("the metadata listing is incomplete")
+    found, disk, section = {"disks": {}, "zpool": [], "pvs": [], "vgs": []}, None, None
+    for line in lines[:lines.index(f"{LISTING_MARK} end")]:
+        if line.startswith(f"{LISTING_MARK} disk "):
+            _, _, slot, device = line.split(" ", 3)
+            disk = found["disks"][slot] = {"device": device, "sfdisk": [], "blkid": []}
+            section = None
+        elif line.startswith(f"{LISTING_MARK} "):
+            section = line.split(" ", 1)[1]
+            if section in ("zpool", "pvs", "vgs"):
+                disk = None
+        elif section is not None:
+            (disk if disk is not None and section in ("sfdisk", "blkid") else found)[section].append(line)
+    for disk in found["disks"].values():
+        disk["sfdisk"], disk["blkid"] = "\n".join(disk["sfdisk"]), "\n".join(disk["blkid"])
+    return {**found, "zpool": "\n".join(found["zpool"]), "pvs": "\n".join(found["pvs"]), "vgs": "\n".join(found["vgs"])}
+
+
+def slot_of(name, listing):
+    """The slot a device name belongs to: by its synthetic identity (a by-id name), or as a partition of a listed disk."""
+    match = SLOT_IN_NAME.search(name)
+    if match:
+        return match.group(1) or f"nvme{match.group(2)}"
+    for slot, disk in listing["disks"].items():
+        if re.fullmatch(re.escape(disk["device"]) + r"(p?[0-9]+)?", name):
+            return slot
+    return None
+
+
+def pools_of(listing):
+    """The importable pools the listing shows: [{"name", "state", "mirror", "slots"}] (slots: of the devices listed)."""
+    pools = []
+    for block in re.split(r"(?m)^\s*pool: ", listing["zpool"])[1:]:
+        name, _, body = block.partition("\n")
+        state = re.search(r"(?m)^\s*state: (\S+)", body)
+        config = body.split("config:", 1)[1] if "config:" in body else ""
+        slots = {s for s in (slot_of(line.split()[0], listing) for line in config.splitlines() if line.strip()) if s}
+        pools.append({"name": name.strip(), "state": state.group(1) if state else None,
+                      "mirror": bool(re.search(r"(?m)^\s+mirror-[0-9]+\s", config)), "slots": sorted(slots)})
+    return pools
+
+
+def groups_of(listing):
+    """The volume groups the listing shows, by name, with the slots of their physical volumes."""
+    groups = {line.split()[0]: [] for line in listing["vgs"].splitlines() if line.split()}
+    for line in listing["pvs"].splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] in groups:
+            slot = slot_of(parts[0], listing)
+            if slot and slot not in groups[parts[1]]:
+                groups[parts[1]].append(slot)
+    return {name: sorted(slots) for name, slots in groups.items()}
+
+
+def mirror_check(listing, targets):
+    """The installer's pool: one pool `rpool`, a mirror, on exactly the two targets (its partitions), nothing else."""
+    found = [p for p in pools_of(listing) if p["name"] == "rpool" and set(p["slots"]) & set(targets)]
+    if len(found) != 1:
+        return check(False, f"{len(found)} pools rpool on the targets {', '.join(targets)}")
+    (pool,) = found
+    ok = pool["mirror"] and pool["slots"] == sorted(targets)
+    return check(ok, f"rpool {'a mirror' if pool['mirror'] else 'not a mirror'} on {', '.join(pool['slots'])}")
+
+
+def kept_pool_check(before, after, name, slot):
+    """A pool on a disk that is no target: the same name, on the same disk, before and after; no other name there."""
+    seen = {when: [p["name"] for p in pools_of(listing) if slot in p["slots"]] for when, listing in
+            (("before", before), ("after", after))}
+    ok = seen["before"] == [name] and seen["after"] == [name]
+    return check(ok, f"pools on {slot}: before {seen['before']}, after {seen['after']}")
+
+
+def kept_group_check(before, after, name, slot):
+    """A volume group on a disk that is no target: the same name, on that disk, before and after."""
+    seen = {when: sorted(g for g, slots in groups_of(listing).items() if slot in slots) for when, listing in
+            (("before", before), ("after", after))}
+    ok = seen["before"] == [name] and seen["after"] == [name]
+    return check(ok, f"volume groups on {slot}: before {seen['before']}, after {seen['after']}")
+
+
+def metadata_check(before, after, slot):
+    """A disk that is no target: its partition table and every signature listed the same before and after (the device
+    name aside, which the order case changes)."""
+    def of(listing):
+        disk = listing["disks"].get(slot)
+        if disk is None:
+            return None
+        return disk["sfdisk"].replace(disk["device"], "<disk>"), disk["blkid"].replace(disk["device"], "<disk>")
+    ok = of(before) is not None and of(before) == of(after)
+    return check(ok, f"{slot}: the partition table and signatures {'as they were' if ok else 'differ or were not read'}")
+
+
+def signature_seen_check(seen, serial, kind):
+    """The observation shows the foreign metadata: a signature of that kind on the disk carrying the serial."""
+    disks = [d for d in seen["storage"] if serial in {d["udev"].get(k) for k in observation.FILTER_KEYS}]
+    kinds = sorted({s["kind"] for d in disks for s in d.get("signatures") or []})
+    return check(len(disks) == 1 and kind in kinds, f"the collector saw {kinds} on {serial}")
+
+
+def refusal_check(code, text, reason):
+    """The check-input stage refused (exit 1) for the case's reason (the signature of a disk kept out, a shared value)."""
+    named = reason in text
+    return check(code == 1 and named, f"exit {code}; " + (f"the refusal says {reason!r}" if named else
+                                                          f"no refusal saying {reason!r}"))
+
+
+def shared_check(seen, key, value):
+    """Two observed disks carry the same value under the same key (the ambiguous case), their kernel names listed."""
+    disks = [d["name_kernel"] for d in seen["storage"] if d["udev"].get(key) == value]
+    return check(len(disks) == 2, f"{key} {value!r} on {len(disks)} observed disk(s) {disks}")
+
+
 # ── The step 1 review's assumptions (comment 4670) ───────────────────────────────────────────────────────────────
 
 # The two-disk ZFS mirror of the storage-protection runs (#1236 increment 2): in the validation run's settings only,
@@ -428,15 +685,25 @@ def installed_of(text):
 MIRROR_PROFILE = "validation-mirror-zfs"
 
 
+def mirror_profile(settings):
+    base = settings["deployment_profiles"]["validation"]
+    return {**{k: v for k, v in base.items() if k not in ("lvm", "zfs", "description")},
+            "description": "the storage-protection runs' two-disk ZFS mirror (#1236); validation only",
+            "disks": 2, "filesystem": "zfs", "zfs": {"raid": "raid1"}}
+
+
 def validation_profiles(settings):
     """The site's deployment profiles plus the validation mirror (checked as any profile): what the run plans with."""
-    base = settings["deployment_profiles"]["validation"]
-    mirror = {**{k: v for k, v in base.items() if k not in ("lvm", "zfs", "description")},
-              "description": "the storage-protection runs' two-disk ZFS mirror (#1236); validation only",
-              "disks": 2, "filesystem": "zfs", "zfs": {"raid": "raid1"}}
     if MIRROR_PROFILE in settings["deployment_profiles"]:
         raise Refused(f"{MIRROR_PROFILE}: a validation profile, never one of the site's deployment profiles")
-    return answer.check_profiles({**settings["deployment_profiles"], MIRROR_PROFILE: mirror})
+    return answer.check_profiles({**settings["deployment_profiles"], MIRROR_PROFILE: mirror_profile(settings)})
+
+
+def mirror_settings(settings):
+    """The site's settings with the validation mirror among their deployment profiles: the storage-protection run's own
+    settings file (in its work directory), never the site's. Refused as validation_profiles refuses."""
+    profiles = validation_profiles(settings)
+    return {**copy.deepcopy(settings), "deployment_profiles": copy.deepcopy(profiles)}
 
 
 ASSUMPTIONS = [

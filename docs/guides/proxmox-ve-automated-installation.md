@@ -434,6 +434,22 @@ both disks, both disks, both with the first booting first, both with the second 
 with the second reporting the short serial QEMU gives `scsi2` for the "ambiguous" case), refusing any other; the
 leftovers read names the images too.
 
+`make proxmox-install-validate-storage-protection PROXMOX_PROTECTION_GROUP=<group>` (`PROXMOX_VALIDATION_APPROVED=yes`)
+runs one group of the cases on one VM at a time: `refusals` (a pool `rpool` or `dokuforeign` beside the mirror, a
+volume group `pve` beside ext4: each refused at the input stage for the signature of the disk kept out, nothing made
+after the input), `mirror`, `rpool-beside-ext4` and `pve-beside-zfs` (each on its own VM, so on blank targets), and
+`nvme` (the NVMe target, the "order" case observed with the NVMe disks in the other order and installed with them in
+the first, and the "ambiguous" case: a mirror whose second target's `ID_SERIAL_SHORT` an NVMe disk also reports,
+refused at the input stage; when the VM's observation shows no such collision, the report says "not provable on this
+VM" with what was seen). From the VM's Debian system the run installs lvm2 and, where a pool is made or listed, ZFS
+built by DKMS from contrib of the VM's own release (its time in the report), so that Debian's own boots activate no
+volume group and import no pool; it makes the foreign metadata, observes, and lists every disk's partition table,
+signatures (`blkid -p`), importable pools (listed, never imported) and volume groups (read-only) before and after each
+case. An installed case compares every disk that is no target (the Debian disk and the 4 GiB ones whole, a 32 GiB one
+by its first 64 MiB) and its listing, and checks the mirror (one `rpool`, a mirror on exactly the two targets), the
+kept pool or volume group (same name, same disk); the report gives the kept disk's listing in full for
+`rpool-beside-ext4` and `pve-beside-zfs`. Not run yet: the host scripts and this run get a security review first.
+
 ## The console on the machine (#1235, to be proven on a VM)
 
 `... tui --settings S --observation O --input I --envelope E --answer A --stick ID --out D` is the provisioning

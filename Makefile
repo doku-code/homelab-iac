@@ -2840,6 +2840,7 @@ pbs-config-backup:
 # ─────────────────────────────────────────────
 
 .PHONY: proxmox-install-live-discovery proxmox-install-validate-install proxmox-install-validate-single-stick \
+	proxmox-install-validate-storage-protection \
 	proxmox-install-check proxmox-install-observe \
 	proxmox-install-check-observation proxmox-install-check-input proxmox-install-plan proxmox-install-iso \
 	proxmox-install-envelope
@@ -2936,6 +2937,19 @@ proxmox-install-validate-single-stick:
 	@[[ "$$DISPOSABLE_OWNER" =~ $(DISPOSABLE_OWNER_RE) ]] || { echo "Set DISPOSABLE_OWNER to who the run is for (letters, digits, . _ @ -, at most 64)" >&2; exit 1; }
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	$(DOKU_SECRETS) run /pve-management /netbox -- $(VENV)/bin/python scripts/proxmox-install-validate.py single-stick --owner "$$DISPOSABLE_OWNER"$(if $(filter yes,$(PROXMOX_ISO_DOWNLOAD)), --download)$(if $(filter yes,$(DISPOSABLE_KEEP_ON_FAILURE)), --keep-on-failure)
+
+# The storage-protection cases on a disposable VM of pve-lab (#1236 increment 2; scripts/proxmox-install-validate.py
+# storage-protection): one group of cases per run (PROXMOX_PROTECTION_GROUP: refusals, mirror, rpool-beside-ext4,
+# pve-beside-zfs, nvme), one `storage-protection` VM (8 GiB) at a time; the foreign metadata made from its Debian
+# system, the refusals at the input stage, the installations from the single stick, every other disk compared and its
+# metadata listed before and after. The nvme group attaches two sparse NVMe images by fixed QEMU `args`, removed at
+# every end. As the single-stick run: docker or podman, the cached ISO and live image, nothing of the sticks kept.
+proxmox-install-validate-storage-protection:
+	@test "$(PROXMOX_VALIDATION_APPROVED)" = yes || (echo "A storage-protection run on a disposable VM of pve-lab needs PROXMOX_VALIDATION_APPROVED=yes" >&2; exit 1)
+	@[[ "$(PROXMOX_PROTECTION_GROUP)" =~ ^(refusals|mirror|rpool-beside-ext4|pve-beside-zfs|nvme)$$ ]] || { echo "Set PROXMOX_PROTECTION_GROUP to refusals, mirror, rpool-beside-ext4, pve-beside-zfs or nvme" >&2; exit 1; }
+	@[[ "$$DISPOSABLE_OWNER" =~ $(DISPOSABLE_OWNER_RE) ]] || { echo "Set DISPOSABLE_OWNER to who the run is for (letters, digits, . _ @ -, at most 64)" >&2; exit 1; }
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
+	$(DOKU_SECRETS) run /pve-management /netbox -- $(VENV)/bin/python scripts/proxmox-install-validate.py storage-protection --group "$(PROXMOX_PROTECTION_GROUP)" --owner "$$DISPOSABLE_OWNER"$(if $(filter yes,$(PROXMOX_ISO_DOWNLOAD)), --download)$(if $(filter yes,$(DISPOSABLE_KEEP_ON_FAILURE)), --keep-on-failure)
 
 # ─────────────────────────────────────────────
 # Media services (TASK-036): one container per service, parked on pve-core (#1101), outside k3s (operator's choice): Jellyfin,

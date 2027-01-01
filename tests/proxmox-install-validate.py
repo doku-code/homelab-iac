@@ -2328,6 +2328,473 @@ def test_nvme_host_scripts():
         assert code == 0 and out == "none\n", (out, err)
 
 
+# ── The storage-protection run (#1236 increment 2) ───────────────────────────────────────────────────────────────
+
+PROTECT_KINDS = {"blank": [], "ext4": ["ext4"], "rpool": ["gpt", "pmbr", "zfs_member"],
+                 "dokuforeign": ["gpt", "pmbr", "zfs_member"], "pve": ["gpt", "pmbr", "vfat", "lvm2_member"],
+                 "installed-ext4": ["gpt", "pmbr", "vfat", "lvm2_member"], "installed-zfs": ["gpt", "pmbr", "vfat", "zfs_member"]}
+ZEROS = hashlib.sha256(bytes(pv.HEAD_BYTES)).hexdigest()
+
+
+class ProtectWorld(World):
+    """A storage-protection VM as one fake machine: each disk's metadata and the version of its bytes (its digests), the
+    NVMe images and the order the host attaches them in, what Debian lists and the collector sees, the stick's
+    installation onto the targets of the run's input."""
+
+    def __init__(self, base, settings, settings_path, source):
+        super().__init__(base)
+        self.proxmox = InstallProxmox(self)
+        self.d = dv.Deps(None, self.proxmox, None, base / "state", base / "known_hosts", sleep=self.clock.sleep,
+                         clock=self.clock)
+        self.settings, self.settings_path, self.source = settings, settings_path, source
+        self.live, self.free, self.cached = base / "debian-live.iso", 1024 ** 4, None
+        self.tamper, self.lease_moves_at_stage, self.leave_box = None, None, None
+        self.engine_kwargs, self.stage_calls, self.run_object = [], [], None
+        self.disks = {s: "blank" for s in pv.PROTECT_BYTES}
+        self.version = {s: 0 for s in [pv.OS_SLOT, *pv.PROTECT_BYTES]}
+        self.images, self.order, self.args = False, None, None  # the NVMe images; boot-nvme's mode; the VM's args
+        self.boot, self.stops_at, self.install_seconds = "debian", None, 600
+        self.local, self.tools = {}, None
+        self.leftover, self.leftovers_read = "", 0
+        # failure injections
+        self.installer_writes, self.renames, self.collide, self.not_refused = set(), False, True, False
+        self.dirty = set()  # disks whose first bytes are not zeros though no signature shows
+
+    def tick(self):
+        if self.stops_at is not None and self.clock() >= self.stops_at:
+            self.stops_at, self.proxmox.status = None, "stopped"
+            document = self.run_object.document
+            serials = {pv.serial_of(s): s for s in pv.PROTECT_BYTES}
+            targets = [serials[next(v for v in d["udev"].values() if v in serials)] for d in document["disks"]
+                       if d["role"] == "target"]
+            zfs = document["profile"] == pv.MIRROR
+            for slot in targets:
+                self.disks[slot] = "installed-zfs" if zfs else "installed-ext4"
+                self.version[slot] += 1
+            for slot in self.installer_writes:
+                self.version[slot] += 1
+            if self.renames:
+                for slot, kind in self.disks.items():
+                    if kind in ("rpool", "pve"):
+                        self.disks[slot] = f"{kind}-OLD"
+                        self.version[slot] += 1
+
+    def digest(self, slot, head):
+        if head and self.disks.get(slot) == "blank" and slot not in self.dirty:
+            return ZEROS
+        return hashlib.sha256(f"{slot}-{'head' if head else 'whole'}-{self.version[slot]}".encode()).hexdigest()
+
+    # the host
+    def script(self, name, *args, timeout=1800, data_path=None):
+        assert name in pv.HOST_SCRIPTS and (data_path is None) == (name not in pv.UPLOADS), (name, data_path)
+        args = tuple(map(str, args))
+        self.scripts.append((name, *args))
+        self.tick()
+        status = self.proxmox.status
+        if name in ("sha256", "sha256-nvme"):
+            assert status == "stopped", "the disks are read with the VM stopped"
+            slot = args[1] if name == "sha256" else f"nvme{args[1]}"
+            assert slot != "nvme" or self.images
+            return self.digest(slot, len(args) == 3) + "\n"
+        if name == "make-nvme":
+            assert not self.images and status == "stopped" and args[1] == UP["lease"]
+            self.images, self.disks["nvme1"], self.disks["nvme2"] = True, "blank", "blank"
+            return "made\n"
+        if name == "free-nvme":
+            had, self.images = self.images, False
+            return ("removed 1\nremoved 2\n" if had else "") + "done\n"
+        if name == "boot-nvme":
+            assert status == "stopped" and self.args is None and self.images and args[1] == UP["lease"]
+            self.order, self.args, self.boot, self.proxmox.status = args[2], f"nvme-{args[2]}", "debian", "running"
+            self.version[pv.OS_SLOT] += 1
+            return ""
+        if name == "boot-disk":
+            assert status == "stopped" and self.args is None and args[2] == pv.OS_SLOT and not self.images
+            self.boot, self.proxmox.status, self.order = "debian", "running", None
+            self.version[pv.OS_SLOT] += 1
+            return ""
+        if name == "put-stick":
+            assert args[1] == "install" and pv.artifacts.sha256_file(data_path) == args[2]
+            self.local["stick-install"] = args[2]
+            return "stored\n"
+        if name == "boot-stick":
+            assert status == "stopped" and self.args is None and "stick-install" in self.local
+            assert args[2:] == (("install", "nvme") if self.images else ("install",)), args
+            self.args, self.boot, self.order = "stick", "install", "debian" if self.images else None
+            self.proxmox.status, self.stops_at = "running", self.clock() + self.install_seconds
+            return ""
+        if name in ("stop", "unstick"):
+            assert args[1] == UP["lease"]
+            if name == "stop":
+                self.proxmox.status, self.stops_at = "stopped", None
+            else:
+                assert status == "stopped", "args are removed from a stopped VM"
+            self.args = None
+            return "done\n" if name == "unstick" else ""
+        if name == "free-stick":
+            removed = self.local.pop("stick-install", None)
+            return ("removed install\n" if removed else "") + "done\n"
+        if name == "stick-leftovers":
+            self.leftovers_read += 1
+            return (self.leftover or "none") + "\n"
+        raise AssertionError(name)
+
+    def console(self, vmid):
+        assert self.args == "stick" and self.proxmox.status == "running"
+        pending, world = [STICK_CONSOLE["install"]], self
+
+        class Stream:
+            def read(self, timeout):
+                if pending:
+                    return pending.pop()
+                world.clock.sleep(timeout)
+                return b""
+
+            def write(self, data):
+                pass
+
+            def close(self):
+                world.events.append("console closed")
+        return Stream()
+
+    # what the VM's Debian system sees
+    def attached(self):
+        slots = [pv.OS_SLOT, "scsi1", "scsi2", "scsi3", "scsi4"]
+        names = {s: f"sd{'abcde'[i]}" for i, s in enumerate(slots)}
+        if self.images and self.order:
+            first, second = ("nvme2", "nvme1") if self.order == "reversed" else ("nvme1", "nvme2")
+            slots += ["nvme1", "nvme2"]
+            names.update({first: "nvme0n1", second: "nvme1n1"})
+        return slots, names
+
+    def observation(self):
+        seen = json.loads((ROOT / "tools/doku_proxmox_bootstrap/tests/fixtures/hardware-observation.json").read_text())
+        slots, names = self.attached()
+        seen["storage"] = []
+        for slot in slots:
+            kind = self.disks.get(slot, "ext4") if slot != pv.OS_SLOT else "os"
+            kinds = ["gpt", "pmbr", "ext4"] if slot == pv.OS_SLOT else PROTECT_KINDS[kind.removesuffix("-OLD")]
+            size = 16 * 1024 ** 3 if slot == pv.OS_SLOT else pv.PROTECT_BYTES[slot]
+            if slot.startswith("nvme"):
+                short = "drive-scsi2" if slot == "nvme2" and self.order == "twin" and self.collide else f"DOKUSYN-NVME-{slot[-1]}"
+                disk = fake_live.vm_disk(names[slot], f"QEMU_NVMe_Ctrl_{short}", kinds, size)
+                disk.update(kind="nvme", model="QEMU NVMe Ctrl", rotational=False)
+                disk["udev"] = {"ID_SERIAL": f"QEMU_NVMe_Ctrl_{short}", "ID_SERIAL_SHORT": short, "ID_MODEL": "QEMU_NVMe_Ctrl"}
+            else:
+                disk = fake_live.vm_disk(names[slot], pv.serial_of(slot), kinds, size)
+                disk["udev"]["ID_SERIAL_SHORT"] = f"drive-{slot}"
+            seen["storage"].append(disk)
+        return seen
+
+    def listing(self, asked):
+        slots, names = self.attached()
+        lines = []
+        for slot in asked:
+            assert slot in slots, (slot, slots)
+            dev, kind = f"/dev/{names[slot]}", self.disks[slot]
+            lines += [f"DOKU-LISTING disk {slot} {dev}", "DOKU-LISTING sfdisk"]
+            if kind in ("blank", "ext4"):
+                lines.append(f"sfdisk: {dev}: does not contain a recognized partition table")
+            else:
+                lines += ["label: gpt", f"label-id: {slot}-{self.version[slot]}", f"device: {dev}", "",
+                          f"{dev}1 : start=2048, size=1048576, type=6A898CC3"]
+            lines += ["DOKU-LISTING blkid", f"DEVNAME={dev}"] + ([f"TYPE={kind}"] if kind != "blank" else []) + [""]
+        lines.append("DOKU-LISTING zpool")
+        if not any(c[0] == validation.PROTECT_TOOLS and c[1] == ("yes",) for c in self.guest_calls):
+            lines.append("no ZFS tools")
+        installed = [s for s in slots if self.disks.get(s) == "installed-zfs"]
+        by_id = lambda s: (f"nvme-QEMU_NVMe_Ctrl_DOKUSYN-NVME-{s[-1]}" if s.startswith("nvme")  # noqa: E731
+                           else f"scsi-0QEMU_QEMU_HARDDISK_drive-{s}")
+        if installed:
+            lines += ["   pool: rpool", "     id: 1", "  state: ONLINE", " config:", "", "\trpool  ONLINE",
+                      "\t  mirror-0  ONLINE" if len(installed) > 1 else ""]
+            lines += [f"\t    {by_id(s)}-part3  ONLINE" for s in installed]
+        for slot in slots:
+            kind = self.disks.get(slot)
+            if kind in ("rpool", "dokuforeign", "rpool-OLD"):
+                lines += [f"   pool: {kind}", "     id: 2", "  state: ONLINE", " config:", "", f"\t{kind}  ONLINE",
+                          f"\t  {by_id(slot)}-part1  ONLINE"]
+        lines.append("DOKU-LISTING pvs")
+        groups = {}
+        for slot in slots:
+            kind = self.disks.get(slot)
+            if kind in ("pve", "installed-ext4", "pve-OLD"):
+                vg = "pve-OLD" if kind == "pve-OLD" else "pve"
+                lines.append(f"  /dev/{names[slot]}3 {vg}")
+                groups[vg] = groups.get(vg, 0) + 1
+        lines.append("DOKU-LISTING vgs")
+        lines += [f"  {vg} {n} 3" for vg, n in groups.items()]
+        lines.append("DOKU-LISTING end")
+        return "\n".join(lines) + "\n"
+
+    def root(self, ip, script, *args, data=b"", timeout=900):
+        assert ip == "192.168.0.242" and self.proxmox.status == "running" and self.boot == "debian", (self.boot,)
+        self.guest_calls.append((script, args))
+        if script == validation.PROTECT_TOOLS:
+            return 0, "seconds_base 40\n" + ("zfs 2.3.2-1\nseconds_zfs 310\n" if args == ("yes",) else "") + "tools ready\n", ""
+        if script == validation.FOREIGN:
+            kind, slot = args
+            assert self.disks[slot] == "blank" and (slot.startswith("scsi") or self.images), (slot, self.disks[slot])
+            self.disks[slot], self.version[slot] = kind, self.version[slot] + 1
+            return 0, f"foreign {kind} ready\n", ""
+        if script == pv.live_route.OLD_DISK:
+            slot = args[0].rsplit("drive-", 1)[1]
+            assert args == (f"/dev/disk/by-id/scsi-{pv.serial_of(slot)}", pv.PROTECT_BYTES[slot]) and self.disks[slot] == "blank"
+            self.disks[slot], self.version[slot] = "pve", self.version[slot] + 1
+            return 0, "old disk ready\n", ""
+        if script == validation.WIPE:
+            (slot,) = args
+            self.disks[slot], self.version[slot] = "blank", self.version[slot] + 1
+            return 0, "wiped\n", ""
+        if script == validation.LISTING:
+            return 0, self.listing(args), ""
+        if script == "exec python3 -I -B -":
+            return 0, json.dumps(self.observation()), ""
+        if script.startswith("hostname; "):
+            return 0, "lab-disp-02\nrunning\n", ""
+        if script == "systemctl poweroff":
+            self.proxmox.status = "stopped"
+            return 255, "", "Connection closed"
+        raise AssertionError(script)
+
+    def port_open(self, ip):
+        self.tick()
+        return self.proxmox.status == "running" and self.boot == "debian"
+
+
+class FakeProtectTools(FakeStickTools):
+    def refusal(self, args, password):
+        """The check-input stage in this process, as FakeTools.stage runs it: its exit code and refusal, never raised."""
+        self.world.stage_calls.append((args[0], password))
+        if self.world.not_refused:
+            return 0, ""
+        err = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, {pv.PASSWORD_KEY: password}), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            code = pv.bootstrap.main([str(a) for a in args])
+        return code, pv.refusal_text(err.getvalue())
+
+
+def protection(w, group, keep=False):
+    run = pv.StorageProtection(w, w, w, FakeInstalled(w), FakeProtectTools(w), w.settings, b"# collector.py\n",
+                               w.base / "out", "fixture-owner", "24h", CONTROLLER_KEY, keep_on_failure=keep,
+                               settings_path=w.settings_path, group=group)
+    w.run_object = run
+    with contextlib.redirect_stderr(io.StringIO()):
+        return run.run()
+
+
+def failed_checks(result):
+    return sorted(k for k, v in result["checks"].items() if not v["ok"])
+
+
+def test_protection_package_parts():
+    """The package's pieces of the storage-protection runs: the two-target input, the mirror's own settings, the
+    listing's parser and the checks over it, the refusal's text; the guest scripts refuse a bad slot before anything."""
+    with install_world(ProtectWorld) as w:
+        w.images, w.order = True, "debian"
+        seen = w.observation()
+        document = validation.vm_input(seen, name="lab-disp-02", target_serial=pv.serial_of("scsi1"),
+                                       second_serial=pv.serial_of("scsi2"), address="192.168.0.242/24",
+                                       gateway=pv.GATEWAY, dns=pv.DNS, domain=pv.DOMAIN, ssh_public_keys=[CONTROLLER_KEY],
+                                       release=w.settings["iso"]["release"], password_key=pv.PASSWORD_KEY, device_id=1,
+                                       last_updated="2027-01-01T00:00:00Z", profile=pv.MIRROR)
+        assert [d["udev"]["ID_SERIAL"] for d in document["disks"] if d["role"] == "target"] == [
+            pv.serial_of("scsi1"), pv.serial_of("scsi2")]
+        for second, words in ((pv.serial_of("scsi1"), "the same disk"), ("NO-SUCH", "0 observed disks")):
+            try:
+                validation.vm_input(seen, name="lab-disp-02", target_serial=pv.serial_of("scsi1"), second_serial=second,
+                                    address="192.168.0.242/24", gateway=pv.GATEWAY, dns=pv.DNS, domain=pv.DOMAIN,
+                                    ssh_public_keys=[CONTROLLER_KEY], release=w.settings["iso"]["release"], password_key=pv.PASSWORD_KEY,
+                                    device_id=1, last_updated="2027-01-01T00:00:00Z", profile=pv.MIRROR)
+                raise AssertionError(second)
+            except pv.bootstrap.Refused as refusal:
+                assert words in str(refusal), refusal
+        raw = yaml.safe_load(w.settings_path.read_text())
+        made = validation.mirror_settings(raw)
+        assert pv.MIRROR in made["deployment_profiles"] and pv.MIRROR not in raw["deployment_profiles"]
+        assert made["deployment_profiles"][pv.MIRROR]["zfs"] == {"raid": "raid1"} and pv.bootstrap.check_settings(made)
+        try:
+            validation.mirror_settings(made)
+            raise AssertionError("a site profile of the mirror's name")
+        except pv.bootstrap.Refused as refusal:
+            assert "never one of the site's deployment profiles" in str(refusal)
+        # The listing: complete or refused; pools, groups and metadata read per slot.
+        w.disks.update(scsi1="installed-zfs", scsi2="installed-zfs", scsi3="rpool", scsi4="pve")
+        w.guest_calls.append((validation.PROTECT_TOOLS, ("yes",)))
+        listing = validation.listing_of(w.listing(["scsi1", "scsi2", "scsi3", "scsi4", "nvme1", "nvme2"]))
+        assert [(p["name"], p["mirror"], p["slots"]) for p in validation.pools_of(listing)] == [
+            ("rpool", True, ["scsi1", "scsi2"]), ("rpool", False, ["scsi3"])], validation.pools_of(listing)
+        assert validation.groups_of(listing) == {"pve": ["scsi4"]}
+        assert validation.mirror_check(listing, ("scsi1", "scsi2"))["ok"]
+        assert not validation.mirror_check(listing, ("scsi1", "scsi3"))["ok"]
+        assert validation.kept_pool_check(listing, listing, "rpool", "scsi3")["ok"]
+        assert validation.kept_group_check(listing, listing, "pve", "scsi4")["ok"]
+        assert validation.metadata_check(listing, listing, "scsi3")["ok"]
+        w.version["scsi3"] += 1
+        changed = validation.listing_of(w.listing(["scsi1", "scsi2", "scsi3", "scsi4"]))
+        assert not validation.metadata_check(listing, changed, "scsi3")["ok"] and validation.metadata_check(listing, changed, "scsi4")["ok"]
+        assert not validation.metadata_check(listing, changed, "nvme1")["ok"], "a disk the later listing misses"
+        w.disks["scsi3"] = "rpool-OLD"
+        renamed = validation.listing_of(w.listing(["scsi1", "scsi2", "scsi3", "scsi4"]))
+        assert not validation.kept_pool_check(listing, renamed, "rpool", "scsi3")["ok"]
+        cut = w.listing(["scsi1"]).replace("DOKU-LISTING end\n", "")
+        try:
+            validation.listing_of(cut)
+            raise AssertionError("an incomplete listing")
+        except pv.bootstrap.Refused:
+            pass
+        # A mirror whose pool spans a third disk, or one that is not a mirror.
+        w.disks.update(scsi3="installed-zfs")
+        three = validation.listing_of(w.listing(["scsi1", "scsi2", "scsi3"]))
+        assert not validation.mirror_check(three, ("scsi1", "scsi2"))["ok"]
+    assert pv.refusal_text("noise\nrefused: deployment input refused:\n  disks[3]: one\n  disks[4]: two\nafter\n") == (
+        "refused: deployment input refused:\n  disks[3]: one\n  disks[4]: two")
+    assert pv.refusal_text("no refusal\n") == ""
+    assert validation.refusal_check(1, "  disks[3]: an excluded disk holds zfs_member: …", "an excluded disk holds zfs_member")["ok"]
+    assert not validation.refusal_check(0, "", "an excluded disk holds zfs_member")["ok"]
+    assert not validation.refusal_check(1, "  disks[3]: other", "an excluded disk holds zfs_member")["ok"]
+    bash = shutil.which("bash")
+    for script, argv in ((validation.FOREIGN, ["xfs", "scsi3"]), (validation.FOREIGN, ["ext4", "scsi0"]),
+                         (validation.FOREIGN, ["ext4", "nvme3"]), (validation.FOREIGN, ["ext4", "sdb"]),
+                         (validation.WIPE, ["scsi0"]), (validation.WIPE, ["/dev/sdb"]), (validation.LISTING, ["scsi8"]),
+                         (validation.PROTECT_TOOLS, ["maybe"])):
+        done = subprocess.run([bash, "-c", script, "doku", *argv], capture_output=True, text=True, timeout=30,
+                              env={"PATH": "/nonexistent"})
+        assert done.returncode == 2 and "refused" in done.stderr, (argv, done.returncode, done.stderr)
+
+
+def test_the_storage_protection_runs():
+    # refusals: three cases on one VM, each refused at the input stage for its signature, nothing made after the input.
+    with install_world(ProtectWorld) as w:
+        code, result = protection(w, "refusals")
+        assert code == 0 and result["status"] == "ok" and not failed_checks(result), (failed_checks(result), result.get("error"))
+        assert w.events[0][-1] == "storage-protection"
+        assert {c: e["outcome"] for c, e in result["cases"].items()} == {
+            "rpool": "refused at the input stage", "other-pool": "refused at the input stage",
+            "pve-beside-ext4": "refused at the input stage"}, result["cases"]
+        assert [c for c, _ in w.stage_calls] == ["check-input"] * 3, "no stick, no release: nothing made"
+        assert not [s for s in w.scripts if s[0] in ("put-stick", "boot-stick", "make-nvme", "sha256")], w.scripts
+        assert [c[1] for c in w.guest_calls if c[0] in (validation.FOREIGN, pv.live_route.OLD_DISK, validation.WIPE)] == [
+            ("rpool", "scsi3"), ("scsi3",), ("dokuforeign", "scsi3"), ("scsi3",),
+            (f"/dev/disk/by-id/scsi-{pv.serial_of('scsi3')}", 4 * 1024 ** 3)]
+        assert result["tools"] == {"zfs": True, "seconds_base": 40, "seconds_zfs": 310, "zfs_version": "2.3.2-1"}
+        out = Path(result["artifacts"])
+        assert "an excluded disk holds zfs_member" in (out / "refusal-rpool.txt").read_text()
+        assert "an excluded disk holds lvm2_member" in (out / "refusal-pve-beside-ext4.txt").read_text()
+        report = (out / "report.md").read_text()
+        assert "| rpool | validation-mirror-zfs | scsi1, scsi2 | scsi3 rpool | refused at the input stage |" in report, report
+        assert "ZFS 2.3.2-1 built by DKMS in 310 s" in report
+
+    # An input stage that does not refuse fails the case (and the run).
+    with install_world(ProtectWorld) as w:
+        w.not_refused = True
+        code, result = protection(w, "refusals")
+        assert code == dv.EXIT_VERIFY and "rpool.refused" in failed_checks(result), failed_checks(result)
+        assert result["cases"]["rpool"]["outcome"] == "failed"
+
+    # The installed cases on their own VMs: targets written, every other disk as it was, the listings compared.
+    for group, extra in (("mirror", ["mirror.mirror"]), ("rpool-beside-ext4", ["rpool-beside-ext4.kept_pool"]),
+                         ("pve-beside-zfs", ["pve-beside-zfs.mirror", "pve-beside-zfs.kept_group"])):
+        with install_world(ProtectWorld) as w:
+            code, result = protection(w, group)
+            assert code == 0 and not failed_checks(result), (group, failed_checks(result), result.get("error"))
+            (case,) = pv.PROTECT_GROUPS[group]
+            assert result["cases"][case]["outcome"] == "installed; every other disk as it was", result["cases"]
+            for name in extra + [f"{case}.scsi0.unchanged", f"{case}.scsi1.written", f"{case}.scsi3.unchanged",
+                                 f"{case}.scsi3.metadata", f"{case}.scsi4.unchanged", f"{case}.iso_found",
+                                 f"{case}.powered_off", f"{case}.stick_built", f"{case}.no_plain_password"]:
+                assert result["checks"][name]["ok"], (group, name)
+            assert result["cases"][case]["read"] == {"scsi0": "whole", "scsi1": "first 64 MiB", "scsi2": "first 64 MiB",
+                                                     "scsi3": "whole", "scsi4": "whole"}
+            assert [c for c, _ in w.stage_calls] == ["release", "check-input", "plan", "stick"], w.stage_calls
+            assert not w.local and w.args is None and result["teardown"]["stick_leftovers"] == "none"
+            out = Path(result["artifacts"])
+            report = (out / "report.md").read_text()
+            if case != "mirror":  # the two mixed cases: the kept disk's listing in full, before and after
+                assert f"**{case}: scsi3 before**" in report and f"**{case}: scsi3 after**" in report, report
+            kept = {p.name for p in out.rglob("*") if p.is_file()}
+            assert {f"listing-{case}-before.txt", f"listing-{case}-after.txt", f"observation-{case}.json",
+                    f"console-{case}.txt", "report.md"} <= kept, kept
+            assert not [k for k in kept if k.endswith((".img", ".iso", "answer.toml"))], kept
+            for path in out.rglob("*"):
+                if path.is_file():
+                    assert stat.S_IMODE(path.stat().st_mode) & 0o077 == 0, path
+
+    # nvme: the NVMe case, the order case on images made again and seen in the other order, the ambiguous case refused.
+    with install_world(ProtectWorld) as w:
+        code, result = protection(w, "nvme")
+        assert code == 0 and not failed_checks(result), (failed_checks(result), result.get("error"))
+        assert {c: e["outcome"] for c, e in result["cases"].items()} == {
+            "nvme": "installed; every other disk as it was", "order": "installed; every other disk as it was",
+            "ambiguous": "refused at the input stage"}, result["cases"]
+        assert [s[3] for s in w.scripts if s[0] == "boot-nvme"] == ["debian", "debian", "reversed", "debian", "twin"]
+        assert [s[0] for s in w.scripts if s[0] in ("make-nvme", "free-nvme")] == [
+            "make-nvme", "free-nvme", "make-nvme", "free-nvme", "make-nvme", "free-nvme"], "made fresh per case, removed at the end"
+        assert result["checks"]["order.names_differ"]["ok"] and "nvme1n1" in result["checks"]["order.names_differ"]["detail"]
+        assert result["checks"]["ambiguous.shared_seen"]["ok"] and result["checks"]["ambiguous.refused"]["ok"]
+        assert result["tools"]["zfs"] is False, "no pool is made or listed in the nvme group"
+        assert result["cases"]["nvme"]["read"]["nvme2"] == "whole" and result["cases"]["nvme"]["read"]["nvme1"] == "first 64 MiB"
+        assert result["teardown"]["generated"] == "removed" and not w.images
+
+    # The keys do not collide on the VM: the ambiguous case is "not provable on this VM", with what was seen.
+    with install_world(ProtectWorld) as w:
+        w.collide = False
+        code, result = protection(w, "nvme")
+        assert code == 0 and not failed_checks(result), failed_checks(result)
+        assert result["cases"]["ambiguous"]["outcome"].startswith("not provable on this VM: ID_SERIAL_SHORT 'drive-scsi2' "
+                                                                  "on 1 observed disk(s)"), result["cases"]["ambiguous"]
+        assert "ambiguous.refused" not in result["checks"]
+
+    # The installer writes a disk that is no target, or renames the kept pool or group: the case fails, the stick and
+    # the images still removed.
+    for group, writes, renames, failed in (("mirror", {"scsi4"}, False, "mirror.scsi4.unchanged"),
+                                           ("nvme", {"nvme2"}, False, "nvme.nvme2.unchanged"),
+                                           ("rpool-beside-ext4", set(), True, "rpool-beside-ext4.kept_pool"),
+                                           ("pve-beside-zfs", set(), True, "pve-beside-zfs.kept_group")):
+        with install_world(ProtectWorld) as w:
+            w.installer_writes, w.renames = writes, renames
+            code, result = protection(w, group)
+            assert code == dv.EXIT_VERIFY and failed in failed_checks(result), (group, failed_checks(result))
+            assert not w.local and w.args is None and not w.images and result["teardown"]["status"] == "ok", result["teardown"]
+
+    # A target not blank before the installation stops the case before any stick is made: a signature on it is refused
+    # by the input stage already; bytes without one, by the blank check.
+    with install_world(ProtectWorld) as w:
+        w.disks["scsi2"] = "ext4"
+        code, result = protection(w, "mirror")
+        assert code == dv.EXIT_GUARD and "signature(s) not approved for destruction" in result["error"], result["error"]
+        assert not [s for s in w.scripts if s[0] == "put-stick"] and result["cases"]["mirror"]["outcome"] == "failed"
+    with install_world(ProtectWorld) as w:
+        w.dirty = {"scsi2"}
+        code, result = protection(w, "mirror")
+        assert code == dv.EXIT_VERIFY and "mirror.scsi2.blank_before" in failed_checks(result), failed_checks(result)
+        assert not [s for s in w.scripts if s[0] == "put-stick"]
+
+
+def test_storage_protection_entry_and_target():
+    args = pv.parse(["storage-protection", "--owner", "x", "--group", "nvme"])
+    assert args.group == "nvme" and args.command == pv.PROTECT_MACHINE
+    with contextlib.redirect_stderr(io.StringIO()):
+        try:
+            pv.parse(["storage-protection", "--owner", "x", "--group", "other"])
+            raise AssertionError("an unknown group")
+        except SystemExit:
+            pass
+    text = (ROOT / "Makefile").read_text()
+    recipe = text[text.index("\nproxmox-install-validate-storage-protection:"):]
+    recipe = recipe[:recipe.index("\n\n")]
+    assert 'test "$(PROXMOX_VALIDATION_APPROVED)" = yes' in recipe and '[[ "$$DISPOSABLE_OWNER" =~ $(DISPOSABLE_OWNER_RE) ]]' in recipe
+    assert "^(refusals|mirror|rpool-beside-ext4|pve-beside-zfs|nvme)$$" in recipe and \
+        set(pv.PROTECT_GROUPS) == {"refusals", "mirror", "rpool-beside-ext4", "pve-beside-zfs", "nvme"}
+    assert ("scripts/proxmox-install-validate.py storage-protection --group \"$(PROXMOX_PROTECTION_GROUP)\" --owner "
+            '"$$DISPOSABLE_OWNER"') in recipe
+    assert "proxmox-install-validate-storage-protection" in text[text.index(".PHONY: proxmox-install-live-discovery"):][:300]
+    # Every case of the table is in exactly one group; every group's VM is the storage-protection machine.
+    assert sorted(c for g in pv.PROTECT_GROUPS.values() for c in g) == sorted(pv.PROTECT_CASES)
+    assert pv.StorageProtection.MACHINE == "storage-protection" and pv.StorageProtection.MACHINE in pv.dv.MACHINES
+
+
 def test_single_stick_entry_and_target():
     assert pv.parse(["single-stick", "--owner", "x", "--download"]).download is True
     text = (ROOT / "Makefile").read_text()
@@ -2346,7 +2813,8 @@ def main():
                  test_host_scripts_refuse, test_make_target, test_the_install_run, test_install_failures,
                  test_install_network_matches_the_root, test_install_entry_point, test_install_host_scripts, test_host_transport,
                  test_real_stage_and_installed, test_workstation_space, test_the_single_stick_run, test_single_stick_failures,
-                 test_stick_host_scripts, test_nvme_host_scripts, test_secret_lines, test_stage_detail, test_single_stick_entry_and_target,
+                 test_stick_host_scripts, test_nvme_host_scripts, test_protection_package_parts,
+                 test_the_storage_protection_runs, test_storage_protection_entry_and_target, test_secret_lines, test_stage_detail, test_single_stick_entry_and_target,
                  test_ppm_to_png):
         test()
         print(f"ok {test.__name__}")

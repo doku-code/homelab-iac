@@ -111,6 +111,7 @@ import doku_proxmox_bootstrap.live as live_route  # noqa: E402
 import doku_proxmox_bootstrap.observation as observed  # noqa: E402
 import doku_proxmox_bootstrap.stick as sticks  # noqa: E402
 import doku_proxmox_bootstrap.validation as validation  # noqa: E402
+import yaml  # noqa: E402
 
 
 def load_script(name, path):
@@ -236,7 +237,7 @@ NVME_SLOTS = {1: 32 * 1024 ** 3, 2: 4 * 1024 ** 3}  # bytes
 NVME_ARGS = "-drive file={path},if=none,id=dokunvme{slot},format=raw -device nvme,serial=DOKUSYN-NVME-{slot},drive=dokunvme{slot}"
 # The "ambiguous" case (the lead, 2027-01-01): slot 2 reports the short serial QEMU gives the SCSI disk scsi2, the key a
 # mirror's second target is named by, so that one filter value matches two observed disks of different buses.
-NVME_TWIN_SERIAL = "drive-scsi2"
+NVME_TWIN_SERIAL = validation.NVME_TWIN_SERIAL  # "drive-scsi2"; the guest scripts resolve slot 2 by it too
 NVME_BOOT = ",bootindex=1"  # slot 1 ahead of the configuration's order: the installed system of the NVMe case
 NVME_PATH = r"""
 nvme_path() {
@@ -751,6 +752,20 @@ def stage_detail(stderr):
     return "no refusal line from the stage; its output is in the log"
 
 
+def refusal_text(stderr):
+    """A stage's last refusal with its reasons (the indented lines after it), printable, at most 4000 characters."""
+    lines = stderr.splitlines()
+    starts = [i for i, line in enumerate(lines) if line.startswith("refused: ")]
+    if not starts:
+        return ""
+    block = [lines[starts[-1]]]
+    for line in lines[starts[-1] + 1:]:
+        if not line.startswith("  "):
+            break
+        block.append(line)
+    return "\n".join(observed.printable(line)[:300] for line in block)[:4000]
+
+
 class Tools:
     """The stages of doku_proxmox_bootstrap as the operator runs them (`python -m doku_proxmox_bootstrap`), in a child
     whose environment holds the session and the throw-away root password only; the negative installers through the
@@ -820,6 +835,19 @@ class Tools:
             raise Failure(dv.EXIT_GUARD if done.returncode == 1 else dv.EXIT_ERROR,
                           f"the {args[0]} stage exited {done.returncode}: {stage_detail(done.stderr)}")
         return done.stdout
+
+    def refusal(self, args, password):
+        """A stage the case expects to refuse: its exit code and its refusal with every reason (the lines after the
+        last `refused:` line), never raised; the rest of its output to the log."""
+        env = {**dv.child_env(), "PYTHONPATH": str(ROOT / "tools/doku_proxmox_bootstrap/src"), PASSWORD_KEY: password}
+        log(f"doku_proxmox_bootstrap {' '.join(map(str, args))} (a refusal expected)")
+        try:
+            done = subprocess.run([sys.executable, "-B", "-m", "doku_proxmox_bootstrap", *map(str, args)], env=env,
+                                  capture_output=True, text=True, timeout=600)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise Failure(dv.EXIT_ERROR, f"the {args[0]} stage did not finish: {error}") from None
+        print(done.stdout[-4000:] + done.stderr[-4000:], file=sys.stderr, end="")
+        return done.returncode, refusal_text(done.stderr)
 
     def stop_container(self, name):
         """An assistant container an interrupted build left running (review 2, finding 6); absent is fine."""
@@ -1892,7 +1920,8 @@ class SingleStick(Installation):
         seen = self.read_leftovers()
         if seen != "none":
             raise Failure(dv.EXIT_GUARD, f"pve-lab holds stick leftovers ({seen}); remove them first: qm set <vmid> "
-                                         "--delete args, pvesm free local:iso/doku-validation-<vmid>-stick-<case>.img")
+                                         "--delete args, pvesm free local:iso/doku-validation-<vmid>-stick-<case>.img "
+                                         "(and -nvme-<n>.img)")
 
     def read_leftovers(self):
         try:
@@ -1945,6 +1974,371 @@ class SingleStick(Installation):
         return text + "\n".join(lines) + "\n"
 
 
+# ── The storage-protection runs (#1236 increment 2; the cases of comment 5317, the lead's decisions of comment 5322) ─
+
+PROTECT_MACHINE = NVME_MACHINE
+PROTECT_BYTES = {"scsi1": 32 * GIB, "scsi2": 32 * GIB, "scsi3": 4 * GIB, "scsi4": 4 * GIB,
+                 "nvme1": NVME_SLOTS[1], "nvme2": NVME_SLOTS[2]}
+MIRROR, EXT4 = validation.MIRROR_PROFILE, VALIDATION_PROFILE
+# Each case: its profile, its targets, the foreign metadata on disks that are no target (slot: ext4, a pool's name, or
+# `pve`, a former Proxmox VE's volume group), and what must happen: refused at the input stage (the signature named),
+# or installed with every other disk as it was. `full`: the kept disk's listing in full in the report (decision 5).
+PROTECT_CASES = {
+    "rpool": {"profile": MIRROR, "targets": ("scsi1", "scsi2"), "foreign": {"scsi3": "rpool"},
+              "refused": "an excluded disk holds zfs_member"},
+    "other-pool": {"profile": MIRROR, "targets": ("scsi1", "scsi2"), "foreign": {"scsi3": "dokuforeign"},
+                   "refused": "an excluded disk holds zfs_member"},
+    "pve-beside-ext4": {"profile": EXT4, "targets": ("scsi1",), "foreign": {"scsi3": "pve"},
+                        "refused": "an excluded disk holds lvm2_member"},
+    "mirror": {"profile": MIRROR, "targets": ("scsi1", "scsi2"), "foreign": {"scsi3": "ext4"}},
+    "rpool-beside-ext4": {"profile": EXT4, "targets": ("scsi1",), "foreign": {"scsi3": "rpool", "scsi4": "ext4"},
+                          "full": "scsi3", "pool": ("rpool", "scsi3")},
+    "pve-beside-zfs": {"profile": MIRROR, "targets": ("scsi1", "scsi2"), "foreign": {"scsi3": "pve", "scsi4": "ext4"},
+                       "full": "scsi3", "group": ("pve", "scsi3")},
+    "nvme": {"profile": EXT4, "targets": ("nvme1",), "foreign": {"nvme2": "ext4", "scsi3": "ext4"}},
+    "order": {"profile": EXT4, "targets": ("nvme1",), "foreign": {"nvme2": "ext4", "scsi3": "ext4"}, "reversed": True},
+    # Two disks sharing the value a filter names: a mirror, whose second target is named by ID_SERIAL_SHORT (a single
+    # target is named by ID_SERIAL, which an NVMe device cannot share with a SCSI one: QEMU puts its model first), and
+    # slot 2 reporting that value as its serial (the host's twin combination).
+    "ambiguous": {"profile": MIRROR, "targets": ("scsi1", "scsi2"), "foreign": {}, "twin": True,
+                  "refused": "is also the ID_SERIAL_SHORT of disks"},
+}
+# One VM at a time (decision 4), each group on its own lease; a group shares a VM only where no case is weakened: the
+# refusals write nothing, the order case gets blank NVMe images again. Each installed case otherwise has its own VM
+# and so blank targets.
+PROTECT_GROUPS = {"refusals": ("rpool", "other-pool", "pve-beside-ext4"), "mirror": ("mirror",),
+                  "rpool-beside-ext4": ("rpool-beside-ext4",), "pve-beside-zfs": ("pve-beside-zfs",),
+                  "nvme": ("nvme", "order", "ambiguous")}
+
+
+def serial_of(slot):
+    return f"DOKUSYN-NVME-{slot[-1]}" if slot.startswith("nvme") else f"0QEMU_QEMU_HARDDISK_{'drive-' + slot}"
+
+
+class StorageProtection(SingleStick):
+    """The storage-protection cases on a `storage-protection` VM, one group of cases per run and lease: the foreign
+    metadata prepared from the VM's Debian system, the real observation, the input; a case the input stage must refuse
+    stops there (nothing made, nothing booted); an installed case runs the stick's installation on its blank targets
+    and compares every other disk, whole (the 4 GiB ones, the Debian disk) or its first 64 MiB (a 32 GiB disk that is
+    no target), and the metadata listing of every disk before and after. The NVMe disks exist only in the nvme group."""
+    MACHINE = PROTECT_MACHINE
+
+    def __init__(self, *args, group, **kwargs):
+        super().__init__(*args, **kwargs)
+        if group not in PROTECT_GROUPS:
+            raise Failure(dv.EXIT_GUARD, f"--group: one of {', '.join(PROTECT_GROUPS)}")
+        self.group, self.cases = group, PROTECT_GROUPS[group]
+        self.nvme = any(s.startswith("nvme") for c in self.cases for s in PROTECT_CASES[c]["targets"])
+        # ZFS tools where a pool is made, or listed after a mirror's installation.
+        self.zfs = any(set(PROTECT_CASES[c]["foreign"].values()) & {"rpool", "dokuforeign"} or
+                       (PROTECT_CASES[c]["profile"] == MIRROR and "refused" not in PROTECT_CASES[c]) for c in self.cases)
+        self.slots = [s for s in PROTECT_BYTES if self.nvme or not s.startswith("nvme")]
+        self.nvme_made = False
+        self.mirror_path = None
+        self.names = {}  # case -> the kernel name of its first target in its observation
+
+    def initial(self):
+        return {"action": PROTECT_MACHINE, "group": self.group, "release": self.release, "checks": {}, "cases": {},
+                "console_seen": {}, "not_provable": {}}
+
+    def record(self, result):
+        """Each case's outcome, from its own checks: what the report states first."""
+        for case in self.cases:
+            checks = {k: v for k, v in result["checks"].items() if k.startswith(f"{case}.")}
+            entry = result["cases"].setdefault(case, {})
+            ok = bool(checks) and all(c["ok"] for c in checks.values()) and entry.get("complete", False)
+            if case in result["not_provable"]:
+                entry["outcome"] = f"not provable on this VM: {result['not_provable'][case]}"
+                continue
+            entry["outcome"] = (("refused at the input stage" if "refused" in PROTECT_CASES[case] else
+                                 "installed; every other disk as it was") if ok else
+                                "not shown" if not checks else "failed")
+
+    # The VM's Debian system.
+    def debian_up(self, what):
+        self.retried(lambda: self.guest.root(self.ip, "hostname; systemctl is-system-running --wait || true", timeout=600),
+                     what)
+
+    def root_ok(self, what, ready, script, *args, timeout=900):
+        code, out, err = self.guest.root(self.ip, script, *args, timeout=timeout)
+        if code != 0 or out.strip().splitlines()[-1:] != [ready]:
+            raise Failure(dv.EXIT_ERROR, f"{what} (exit {code}): {observed.printable(err.strip()[-300:])}")
+        return out
+
+    def tools_ready(self, result):
+        out = self.root_ok("the tools were not installed", "tools ready", validation.PROTECT_TOOLS,
+                           "yes" if self.zfs else "no", timeout=3600)
+        seconds = dict(line.split()[:2] for line in out.splitlines() if line.startswith(("seconds_", "zfs ")))
+        result["tools"] = {"zfs": self.zfs, "seconds_base": int(seconds.get("seconds_base", -1)),
+                           "seconds_zfs": int(seconds["seconds_zfs"]) if "seconds_zfs" in seconds else None,
+                           "zfs_version": seconds.get("zfs")}
+
+    def foreign(self, slot, kind):
+        if kind == "pve":
+            self.root_ok(f"the volume group pve was not made on {slot}", "old disk ready", live_route.OLD_DISK,
+                         by_id({"serial": serial_of(slot)}), PROTECT_BYTES[slot])
+        else:
+            self.root_ok(f"{kind} was not made on {slot}", f"foreign {kind} ready", validation.FOREIGN, kind, slot)
+
+    def listing(self, case, when):
+        code, out, err = self.guest.root(self.ip, validation.LISTING, *self.slots, timeout=900)
+        write_private(self.work / f"listing-{case}-{when}.txt", out)
+        try:
+            return validation.listing_of(out)
+        except bootstrap.Refused as error:
+            raise Failure(dv.EXIT_ERROR, f"the {case} listing {when} (exit {code}): {error}: "
+                                         f"{observed.printable(err.strip()[-200:])}") from None
+
+    def nvme_fresh(self, vmid, up, mode, again):
+        """Both NVMe images blank (made again when `again`), the VM booted into Debian with them in the mode's order."""
+        self.power_off(self.ip)
+        self.wait_stopped(vmid, STOP_WAIT, "the Debian system's power-off")
+        self.own(self.name, up)
+        self.host.script("unstick", vmid, up["lease"])  # a power-off from Debian leaves the NVMe args: removed first
+        if again:
+            out = self.host.script("free-nvme", vmid)
+            if out.strip().splitlines()[-1:] != ["done"]:
+                raise Failure(dv.EXIT_ERROR, f"the NVMe images were not removed: {out[-200:]!r}")
+        self.nvme_made = True
+        if self.host.script("make-nvme", vmid, up["lease"]).strip().splitlines()[-1:] != ["made"]:
+            raise Failure(dv.EXIT_ERROR, "the NVMe images were not made")
+        self.own(self.name, up)
+        self.host.script("boot-nvme", vmid, up["lease"], mode)
+        self.debian_up("the Debian system with its NVMe disks")
+
+    def debian_again(self, vmid, up):
+        self.own(self.name, up)
+        if self.nvme:
+            self.host.script("boot-nvme", vmid, up["lease"], "debian")
+        else:
+            self.host.script("boot-disk", vmid, up["lease"], OS_SLOT)
+        self.debian_up("the Debian system after the installation")
+
+    # The disks, read through the host with the VM stopped.
+    def slot_digests(self, vmid, targets):
+        found = {OS_SLOT: self.host.script("sha256", vmid, OS_SLOT).strip()}
+        self.read = {OS_SLOT: "whole"}
+        for slot in self.slots:
+            head = slot in targets or PROTECT_BYTES[slot] > 4 * GIB
+            extra = (HEAD_BYTES,) if head else ()
+            script, where = ("sha256-nvme", slot[-1]) if slot.startswith("nvme") else ("sha256", slot)
+            found[slot] = self.host.script(script, vmid, where, *extra).strip()
+            self.read[slot] = "first 64 MiB" if head else "whole"
+        if not all(validation.DIGEST.fullmatch(d) for d in found.values()):
+            raise Failure(dv.EXIT_ERROR, f"no SHA-256 of the VM's disks: {found!r}")
+        return found
+
+    # A case.
+    def case_input(self, case, seen):
+        spec = PROTECT_CASES[case]
+        stage_dir = bootstrap.private_dir(self.work / f"case-{case}")
+        now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        targets = spec["targets"]
+        document = validation.vm_input(seen, name=self.name, target_serial=serial_of(targets[0]),
+                                       second_serial=serial_of(targets[1]) if len(targets) > 1 else None,
+                                       address=f"{self.ip}/24", gateway=GATEWAY, dns=DNS, domain=DOMAIN,
+                                       ssh_public_keys=[self.key], release=self.release, password_key=PASSWORD_KEY,
+                                       device_id=1, last_updated=now, profile=spec["profile"])
+        path = stage_dir / "deployment-input.json"
+        write_private(path, json.dumps(document, indent=1, sort_keys=True) + "\n")
+        settings = self.mirror_path if spec["profile"] == MIRROR else self.settings_path
+        return stage_dir, path, settings
+
+    def protect_case(self, index, case, vmid, up, result):
+        spec, entry = PROTECT_CASES[case], result["cases"].setdefault(case, {})
+        entry.update(profile=spec["profile"], targets=list(spec["targets"]), foreign=dict(spec["foreign"]))
+        if index:  # the previous case's metadata off the disks this case prepares (the refusals write nothing else)
+            for slot in PROTECT_CASES[self.cases[index - 1]]["foreign"]:
+                if not slot.startswith("nvme"):
+                    self.root_ok(f"{slot} was not wiped", "wiped", validation.WIPE, slot, timeout=1800)
+            if self.nvme:
+                mode = "reversed" if spec.get("reversed") else "twin" if spec.get("twin") else "debian"
+                self.nvme_fresh(vmid, up, mode, again=True)
+        for slot, kind in spec["foreign"].items():
+            self.foreign(slot, kind)
+        seen = self.observe(self.ip)
+        (self.work / "observation.json").rename(self.work / f"observation-{case}.json")
+        first = next((d for d in seen["storage"] if serial_of(spec["targets"][0]) in d["udev"].values()), None)
+        self.names[case] = first["name_kernel"] if first else None
+        for slot, kind in spec["foreign"].items():
+            signature = {"ext4": "ext4", "pve": "lvm2_member"}.get(kind, "zfs_member")
+            self.verdict(result, f"{case}.seen.{slot}", validation.signature_seen_check(seen, serial_of(slot), signature))
+        before = self.listing(case, "before")
+        if spec.get("twin"):
+            shared = validation.shared_check(seen, "ID_SERIAL_SHORT", NVME_TWIN_SERIAL)
+            if not shared["ok"]:  # the keys do not collide on this VM: said so, with what was seen (the lead)
+                result["not_provable"][case] = (f"{shared['detail']}; the refusal of a value two observed disks share "
+                                                "is proven offline (the package's tests)")
+                entry["complete"] = True
+                return
+            self.verdict(result, f"{case}.shared_seen", shared)
+        stage_dir, path, settings = self.case_input(case, seen)
+        if "refused" in spec:
+            code, text = self.tools.refusal(["check-input", "--settings", settings, "--input", path], self.password)
+            write_private(self.work / f"refusal-{case}.txt", text + "\n")
+            self.verdict(result, f"{case}.refused", validation.refusal_check(code, text, spec["refused"]))
+            made = sorted(p.name for p in stage_dir.iterdir() if p.name != "deployment-input.json")
+            self.verdict(result, f"{case}.nothing_made", validation.check(not made, "nothing made after the input" if
+                                                                          not made else f"made: {made}"))
+            entry["complete"] = True
+            return
+        self.tools.stage(["check-input", "--settings", settings, "--input", path], self.password)
+        self.tools.stage(["plan", "--settings", settings, "--input", path, "--workdir", stage_dir], self.password)
+        self.plan, self.document = json.loads((stage_dir / "plan.json").read_text()), json.loads(path.read_text())
+        entry["plan_digest"] = self.plan["digest"]
+        self.power_off(self.ip)
+        self.wait_stopped(vmid, STOP_WAIT, "the Debian system's power-off")
+        digests = self.slot_digests(vmid, spec["targets"])
+        entry["read"] = dict(self.read)
+        for slot in spec["targets"]:
+            self.verdict(result, f"{case}.{slot}.blank_before", validation.blank_check(digests[slot], HEAD_BYTES), stop=True)
+        self.made.update(stage_dir=stage_dir, input=path)
+        self.install_case(case, vmid, up, result, settings)
+        after = self.slot_digests(vmid, spec["targets"])
+        for slot in [OS_SLOT, *self.slots]:
+            what = f"{slot} ({self.read[slot]})"
+            if slot in spec["targets"]:
+                self.verdict(result, f"{case}.{slot}.written", validation.changed_check(digests[slot], after[slot], what))
+            else:
+                self.verdict(result, f"{case}.{slot}.unchanged", validation.unchanged_check(digests[slot], after[slot], what))
+        self.debian_again(vmid, up)
+        later = self.listing(case, "after")
+        for slot in self.slots:
+            if slot not in spec["targets"]:
+                self.verdict(result, f"{case}.{slot}.metadata", validation.metadata_check(before, later, slot))
+        if spec["profile"] == MIRROR:
+            self.verdict(result, f"{case}.mirror", validation.mirror_check(later, spec["targets"]))
+        if "pool" in spec:
+            self.verdict(result, f"{case}.kept_pool", validation.kept_pool_check(before, later, *spec["pool"]))
+        if "group" in spec:
+            self.verdict(result, f"{case}.kept_group", validation.kept_group_check(before, later, *spec["group"]))
+        if spec.get("reversed"):
+            other = self.names.get("nvme")
+            self.verdict(result, f"{case}.names_differ", validation.check(
+                other is not None and other != self.names[case],
+                f"the target was {self.names[case]} in this observation, {other} in the nvme case's"))
+        entry["complete"] = True
+
+    def install_case(self, case, vmid, up, result, settings):
+        """The case's stick (its plan authorized by the run), the installation from it with the NVMe disks attached
+        where the group has them, its power-off within INSTALL_WAIT; the stick's args and image removed after."""
+        self.settings_path, site = settings, self.settings_path
+        try:
+            self.make_stick("install", result)
+        finally:
+            self.settings_path = site
+        self.verdict(result, f"{case}.stick_built", result["checks"].pop("stick.built"))
+        self.verdict(result, f"{case}.no_plain_password", result["checks"].pop("stick.no_plain_password"))
+        path = self.sticks["install"]
+        self.own(self.name, up)
+        self.stick_uploaded = True
+        self.host.script("put-stick", vmid, "install", artifacts.sha256_file(path), path.stat().st_size, timeout=3600,
+                         data_path=path)
+        self.own(self.name, up)
+        if self.nvme:  # Debian's NVMe args off first: boot-stick sets the stick's with the disks, and only on none
+            self.host.script("unstick", vmid, up["lease"])
+        self.host.script("boot-stick", vmid, up["lease"], "install", *(("nvme",) if self.nvme else ()))
+        stream = self.host.console(vmid)
+        console = live_route.Console(stream.read, stream.write, clock=self.d.clock, sleep=self.d.sleep)
+        started, failure = self.d.clock(), None
+        try:
+            while self.d.proxmox.vm_status(dv.NODE, vmid).get("status") != "stopped":
+                if self.installed.port_open(self.ip):
+                    failure = f"{self.ip}:22 answered after about {int(self.d.clock() - started)} s: a disk booted"
+                    break
+                if self.d.clock() > started + INSTALL_WAIT:
+                    failure = f"VM {vmid} still running after {INSTALL_WAIT} s"
+                    break
+                self.drain(console, 5)
+        finally:
+            stream.close()
+            text = console.transcript
+            write_private(self.work / f"console-{case}.txt", without_secrets(text, self.password))
+            result["console_seen"][case] = seen_lines(text, self.password)
+        seconds = int(self.d.clock() - started)
+        result["cases"][case]["install_seconds"] = seconds
+        self.verdict(result, f"{case}.iso_found", validation.check(
+            STICK_FOUND in text, f"the console {'showed' if STICK_FOUND in text else 'did not show'} {STICK_FOUND!r}"))
+        self.verdict(result, f"{case}.powered_off", validation.check(
+            failure is None, failure or f"powered off after about {seconds} s"), stop=True)
+        self.own(self.name, up)
+        self.host.script("stop", vmid, up["lease"])
+        self.free_stick(self.name, vmid, up, "install")
+        self.drop_stick("install")
+
+    def body(self, result, name, vmid, ip, up):
+        self.result, self.name, self.ip, self.vmid_now = result, name, ip, vmid
+        self.password = base64.urlsafe_b64encode(os.urandom(24)).decode().rstrip("=")
+        self.mirror_path = self.work / "settings-validation-mirror.yaml"
+        write_private(self.mirror_path, yaml.safe_dump(validation.mirror_settings(
+            yaml.safe_load(Path(self.settings_path).read_text())), sort_keys=False))
+        if self.nvme:
+            self.nvme_fresh(vmid, up, "debian", again=False)
+        self.tools_ready(result)
+        if any("refused" not in PROTECT_CASES[c] for c in self.cases):
+            source, live = self.tools.source_iso(self.settings), self.tools.live_iso(self.settings)
+            release_dir = bootstrap.private_dir(self.work / "release")
+            self.tools.stage(["release", "--settings", self.settings_path, "--workdir", release_dir, "--source-iso",
+                              source], self.password)
+            self.made = {"stage_dir": release_dir, "input": None, "release": release_dir / "release", "live": live,
+                         "name": name}
+        for index, case in enumerate(self.cases):
+            self.protect_case(index, case, vmid, up, result)
+
+    def local_directories(self):
+        return [self.work / "release"] + [self.work / f"case-{c}" for c in self.cases]
+
+    def free_generated(self):
+        """SingleStick's removals, then the NVMe images (each tried even when another failed)."""
+        generated = super().free_generated()
+        if not self.nvme_made or self.vmid is None:
+            return generated
+        try:
+            out = self.host.script("free-nvme", self.vmid)
+            nvme = "removed" if out.strip().splitlines()[-1:] == ["done"] else f"not removed: {out[-200:]!r}"
+        except dv.Failure as error:
+            nvme = f"not removed: {error}"
+        self.generated = generated if nvme == "removed" else f"{generated}; NVMe images {nvme}"
+        return self.generated
+
+    def report(self, result):
+        """The cases first (their outcome, the tools' time), then the listings in full for the two mixed cases."""
+        lines = [f"# Storage protection, group {self.group} (#1236 increment 2)", ""]
+        tools = result.get("tools") or {}
+        if tools:
+            lines.append(f"- tools: lvm2 in {tools.get('seconds_base')} s" + (
+                f"; ZFS {tools.get('zfs_version')} built by DKMS in {tools.get('seconds_zfs')} s" if tools.get("zfs") else ""))
+        lines += ["", "| case | profile | targets | foreign metadata | outcome |", "|---|---|---|---|---|"]
+        for case in self.cases:
+            entry = result["cases"].get(case, {})
+            foreign = ", ".join(f"{k} {v}" for k, v in PROTECT_CASES[case]["foreign"].items())
+            lines.append(f"| {case} | {PROTECT_CASES[case]['profile']} | {', '.join(PROTECT_CASES[case]['targets'])} | "
+                         f"{foreign} | {entry.get('outcome', 'not shown')} |")
+        for case, why in (result.get("not_provable") or {}).items():
+            lines.append(f"| {case} | | | | not provable on this VM: {why} |")
+        lines += ["", "**Checks**", ""]
+        for name, found in result["checks"].items():
+            lines.append(f"- {'ok' if found['ok'] else 'FAILED'} `{name}`: {found['detail']}")
+        for case in self.cases:
+            slot = PROTECT_CASES[case].get("full")
+            if not slot:
+                continue
+            for when in ("before", "after"):
+                path = self.work / f"listing-{case}-{when}.txt"
+                if path.is_file():
+                    try:
+                        listing = validation.listing_of(path.read_text())
+                    except bootstrap.Refused:
+                        continue
+                    disk = listing["disks"].get(slot, {})
+                    lines += ["", f"**{case}: {slot} {when}**", "", "```", f"sfdisk --dump:\n{disk.get('sfdisk', '')}",
+                              f"blkid -p:\n{disk.get('blkid', '')}", f"zpool import (listed):\n{listing['zpool']}",
+                              f"pvs:\n{listing['pvs']}", f"vgs:\n{listing['vgs']}", "```"]
+        status = result.get("status")
+        lines += ["", f"Status: {status}; error: {result.get('error')}", f"Teardown: {result.get('teardown')}"]
+        return "\n".join(lines) + "\n"
+
+
 def ppm_pixels(data):
     match = re.match(rb"P6\s+(\d+)\s+(\d+)\s+255\s", data)
     if not match:
@@ -1991,12 +2385,14 @@ def parse(argv):
     parser.add_argument("--known-hosts", default=os.environ.get("KNOWN_HOSTS", str(Path.home() / ".ssh/known_hosts")))
     parser.add_argument("--lock-timeout", type=int, default=300)
     sub = parser.add_subparsers(dest="command", required=True)
-    for command in ("live-discovery", "install", STICK_MACHINE):
+    for command in ("live-discovery", "install", STICK_MACHINE, PROTECT_MACHINE):
         run = sub.add_parser(command)
         run.add_argument("--owner", required=True)
         run.add_argument("--ttl", default="24h")
         run.add_argument("--ssh-public-key-file", default=str(Path.home() / ".ssh/id_ed25519.pub"))
         run.add_argument("--keep-on-failure", action="store_true")
+        if command == PROTECT_MACHINE:
+            run.add_argument("--group", required=True, choices=list(PROTECT_GROUPS))
         if command == "live-discovery":
             run.add_argument("--extra-parameters", default="")
         else:
@@ -2017,12 +2413,13 @@ def execute(args, deps, host, guest, installed=None, tools=None):
     try:
         settings = bootstrap.load_settings(SETTINGS)
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        if args.command in ("install", STICK_MACHINE):
-            kind = Installation if args.command == "install" else SingleStick
+        if args.command in ("install", STICK_MACHINE, PROTECT_MACHINE):
+            kind = {"install": Installation, STICK_MACHINE: SingleStick, PROTECT_MACHINE: StorageProtection}[args.command]
+            extra = {"group": args.group} if args.command == PROTECT_MACHINE else {}
+            work = Path(args.work_dir) / (f"{args.command}-{args.group}-{stamp}" if extra else f"{args.command}-{stamp}")
             run = kind(dv.Workflow(deps, args.pve_endpoint), host, guest, installed or Installed(),
-                               tools or Tools(args.download), settings, Path(discovery.__file__).read_bytes(),
-                               Path(args.work_dir) / f"{args.command}-{stamp}", args.owner, args.ttl, key,
-                               keep_on_failure=args.keep_on_failure, lock_timeout=args.lock_timeout)
+                       tools or Tools(args.download), settings, Path(discovery.__file__).read_bytes(), work, args.owner,
+                       args.ttl, key, keep_on_failure=args.keep_on_failure, lock_timeout=args.lock_timeout, **extra)
             return run.run()
         run = LiveDiscovery(dv.Workflow(deps, args.pve_endpoint), host, guest, settings,
                             Path(discovery.__file__).read_bytes(), Path(args.work_dir) / f"{MACHINE}-{stamp}", args.owner,
