@@ -10,13 +10,13 @@ tags:
 - ansible
 - netbox
 editor: markdown
-date: '2026-12-23T00:00:00.000Z'
+date: '2026-12-31T00:00:00.000Z'
 dateCreated: '2026-12-04T00:00:00.000Z'
 ---
 
 # Disposable VM
 
-> **ID:** GUIDE-disposable-vm · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [c80356925fa9](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c80356925fa9ba1cde97b0d7ca4be5d3cecf2afd/docs/guides/disposable-vm.md) · `docs/guides/disposable-vm.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/disposable-vm.md)
+> **ID:** GUIDE-disposable-vm · **Type:** guide · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [eb5783714521](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/eb578371452140e2f28dbc664e6ac21671bd5cc1/docs/guides/disposable-vm.md) · `docs/guides/disposable-vm.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/disposable-vm.md)
 >
 > **Related:** [TASK-058 — First operational workflow: provision a disposable Linux VM from one CLI](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md) · [TASK-061 — doku-netbox v0.2.0: disposable leases and plan-file allocation checks](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-061-doku-netbox-v0-2-0-disposable-leases-and-plan-file-allocatio.md) · [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [Proxmox installation media on the shared storage `media`](/docs/guides/proxmox-installation-media)
 
@@ -81,7 +81,9 @@ and its three custom fields once and leaves a released slot's VM record alone.
 (medium only) gives the shape of the live-stick validation run (#1107 step 3, `make proxmox-install-live-discovery`:
 [the route](/docs/guides/proxmox-ve-automated-installation#the-live-stick-route-proven-on-a-vm)): UEFI, an 8 GB and a 1 GB extra
 disk; `up --machine installer` (medium only) that of the installation run (#1107 step 3, `make
-proxmox-install-validate-install`): UEFI, 4 GiB, a 32 GB installation target and a 4 GB disk that must survive. The
+proxmox-install-validate-install`): UEFI, 4 GiB, a 32 GB installation target and a 4 GB disk that must survive; `up --machine single-stick` (medium
+only) that of the single-stick run (#1236, `make proxmox-install-validate-single-stick`): the installer's disks with
+8 GiB, for the installer image held in memory. The
 plan policy refuses any other shape (firmware, EFI disk, disks, memory) for such a lease, and the standard machine is
 unchanged. The VM gets the operator's public key
 (`--ssh-public-key-file`, default `~/.ssh/id_ed25519.pub`): Ed25519 only, any other key is refused (exit 2) before
