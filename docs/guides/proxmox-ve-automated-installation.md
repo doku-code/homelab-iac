@@ -343,7 +343,8 @@ comment 5322). So is `validation-nvme-ext4`, the storage-protection NVMe cases' 
 minimum, because `validation` keeps rack-utility's 32 GB and an NVMe image of that size does not fit the validation
 host's `local` (the installer itself only needs the swap to be at most half the disk). Whatever settings file a stage
 is given, it refuses a profile on two disks that is not the validation mirror, and a profile of either name that is not
-exactly what that name makes from `validation` (`validation.check_validation_only`).
+exactly what that name makes from `validation` (`validation.check_validation_only`); an input naming either is
+refused unless its domain is `validation.invalid`, the validation machines' own.
 
 **`member` joins nothing.** A member profile installs the same standalone system as a standalone one: joining the
 cluster stays a separate, approved operation. The answer file and the first-boot script contain no cluster command
@@ -430,7 +431,7 @@ RAM minimum, removing the stick early, a real machine (the assessment's experime
 
 The storage-protection cases (#1236 increment 2, built, not run yet) use the `storage-protection` machine (two 32 GB
 targets, two 4 GB disks to keep) and two NVMe disks, which Proxmox cannot give a VM: each is a sparse raw image on
-`local` (16 GiB, the NVMe cases' target; 4 GiB, a disk to keep; 22 GiB free needed), root's only, named for the VM, attached by one fixed
+`local` (16 GiB, the NVMe cases' target; 4 GiB, a disk to keep; before the lease the run asks for both images, a stick and 2 GiB free on `local`, about 26 GiB), root's only, named for the VM, attached by one fixed
 QEMU `args` template per slot with a synthetic serial. The host scripts attach them only to a machine with those disks,
 refuse to make them when either exists or `local` has less free than both images' whole size and 2 GiB, read the
 `args` back before every start, and accept at every stop exactly one of six combinations (the stick, the stick with

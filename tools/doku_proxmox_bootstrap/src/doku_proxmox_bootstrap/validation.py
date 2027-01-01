@@ -697,8 +697,7 @@ def shared_check(seen, key, value):
 #   proves what that profile installs), an NVMe image of that size may not fit the validation host's storage, and
 #   the installer itself only needs the swap to be at most half the disk. 16 GB: the runner's 16 GiB NVMe target,
 #   with room for the root volume; never more than `validation`'s own minimum.
-MIRROR_PROFILE = "validation-mirror-zfs"
-NVME_PROFILE = "validation-nvme-ext4"
+MIRROR_PROFILE, NVME_PROFILE = deployment_input.VALIDATION_ONLY_PROFILES
 NVME_MIN_BYTES = 16000000000
 
 

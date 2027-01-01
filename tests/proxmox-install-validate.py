@@ -379,7 +379,8 @@ FAKES = {
     "qm": r"""#!/bin/bash
 echo "qm $*" >> "$STATE/log"
 case "$1" in
-  status) [ -e "$STATE/absent" ] && { echo "Configuration file 'nodes/syn/qemu-server/$2.conf' does not exist" >&2; exit 2; }
+  status) [ -e "$STATE/absent" ] && { echo "Configuration file 'nodes/pve-lab/qemu-server/$2.conf' does not exist" >&2; exit 2; }
+          [ -e "$STATE/status-answer" ] && { cat "$STATE/status-answer" >&2; exit "$(cat "$STATE/status-code")"; }
           echo "status: $(cat "$STATE/status")" ;;
   config)
     # $STATE/config-fails-at-<n>: the n-th `qm config` of the script fails (pmxcfs did not answer), the others answer.
@@ -596,9 +597,14 @@ class InstallProxmox:
     def __init__(self, world):
         self.world, self.status = world, "running"
         self.others = {}  # other VMs of the cluster: vmid -> config
+        self.local_free = 27 * 1024 ** 3  # `local` on pve-lab (the lead, 2027-01-01)
 
     def vms(self):
         return [{"vmid": vmid, "node": "pve-lab"} for vmid in self.others]
+
+    def storages(self, node):
+        assert node == "pve-lab"
+        return [{"storage": "local", "content": "iso,import", "active": 1, "avail": self.local_free}]
 
     def vm_config(self, node, vmid):
         return self.others[vmid]
@@ -2363,6 +2369,19 @@ def test_nvme_host_scripts():
             assert not [line for line in log if line.startswith("pvesm free")], log
         code, out, err, log, files = host("free-nvme", "902", local=stored, marks=("absent",))
         assert code == 0 and out.splitlines() == ["removed 1", "removed 2", "done"] and not files, (code, out, err)
+        # "Absent" is exactly the host's answer (round 2, finding 3): exit 2 and that sentence for this node, nothing else.
+        absent = "Configuration file 'nodes/pve-lab/qemu-server/902.conf' does not exist"
+        for answer, code_of in ((f"ipcc_send_rec[1] failed: Unknown error -1\n{absent}", 2), (f"{absent}\nmore", 2),
+                                (absent.replace("pve-lab", "pve-core"), 2), (absent.replace("902", "903"), 2),
+                                (absent, 1), (absent, 255), (f" {absent}", 2)):
+            code, out, err, log, files = host("free-nvme", "902", local=stored, marks=("status-answer",),
+                                              text="printf '%s' " + shlex.quote(answer) + ' > "$STATE/status-answer"; echo '
+                                              + str(code_of) + ' > "$STATE/status-code"\n' + pv.HOST_SCRIPTS["free-nvme"])
+            assert code == 2 and "neither stopped nor absent" in err and files == sorted(nvme.values()), (answer, code_of, err)
+        code, out, err, log, files = host("free-nvme", "902", local=stored, marks=("status-answer",),
+                                          text="printf '%s' " + shlex.quote(absent) + ' > "$STATE/status-answer"; echo 2 > '
+                                          '"$STATE/status-code"\n' + pv.HOST_SCRIPTS["free-nvme"])
+        assert code == 0 and not files, (code, err)
         code, out, err, log, files = host("free-nvme", "902", local=stored, marks=("config-fails-at-1",),
                                           text=pv.HOST_SCRIPTS["free-nvme"].replace('qm status "$vmid"', 'qm statusx "$vmid"'))
         assert code == 2 and "neither stopped nor absent" in err and files == sorted(nvme.values()), (code, err)
@@ -2409,6 +2428,8 @@ class ProtectWorld(World):
         self.stripe, self.hidden, self.refusal_writes, self.order_ignored = False, set(), False, False
         self.refusal_touches, self.refusal_renames = set(), False  # what changes on the disks while a stage refuses
         self.tools_fail, self.unstick_running = False, 0  # the tools' installation fails; unstick on a running VM
+        self.nvme_status_fails = False  # free-nvme refused while the VM exists (its status not read)
+        self.leftovers_interrupt = False
 
     def tick(self):
         if self.stops_at is not None and self.clock() >= self.stops_at:
@@ -2451,7 +2472,9 @@ class ProtectWorld(World):
             self.images, self.disks["nvme1"], self.disks["nvme2"] = True, "blank", "blank"
             return "made\n"
         if name == "free-nvme":
-            if status != "stopped":  # QEMU holds the images (review of comment 5378, finding 3)
+            if self.vm_present and self.nvme_status_fails:  # qm status answered something else than stopped or absent
+                raise dv.Failure(dv.EXIT_ERROR, f"refused: VM {args[0]} is neither stopped nor absent: ipcc_send_rec failed")
+            if self.vm_present and status != "stopped":  # QEMU holds the images (review of comment 5378, finding 3)
                 raise dv.Failure(dv.EXIT_ERROR, f"refused: VM {args[0]} is neither stopped nor absent: status: {status}")
             had, self.images = self.images, False
             return ("removed 1\nremoved 2\n" if had else "") + "done\n"
@@ -2488,6 +2511,8 @@ class ProtectWorld(World):
             return ("removed install\n" if removed else "") + "done\n"
         if name == "stick-leftovers":
             self.leftovers_read += 1
+            if self.leftovers_interrupt and (self.run_object.work / "listing-ambiguous-after.txt").exists():
+                raise KeyboardInterrupt  # a second Ctrl-C while the failed teardown is recorded
             if self.images:  # what the real check lists of this VM's images
                 return "".join(f"image doku-validation-902-nvme-{n}.img\n" for n in (1, 2)) + (self.leftover and self.leftover + "\n")
             return (self.leftover or "none") + "\n"
@@ -2986,6 +3011,57 @@ def test_the_storage_protection_runs():
         code, result = protection(w, "mirror")
         assert code == 0, result.get("error")
         pv.dv.Lock(w.d.state_dir / ".storage-protection.lock", w.d, "test").acquire(0).release()  # let go at the end
+
+    # Round 2, finding 1: a group with NVMe disks needs the images, a stick and 2 GiB free on `local` before the lease.
+    with install_world(ProtectWorld) as w:
+        run_need = sum(pv.NVME_SLOTS.values()) + pv.UPLOAD_MARGIN
+        w.proxmox.local_free = run_need  # the images and the margin, not the stick
+        code, result = protection(w, "nvme")
+        assert code == dv.EXIT_GUARD and "local on pve-lab has 22.0 GiB free; the NVMe images, a stick and 2 GiB need" in \
+            result["error"] and not w.events, result.get("error")
+    for free in (None, "27"):
+        with install_world(ProtectWorld) as w:
+            w.proxmox.local_free = free
+            code, result = protection(w, "nvme")
+            assert code == dv.EXIT_GUARD and "the free space of local on pve-lab was not read" in result["error"], result
+            assert not w.events
+    with install_world(ProtectWorld) as w:  # a group without NVMe disks does not ask
+        w.proxmox.local_free = None
+        code, result = protection(w, "mirror")
+        assert code == 0, result.get("error")
+
+    # Round 2, finding 2: free-nvme refused at the teardown (the VM's status not read) is tried again once the VM is
+    # destroyed, before the leftovers are read; the teardown then ends clean.
+    with install_world(ProtectWorld) as w:
+        original = w.ownership
+
+        def ownership(name, owner):
+            if (w.run_object.work / "listing-ambiguous-after.txt").exists():
+                w.nvme_status_fails = True
+            return original(name, owner)
+        w.ownership = ownership
+        code, result = protection(w, "nvme")
+        assert code == 0 and result["teardown"]["status"] == "ok" and result["teardown"]["generated"] == "removed", result["teardown"]
+        assert [x[0] for x in w.scripts][-3:] == ["free-nvme", "free-nvme", "stick-leftovers"], w.scripts[-4:]
+        assert [e[0] for e in w.events][-1] == "down" and not w.images
+
+    # Round 2, finding 4: a second Ctrl-C while a failed teardown reads the leftovers is recorded, the result written.
+    with install_world(ProtectWorld) as w:
+        original = w.ownership
+
+        def ownership(name, owner):
+            if (w.run_object.work / "listing-ambiguous-after.txt").exists():
+                raise OSError("connection reset")
+            return original(name, owner)
+        w.ownership, w.leftovers_interrupt = ownership, True
+        code, result = protection(w, "nvme")
+        assert result["teardown"]["status"] == "failed" and result["teardown"]["stick_leftovers"] == "not read: interrupted", \
+            result["teardown"]
+        assert (Path(result["artifacts"]) / "result.json").is_file() and "leftovers on pve-lab: not read: interrupted" in \
+            result["leftovers"], result["leftovers"]
+
+    # Round 2, finding 5: the run's domain is the one the validation-only profiles are tied to.
+    assert pv.DOMAIN == pv.inputs.VALIDATION_DOMAIN
 
 
 def test_storage_protection_entry_and_target():

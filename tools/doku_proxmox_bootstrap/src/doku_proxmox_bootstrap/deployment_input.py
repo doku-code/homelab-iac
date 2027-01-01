@@ -179,6 +179,13 @@ def meaning(document, profile):
     return errors
 
 
+# The storage-protection runs' own profiles (validation.MIRROR_PROFILE, validation.NVME_PROFILE) are for a validation
+# machine only: refused for an input whose domain is not the validation runs' reserved one (the review of #1236
+# increment 2, round 2, finding 5).
+VALIDATION_ONLY_PROFILES = ("validation-mirror-zfs", "validation-nvme-ext4")
+VALIDATION_DOMAIN = "validation.invalid"
+
+
 def check(document, profiles, release):
     """The input if it may be planned; Refused with every reason otherwise. profiles: the site's, by name (checked by
     profile.check); release: the ISO release the site pins."""
@@ -187,6 +194,9 @@ def check(document, profiles, release):
         raise Refused("deployment input refused:\n  " + "\n  ".join(errors))
     if document["profile"] not in profiles:
         raise Refused(f"deployment input refused: unknown profile {document['profile']!r} (known: {sorted(profiles)})")
+    if document["profile"] in VALIDATION_ONLY_PROFILES and document["host"]["domain"] != VALIDATION_DOMAIN:
+        raise Refused(f"deployment input refused: {document['profile']} is a validation profile, for a machine of the "
+                      f"domain {VALIDATION_DOMAIN} only")
     if document["os"]["release"] != release:
         raise Refused(f"deployment input refused: it asks for Proxmox VE {document['os']['release']}, the pinned ISO "
                       f"is {release}")

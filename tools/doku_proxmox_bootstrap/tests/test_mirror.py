@@ -114,6 +114,27 @@ class ValidationProfile(unittest.TestCase):
         self.assertIn("made from the profile `validation`", str(caught.exception))
 
 
+    def test_the_validation_profiles_are_for_the_validation_domain_only(self):
+        """Round 2 of the review, finding 5: an input naming a validation-only profile is refused unless its domain is
+        the validation runs' reserved one."""
+        self.assertEqual((validation.MIRROR_PROFILE, validation.NVME_PROFILE), deployment_input.VALIDATION_ONLY_PROFILES)
+        profiles = {**PROFILES, validation.MIRROR_PROFILE: MIRROR}
+        for domain, refused in (("example.test", True), ("validation.invalid.example", True), ("invalid", True),
+                                (deployment_input.VALIDATION_DOMAIN, False)):
+            document = mirror_input()
+            document["profile"], document["host"]["domain"] = validation.MIRROR_PROFILE, domain
+            document["host"]["mailto"] = f"root@{domain}"
+            if refused:
+                with self.assertRaises(Refused) as caught:
+                    deployment_input.check(document, profiles, SETTINGS["iso"]["release"])
+                self.assertIn(f"{validation.MIRROR_PROFILE} is a validation profile", str(caught.exception))
+            else:
+                deployment_input.check(document, profiles, SETTINGS["iso"]["release"])
+        document = mirror_input()  # a site profile of another name: no domain asked
+        self.assertNotEqual(document["host"]["domain"], deployment_input.VALIDATION_DOMAIN)
+        check(document)
+
+
 class Filters(unittest.TestCase):
     def test_two_keys_and_filter_match_any(self):
         document = check(mirror_input())

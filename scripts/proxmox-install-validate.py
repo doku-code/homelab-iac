@@ -543,10 +543,10 @@ vmid="$1"
 code=0; status="$(qm status "$vmid" 2>&1)" || code=$?
 case "$code:$status" in
   "0:status: stopped") ;;
-  [1-9]*"Configuration file '"*"/qemu-server/$vmid.conf' does not exist"*) ;;
+  "2:Configuration file 'nodes/NODE/qemu-server/$vmid.conf' does not exist") ;;
   *) echo "refused: VM $vmid is neither stopped nor absent: $status" >&2; exit 2 ;;
 esac
-""" + NVME_PATH + r"""failed=0
+""".replace("NODE", dv.NODE) + NVME_PATH + r"""failed=0
 for n in 1 2; do
   path="$(nvme_path "$n")"
   if [ -e "$path" ] || [ -L "$path" ]; then
@@ -1953,7 +1953,13 @@ class SingleStick(Installation):
     def state(self):
         """A teardown that stopped at the ownership check reads the leftovers again (review of comment 5378, finding
         2): what before_up read says nothing of what this run put there."""
-        return {**super().state(), "stick_leftovers": self.read_leftovers()}
+        state = super().state()
+        try:  # as guarded(): a second Ctrl-C or SIGTERM here is recorded, never lost (round 2, finding 4)
+            state["stick_leftovers"] = self.read_leftovers()
+        except (Exception, KeyboardInterrupt) as error:
+            self.leftovers_seen = state["stick_leftovers"] = (
+                "not read: interrupted" if isinstance(error, KeyboardInterrupt) else f"not read: {type(error).__name__}: {error}")
+        return state
 
     def read_leftovers(self):
         try:
@@ -2065,7 +2071,7 @@ class StorageProtection(SingleStick):
         self.zfs = any(set(PROTECT_CASES[c]["foreign"].values()) & {"rpool", "dokuforeign"} or
                        (PROTECT_CASES[c]["profile"] == MIRROR and "refused" not in PROTECT_CASES[c]) for c in self.cases)
         self.slots = [s for s in PROTECT_BYTES if self.nvme or not s.startswith("nvme")]
-        self.nvme_made = False
+        self.nvme_made, self.nvme_state, self.stick_state = False, None, None
         self.protection_path = None
         self.names = {}  # case -> the kernel name of its first target in its observation
 
@@ -2371,6 +2377,29 @@ class StorageProtection(SingleStick):
         if others:
             raise Failure(dv.EXIT_GUARD, f"another storage-protection machine exists (VM {', '.join(map(str, others))}): "
                                          "one at a time; refused before anything is leased")
+        if self.nvme:  # make-nvme and put-stick ask for this later, after the lease (round 2, finding 1)
+            need = sum(NVME_SLOTS.values()) + self.space_needed()["stick"] + UPLOAD_MARGIN
+            local = next((x for x in proxmox.storages(dv.NODE) if x.get("storage") == "local"), None)
+            avail = local.get("avail") if local and local.get("active") else None
+            if not isinstance(avail, int) or isinstance(avail, bool):
+                raise Failure(dv.EXIT_GUARD, f"the free space of local on {dv.NODE} was not read; refused before anything "
+                                             "is leased")
+            if avail < need:
+                raise Failure(dv.EXIT_GUARD, f"local on {dv.NODE} has {avail / GIB:.1f} GiB free; the NVMe images, a stick "
+                                             f"and 2 GiB need {need / GIB:.1f} GiB: refused before anything is leased")
+
+    def after_down(self, code, outcome):
+        """After a destroy, the NVMe images a running VM kept are removed now that it is absent, before the leftovers
+        are read (round 2, finding 2)."""
+        if code == dv.EXIT_OK and self.nvme_made and self.nvme_state != "removed" and self.vmid is not None:
+            try:
+                out = self.host.script("free-nvme", self.vmid)
+                if out.strip().splitlines()[-1:] == ["done"]:
+                    self.nvme_state, self.generated = "removed", self.stick_state
+                    outcome["generated"] = self.generated
+            except dv.Failure:
+                pass  # still named in the leftovers read next
+        return super().after_down(code, outcome)
 
     def kept(self):
         kept = super().kept()
@@ -2391,7 +2420,7 @@ class StorageProtection(SingleStick):
 
     def free_generated(self):
         """SingleStick's removals, then the NVMe images (each tried even when another failed)."""
-        generated = super().free_generated()
+        generated = self.stick_state = super().free_generated()
         if not self.nvme_made or self.vmid is None:
             return generated
         try:
@@ -2399,6 +2428,7 @@ class StorageProtection(SingleStick):
             nvme = "removed" if out.strip().splitlines()[-1:] == ["done"] else f"not removed: {out[-200:]!r}"
         except dv.Failure as error:
             nvme = f"not removed: {error}"
+        self.nvme_state = nvme
         self.generated = generated if nvme == "removed" else f"{generated}; NVMe images {nvme}"
         return self.generated
 
