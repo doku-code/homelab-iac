@@ -350,7 +350,9 @@ class Trees(unittest.TestCase):
         self.assertIn(" findiso=/live.iso " + " ".join(stick.MEDIA_PARAMETERS) + " console=", line)
         self.assertIn("console=ttyS0,115200", line)
         self.assertIn(f"systemd.run=/run/live/findiso/{stick.MEDIA_DIR}/launch", line)
-        self.assertEqual(text.replace(" " + " ".join(stick.MEDIA_PARAMETERS), ""), stick.menu(site["live"], serial=True))
+        plain = text.replace(" " + " ".join(stick.MEDIA_PARAMETERS), "").replace(
+            "  probe --part-uuid --set=doku_partuuid ($doku_disk,gpt3)\n", "")
+        self.assertEqual(plain, stick.menu(site["live"], serial=True))
 
     def test_the_recipe_owns_the_trees_by_root(self):
         site = settings()

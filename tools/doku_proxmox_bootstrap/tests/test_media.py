@@ -33,12 +33,37 @@ CONFIRM = ["4", curses.KEY_DOWN, " ", "7", *"syn-pve-01", "\r", "h", app.ESC, "q
 LATER = NOW + datetime.timedelta(minutes=10)
 
 
+PARTUUID = "0a0a0a0a-0000-4000-8000-00000000000{}"
+
+
+def stick_devices(disk="/dev/sdb", labels=None, uuids=None, tran="usb", rm=True):
+    """lsblk's flat listing of one stick: the disk and its five partitions, each with its own UUIDs."""
+    labels = dict(media.LABELS) if labels is None else labels
+    listing = [{"name": disk, "type": "disk", "pkname": None, "partn": None, "label": None, "uuid": None,
+                "partuuid": None, "tran": tran, "rm": rm}]
+    for n, label in labels.items():
+        listing.append({"name": f"{disk}{n}", "type": "part", "pkname": disk, "partn": n, "label": label,
+                        "uuid": (uuids or {}).get(n, f"SYN{n}-{disk[-1].upper()}"), "partuuid": PARTUUID.format(n)
+                        if disk == "/dev/sdb" else PARTUUID.format(n).replace("0a0a", "0b0b"), "tran": None, "rm": rm})
+    return listing
+
+
+def internal_disk(disk="/dev/sda", label="", uuid="SYN-ROOT", partuuid=None):
+    return [{"name": disk, "type": "disk", "pkname": None, "partn": None, "label": None, "uuid": None, "partuuid": None,
+             "tran": "sata", "rm": False},
+            {"name": f"{disk}1", "type": "part", "pkname": disk, "partn": 1, "label": label, "uuid": uuid,
+             "partuuid": partuuid or "0c0c0c0c-0000-4000-8000-000000000001", "tran": None, "rm": False}]
+
+
 class FakeHost:
-    """The live system's commands: the stick sdb, its partitions and their mounts, the collector, the power."""
+    """The live system's commands: the stick sdb (removable USB) beside an internal disk, the mounts, the collector,
+    the power."""
 
     def __init__(self, root):
         self.root, self.seen, self.events, self.mounted = root, copy.deepcopy(SEEN), [], []
-        self.source, self.labels = "/dev/sdb3", dict(media.LABELS)
+        self.source = "/dev/sdb3"
+        self.listing = stick_devices() + internal_disk()
+        self.command_line = f"BOOT_IMAGE=/live/vmlinuz boot=live findiso=/live.iso doku.partuuid={PARTUUID.format(3)}"
         self.properties = {"ID_SERIAL": STICK}
         self.collections = 0
 
@@ -46,12 +71,11 @@ class FakeHost:
         assert path == media.FINDISO
         return self.source
 
-    def disk_of(self, partition):
-        return "/dev/sdb"
+    def cmdline(self):
+        return self.command_line
 
-    def partitions(self, disk):
-        assert disk == "/dev/sdb"
-        return {n: (f"/dev/sdb{n}", label) for n, label in self.labels.items()}
+    def devices(self):
+        return copy.deepcopy(self.listing)
 
     def udev(self, disk):
         return dict(self.properties)
@@ -130,18 +154,56 @@ class Identify(Stick):
         self.assertTrue(media.OPTIONS["vfat"].startswith("nosuid,nodev,noexec,"))
 
     def test_anything_else_is_refused_before_a_mount(self):
-        for change, words in ((lambda h: h.labels.update({5: "OTHER"}), "is not a provisioning stick"),
-                              (lambda h: h.labels.pop(2), "is not a provisioning stick"),
+        other_labels = {**media.LABELS, 5: "OTHER"}
+        fewer = {n: l for n, l in media.LABELS.items() if n != 2}
+        old_copy = stick_devices("/dev/sdc")  # an old stick image on another disk: the same labels
+        same_uuid = internal_disk(uuid="SYN5-B")  # an internal disk with the stick's PROVDATA UUID, no label
+        same_partuuid = internal_disk(partuuid=PARTUUID.format(3))
+        for change, words in ((lambda h: setattr(h, "listing", stick_devices(labels=other_labels)), "is not a provisioning stick"),
+                              (lambda h: setattr(h, "listing", stick_devices(labels=fewer)), "is not a provisioning stick"),
                               (lambda h: setattr(h, "source", "/dev/sdb2"), "not on the stick's PROVLIVE"),
                               (lambda h: setattr(h, "source", ""), "is not known"),
                               (lambda h: setattr(h, "source", "/dev/sdb3 x"), "is not known"),
-                              (lambda h: setattr(h, "properties", {"ID_PATH": "pci-0"}), "cannot be named")):
+                              (lambda h: setattr(h, "source", "/dev/sdz3"), "the disk of /dev/sdz3 is not known"),
+                              (lambda h: setattr(h, "properties", {"ID_PATH": "pci-0"}), "cannot be named"),
+                              (lambda h: setattr(h, "command_line", "boot=live"), "names no doku.partuuid="),
+                              (lambda h: setattr(h, "command_line", "doku.partuuid="), "names no doku.partuuid="),
+                              (lambda h: setattr(h, "command_line", "doku.partuuid=" + PARTUUID.format(4)),
+                               "is not the partition GRUB started from"),
+                              (lambda h: setattr(h, "listing", stick_devices(tran="sata")), "is not a removable USB disk"),
+                              (lambda h: setattr(h, "listing", stick_devices(rm=False)), "is not a removable USB disk"),
+                              (lambda h: setattr(h, "listing", stick_devices() + old_copy), "/dev/sdc1, /dev/sdc2, /dev/sdc3, /dev/sdc4, /dev/sdc5 carry"),
+                              (lambda h: setattr(h, "listing", stick_devices() + same_uuid), "/dev/sda1 carry the stick's"),
+                              (lambda h: setattr(h, "listing", stick_devices() + same_partuuid),
+                               "/dev/sda1 carry the stick's"),
+                              (lambda h: setattr(h, "listing", stick_devices() + internal_disk(label="PVEREL")),
+                               "/dev/sda1 carry the stick's")):
             host = FakeHost(self.root)
             change(host)
             with self.assertRaises(Refused) as caught:
                 media.main(host=host, clock=lambda: NOW, loop=driven(["q"]), say=lambda _: None, mounts=self.root)
             self.assertIn(words, str(caught.exception))
             self.assertEqual(host.mounted, [], words)
+
+    def test_the_stick_on_the_other_disk_name(self):
+        """The stick enumerated as sdc, a copy-free internal sdb: found by what GRUB passed, not by its name."""
+        self.host.listing = stick_devices("/dev/sdc") + internal_disk("/dev/sdb")
+        self.host.source = "/dev/sdc3"
+        self.host.command_line = "doku.partuuid=" + PARTUUID.format(3).replace("0a0a", "0b0b").upper()
+        self.assertEqual(media.identify(self.host, self.root).disk, "/dev/sdc")
+        self.assertEqual(media.removable_usb({"tran": "usb", "rm": "1"}), True)
+        self.assertEqual(media.removable_usb({"tran": "usb", "rm": "0"}), False)
+
+    def test_the_menu_tells_live_boot_and_the_flow(self):
+        text = stick.menu(SETTINGS["live"], serial=True, media=True)
+        lines = text.splitlines()
+        probe = lines.index("  probe --part-uuid --set=doku_partuuid ($doku_disk,gpt3)")
+        (linux,) = [i for i, l in enumerate(lines) if l.startswith("  linux (loop)")]
+        self.assertEqual((lines[probe - 1], probe < linux), ("  set root=($doku_disk,gpt3)", True))
+        self.assertIn(" live-media=removable-usb ", lines[linux])
+        self.assertIn(" doku.partuuid=$doku_partuuid", lines[linux])
+        self.assertEqual(media.started_from("x doku.partuuid=$doku_partuuid"), None, "an unexpanded variable names none")
+        self.assertNotIn("probe", stick.menu(SETTINGS["live"], serial=True))
 
     def test_the_package_imports_without_pyyaml(self):
         """The live image has no PyYAML: the flow never imports it."""

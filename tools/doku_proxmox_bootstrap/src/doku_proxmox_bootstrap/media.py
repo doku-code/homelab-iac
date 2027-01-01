@@ -9,8 +9,11 @@ can write both.
 
 At every boot, in this order:
 
-1. The stick: the disk of the partition live-boot's findiso mounted, which must be its PROVLIVE, and that disk's
-   partitions by number with exactly stick.PARTITIONS' labels; no other disk is probed or mounted. PROVBOOT and
+1. The stick (review 1, finding 1): the disk of the partition live-boot's findiso mounted, which must be its PROVLIVE
+   and the partition GRUB started from (doku.partuuid= on the command line), that disk removable USB (live-boot's
+   live-media=removable-usb examined no other), its partitions by number with exactly stick.PARTITIONS' labels, and no
+   other disk carrying one of those labels or the same file-system or partition UUIDs (a copy of a stick image on an
+   internal disk or a second stick). All read from one listing before any mount; no other disk is mounted. PROVBOOT and
    PROXMOX-AIS (FAT) and PROVDATA (ext4) are mounted nosuid,nodev,noexec under /run/doku.
 2. Housekeeping: an answer file on PROXMOX-AIS is removed, and a one-time flag found still set is cleared. At a live
    boot neither is in force (the menu clears the flag before it starts the installer), so a second boot after a
@@ -52,6 +55,9 @@ BOOT, LIVE, ANSWER, DATA = 1, 3, 4, 5
 FS = {BOOT: "vfat", ANSWER: "vfat", DATA: "ext4"}
 OPTIONS = {"vfat": "nosuid,nodev,noexec,umask=077", "ext4": "nosuid,nodev,noexec"}
 GRUBENV = ("EFI", "debian", "grubenv")
+DEVICE_COLUMNS = "NAME,TYPE,PKNAME,PARTN,LABEL,UUID,PARTUUID,TRAN,RM"
+DEVICE_KEYS = tuple(c.lower() for c in DEVICE_COLUMNS.split(","))
+PARTUUID = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
 ANSWER_FILE = "answer.toml"
 SETTINGS_FILE = "settings.json"
 BUNDLE_FILES = ("input.json", "envelope.json", SETTINGS_FILE)
@@ -79,17 +85,22 @@ class Host:
     def source_of(self, path):
         return self.run(["findmnt", "-n", "-o", "SOURCE", "--mountpoint", str(path)]).strip()
 
-    def disk_of(self, partition):
-        return "/dev/" + self.run(["lsblk", "-n", "-d", "-o", "PKNAME", partition]).strip()
+    def cmdline(self):
+        return read_file(Path("/proc/cmdline"), 65536).decode("ascii", "replace")
 
-    def partitions(self, disk):
-        """{number: (device, label)} of the disk's partitions, as lsblk reads them (labels escaped as \\xNN)."""
-        found = {}
-        for line in self.run(["lsblk", "-n", "-r", "-p", "-o", "NAME,TYPE,PARTN,LABEL", disk]).splitlines():
-            fields = line.split(" ")
-            if len(fields) >= 3 and fields[1] == "part" and fields[2].isdigit():
-                found[int(fields[2])] = (fields[0], fields[3] if len(fields) > 3 else "")
-        return found
+    def devices(self):
+        """Every block device of this system, flat: {name, type, pkname, partn, label, uuid, partuuid, tran, rm}."""
+        try:
+            tree = json.loads(self.run(["lsblk", "-J", "-p", "-o", DEVICE_COLUMNS]))["blockdevices"]
+        except (ValueError, KeyError, TypeError):
+            raise Refused("lsblk's listing is not the JSON expected") from None
+        flat, stack = [], list(tree)
+        while stack:
+            device = stack.pop()
+            if isinstance(device, dict):
+                stack += device.get("children") or []
+                flat.append({k: device.get(k) for k in DEVICE_KEYS})
+        return flat
 
     def udev(self, disk):
         lines = self.run(["udevadm", "info", "--query=property", f"--name={disk}"]).splitlines()
@@ -128,23 +139,55 @@ class Stick:
         return {BOOT: self.boot, ANSWER: self.answer, DATA: self.data}[number]
 
 
+def started_from(cmdline):
+    """The PROVLIVE partition UUID GRUB passed (doku.partuuid=), or None."""
+    values = [w.split("=", 1)[1] for w in cmdline.split() if w.startswith("doku.partuuid=")]
+    return values[-1].lower() if values and PARTUUID.fullmatch(values[-1]) else None
+
+
+def removable_usb(device):
+    """live-boot's removable USB disk: on USB, and removable (lsblk gives RM as a boolean or as 0/1)."""
+    return device.get("tran") == "usb" and device.get("rm") in (True, 1, "1")
+
+
 def identify(host, mounts=MOUNTS):
-    """The stick: the disk holding the partition findiso mounted, that partition its PROVLIVE, the labels exact."""
+    """The stick (the module's text, point 1), or Refused before any mount."""
     live = host.source_of(FINDISO)
     if not re.fullmatch(r"/dev/[A-Za-z0-9/_-]+", live or ""):
         raise Refused(f"the partition of the live image is not known ({live!r}): the stick is not identified")
-    disk = host.disk_of(live)
-    parts = host.partitions(disk)
-    labels = {number: label for number, (_, label) in parts.items()}
+    wanted = started_from(host.cmdline())
+    if wanted is None:
+        raise Refused("the command line names no doku.partuuid=: the partition GRUB started from is not known")
+    devices = host.devices()
+    by_name = {d.get("name"): d for d in devices}
+    disk = (by_name.get(live) or {}).get("pkname")
+    if not disk or (by_name.get(disk) or {}).get("type") != "disk":
+        raise Refused(f"the disk of {live} is not known: the stick is not identified")
+    parts = {int(d["partn"]): d for d in devices if d.get("pkname") == disk and d.get("type") == "part"
+             and str(d.get("partn") or "").isdigit()}
+    labels = {number: d.get("label") or "" for number, d in parts.items()}
     if labels != LABELS:
         raise Refused(f"{disk} is not a provisioning stick: its partitions are {labels}, not {LABELS}")
-    if parts[LIVE][0] != live:
-        raise Refused(f"the live image was found on {live}, not on the stick's PROVLIVE {parts[LIVE][0]}")
+    if parts[LIVE].get("name") != live:
+        raise Refused(f"the live image was found on {live}, not on the stick's PROVLIVE {parts[LIVE].get('name')}")
+    if (parts[LIVE].get("partuuid") or "").lower() != wanted:
+        raise Refused(f"{live} is not the partition GRUB started from (doku.partuuid={wanted}): another disk holds a "
+                      "copy of the stick")
+    if not removable_usb(by_name[disk]):
+        raise Refused(f"{disk} is not a removable USB disk: the stick must be one (live-media=removable-usb)")
+    mine = {str(v).lower() for d in parts.values() for v in (d.get("uuid"), d.get("partuuid")) if v}
+    clash = sorted(d.get("name") or "?" for d in devices
+                   if d.get("name") != disk and d.get("pkname") != disk
+                   and ((d.get("label") or "") in LABELS.values()
+                        or mine & {str(v).lower() for v in (d.get("uuid"), d.get("partuuid")) if v}))
+    if clash:
+        raise Refused(f"{', '.join(clash)} carry the stick's labels or identities: a copy of a stick is attached; "
+                      "nothing is mounted (detach it, or every disk but the stick)")
     properties = host.udev(disk)
     value = next((properties[k] for k in observation.FILTER_KEYS if properties.get(k)), None)
     if value is None:
         raise Refused(f"{disk} has none of {', '.join(observation.FILTER_KEYS)}: the stick cannot be named")
-    return Stick(disk, {number: device for number, (device, _) in parts.items()}, value, mounts)
+    return Stick(disk, {number: d["name"] for number, d in parts.items()}, value, mounts)
 
 
 def mount(host, found):

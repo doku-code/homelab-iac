@@ -64,8 +64,12 @@ FIRST_MIB = 1  # the GPT before the first partition, and its backup after the la
 # The single-media stick (#1236 increment 3; the lead's decisions, comment 5488): the live system boots into the
 # launcher on PROVLIVE (media.py) instead of its default target; PROVDATA carries the stick's settings, its marker and
 # the bundles, one directory per named machine.
-MEDIA_PARAMETERS = ("systemd.run=/run/live/findiso/doku/launch", "systemd.run_success_action=none",
-                    "systemd.run_failure_action=none")
+# live-media=removable-usb: live-boot examines removable USB disks only, never falls back to the others (so it never
+# mounts, or replays the journal of, a target machine's own partitions; the lead's reading of live-boot, comment 5499);
+# a medium that is not removable USB does not start. doku.partuuid=: the PROVLIVE partition GRUB started from, compared
+# by media.identify (review 1, finding 1).
+MEDIA_PARAMETERS = ("live-media=removable-usb", "systemd.run=/run/live/findiso/doku/launch",
+                    "systemd.run_success_action=none", "systemd.run_failure_action=none", "doku.partuuid=$doku_partuuid")
 MEDIA_DIR = "doku"  # on PROVLIVE, beside the live image: launch, SHA256SUMS, pkg/doku_proxmox_bootstrap
 STICK_CONTRACT = "doku.provisioning-stick/1"  # PROVDATA/stick.json: what first boot looks for before it writes
 BUNDLE_FILES = ("input.json", "envelope.json", "settings.json")
@@ -156,6 +160,7 @@ def menu(live, serial=False, media=False):
              "fi",
              "menuentry 'Discovery (Debian live)' --id discovery {",
              "  set root=($doku_disk,gpt3)",
+             *(["  probe --part-uuid --set=doku_partuuid ($doku_disk,gpt3)"] if media else []),
              f"  loopback loop /{LIVE_FILE}",
              f"  linux (loop){live['kernel']} {parameters(words, serial)}",
              f"  initrd (loop){live['initrd']}",
