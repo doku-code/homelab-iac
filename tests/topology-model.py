@@ -322,7 +322,7 @@ def command():
             raise AssertionError(wrong)
     makefile = (ROOT / "Makefile").read_text()
     recipe = makefile.split("\nnetbox-autosync:\n", 1)[1].split("\n\n", 1)[0].splitlines()
-    assert recipe[-2].endswith("$(NETBOX_SYNC) apply"), recipe
+    assert recipe[-2].endswith("$(NETBOX_SYNC) sync"), recipe
     assert recipe[-1].strip().startswith("@$(VENV)/bin/python scripts/topology-model.py push ||"), "after the sync, its status ignored"
     assert "\ntopology-model-print:\n\t$(VENV)/bin/python scripts/topology-model.py print" in makefile
     unit = (ROOT / "services/netbox/autosync/netbox-autosync.service").read_text()

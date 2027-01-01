@@ -316,7 +316,7 @@ when it is acted on:
 | Add a workstation tool | the role `ansible/roles/agent_compute` ([toolchain inventory](guides/agent-compute.md#toolchain-inventory)), then re-apply |
 | Read a node | `ssh root@192.168.0.1x` (IPs only) |
 | Inventory: snapshot Proxmox (read-only) | `scripts/secrets.py run /pve-management -- make netbox-discover NETBOX_SOURCE=doku-lab`; `scripts/secrets.py run / -- make netbox-discover NETBOX_SOURCE=legacy` |
-| Inventory: show, then write the difference | `scripts/secrets.py run /netbox -- make netbox-plan`, then `… make netbox-apply NETBOX_APPLY_APPROVED=yes` |
+| Inventory: show, then write the difference | `scripts/secrets.py run /netbox -- make netbox-plan` (saves the plan, prints its digest), then `… make netbox-apply NETBOX_APPLY_APPROVED=yes NETBOX_PLAN_DIGEST=sha256:…` |
 | Ansible inventory from NetBox | `scripts/secrets.py run /netbox -- make netbox-inventory` |
 
 ## Appearance (Charcoal Titanium, prepared 2026-11-27)

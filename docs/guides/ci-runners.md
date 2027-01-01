@@ -170,7 +170,7 @@ minutes.
    trusted label (ADR-025).
 2. **NetBox**: reserve VMID 304 and `192.168.0.34/24` for `ci-runner-02` (role CI runner). After the merge,
    `scripts/secrets.py run /netbox -- make netbox-plan` lists the range 192.168.0.33–.34 and root `ci-runner-pool`
-   as additions and nothing else; then `make netbox-apply NETBOX_APPLY_APPROVED=yes`.
+   as additions and nothing else; then `make netbox-apply NETBOX_APPLY_APPROVED=yes NETBOX_PLAN_DIGEST=<the digest it printed>`.
 3. **Registrations** (as in TASK-049: create, pipe UUID and token into Phase, never print). Name each runner record
    `<host>/<scope>`:
 

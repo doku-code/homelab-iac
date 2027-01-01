@@ -196,8 +196,18 @@ def make_guards():
         assert refused.returncode != 0 and "Approve" in refused.stderr + refused.stdout or "approve" in refused.stderr, target
     # The unattended write: reads the cluster, then the same reconciliation as netbox-apply; never the prune.
     autosync = re.search(r"^netbox-autosync:.*?(?=^\S)", make, re.M | re.S).group(0)
-    assert "discover doku-lab" in autosync and "$(NETBOX_SYNC) apply" in autosync and "prune" not in autosync
-    assert autosync.index("discover-hardware") < autosync.index("$(NETBOX_SYNC) apply"), "the hosts' hardware and switch ports too"
+    assert "discover doku-lab" in autosync and "$(NETBOX_SYNC) sync" in autosync and "prune" not in autosync
+    assert autosync.index("discover-hardware") < autosync.index("$(NETBOX_SYNC) sync"), "the hosts' hardware and switch ports too"
+    assert " apply" not in autosync, "the timer never applies a saved plan: that is the reviewed path"
+    # The reviewed path (ADR-034, #1104): netbox-plan saves the plan, netbox-apply is given its digest.
+    plan_recipe = re.search(r"^netbox-plan:.*?(?=^\S)", make, re.M | re.S).group(0)
+    apply_recipe = re.search(r"^netbox-apply:.*?(?=^\S)", make, re.M | re.S).group(0)
+    assert '$(NETBOX_SYNC) plan --output "$(NETBOX_PLAN)"' in plan_recipe
+    assert '$(NETBOX_SYNC) apply --plan "$(NETBOX_PLAN)" --digest "$(NETBOX_PLAN_DIGEST)"' in apply_recipe
+    for digest in ("", "sha256:abc", "0" * 64):
+        refused = subprocess.run(["make", "-C", str(ROOT), "netbox-apply", "NETBOX_APPLY_APPROVED=yes", f"NETBOX_PLAN_DIGEST={digest}"],
+                                 capture_output=True, text=True)
+        assert refused.returncode != 0 and "Give the digest" in refused.stderr, (digest, refused.stderr)
     unit = (DIR / "autosync/netbox-autosync.service").read_text()
     assert "make --no-print-directory netbox-autosync NETBOX_AUTOSYNC_APPROVED=yes" in unit and "prune" not in unit
     assert not re.search(r"(?i)(token|password)\s*=", unit), "credentials come from the secret store at run time"
@@ -698,6 +708,29 @@ def core_snapshot(offline=False, unknown=(), gone=(), memory_310=4096):
                          "guests": sorted((g for g in guests if g["vmid"] not in gone), key=lambda g: g["vmid"])}}
 
 
+def lifecycle_serial():
+    """#1104, comment 4914: the serial a host reports is added to its planned create only through the package's
+    lifecycle check. A device under the lifecycle (`lifecycle: true`) is created without it, the review says so, and
+    its parts are left to the lifecycle; without the mark the serial is written as before (TASK-053)."""
+    seed = yaml.safe_load((DIR / "inventory.yaml").read_text())
+    seed["cables"] = []
+
+    def create(inventory):
+        plan = sync.reconcile(inventory, MACHINES, {"doku-lab": snapshots()["doku-lab"]}, FakeNetBox(), False, facts())
+        op = next(op for op in plan.plan.operations if op.action == "create" and op.path == "dcim/devices" and op.body.get("name") == "pve-core")
+        return op, plan
+
+    op, plan = create(copy.deepcopy(seed))
+    assert op.body.get("serial") == SERIAL, "without the mark the reported serial is written (unchanged)"
+    assert any(o.path == "dcim/inventory-items" for o in plan.plan.operations)
+    marked = copy.deepcopy(seed)
+    next(entry for entry in marked["devices"] if entry["name"] == "pve-core")["lifecycle"] = True
+    op, plan = create(marked)
+    assert "serial" not in op.body, op.body
+    assert "device pve-core: serial belong to the lifecycle of this host; not written by the synchronization" in plan.review, plan.review
+    assert not any(SERIAL in str(o.body) for o in plan.plan.operations), "the serial is in no operation of the plan"
+
+
 def offline_node():
     """A node that is down (pve-core, 2026-12-07): Proxmox lists its guests without describing them. They are not
     observed: nothing about them is planned or written, one review line names them, the other changes still apply,
@@ -740,7 +773,7 @@ def offline_node():
         sync.NetBox, sync.OVERLAY = (lambda url, token: api), ROOT / ".local/netbox/absent-in-tests.json"
         sync.os.environ["NETBOX_SYNC_TOKEN"] = "synthetic-token"
         sync.print = lambda *args, **kw: printed.append(" ".join(str(a) for a in args))
-        sync.main(["apply"])  # SystemExit here would be a failed autosync
+        sync.main(["sync"])  # SystemExit here would be a failed autosync
     finally:
         del sync.print
         sync.os.environ.pop("NETBOX_SYNC_TOKEN", None)
@@ -1495,6 +1528,86 @@ def test_descriptions_fit_netbox():
     walk(yaml.safe_load((ROOT / "services/netbox/inventory.yaml").read_text()))
 
 
+def reviewed_plan():
+    """ADR-034, #1104: `plan` saves the plan (mode 0600) and prints its digest; `apply --digest` writes that file as it
+    is, nothing recomputed; another digest, an edited file, a missing digest, or a plan whose objects changed in NetBox
+    since are refused with nothing written. `sync` (the timer) plans and applies in one run."""
+    import json
+    import stat
+    seed = yaml.safe_load((DIR / "inventory.yaml").read_text())
+    seed["cables"] = []
+    api = FakeNetBox()
+    saved = {name: getattr(sync, name) for name in ("load_seed", "load_snapshots", "load_iac", "load_facts", "NetBox", "OVERLAY", "PLAN_FILE")}
+
+    def command(argv):
+        printed, code = [], 0
+        sync.print = lambda *args, **kw: printed.append(" ".join(str(a) for a in args))
+        try:
+            sync.main(argv)
+        except SystemExit as error:
+            code = error.code
+        finally:
+            del sync.print
+        return code, "\n".join(printed).splitlines()
+
+    with tempfile.TemporaryDirectory() as directory:
+        plan_file = Path(directory) / "netbox" / "plan.json"
+        try:
+            sync.load_seed, sync.load_iac, sync.load_facts = (lambda: seed), (lambda _: MACHINES), (lambda _: facts())
+            sync.load_snapshots = lambda _: ({"doku-lab": snapshots()["doku-lab"]}, [])
+            sync.NetBox, sync.OVERLAY, sync.PLAN_FILE = (lambda url, token: api), ROOT / ".local/netbox/absent-in-tests.json", plan_file
+            sync.os.environ["NETBOX_SYNC_TOKEN"] = "synthetic-token"
+            code, out = command(["plan"])
+            assert code == 0 and not api.writes and stat.S_IMODE(plan_file.stat().st_mode) == 0o600, (code, out)
+            digest = out[-1].removeprefix("digest: ")
+            assert out[-2] == f"plan saved: {plan_file}" and digest == json.loads(plan_file.read_text())["digest"], out[-3:]
+            assert re.fullmatch(r"sha256:[0-9a-f]{64}", digest) and any(line.startswith("create  ") for line in out)
+            planned = sync.Plan.from_json(plan_file.read_text())
+            # Refused, nothing written: no digest, another digest, an edited file, a missing file.
+            for argv, words in ((["apply"], "needs --digest"), (["apply", "--digest", "sha256:" + "0" * 64], "not the one that was reviewed"),
+                                (["apply", "--digest", digest, "--plan", str(plan_file) + ".absent"], "no saved plan"),
+                                (["apply", "--digest", digest, "--extra", "x"], "usage")):
+                errors = []
+                sync.sys.stderr, stderr = type("E", (), {"write": lambda self, s: errors.append(s), "flush": lambda self: None})(), sync.sys.stderr
+                try:
+                    code, out = command(argv)
+                finally:
+                    sync.sys.stderr = stderr
+                assert code != 0 and words in "".join(errors) + "\n".join(out) and not api.writes, (argv, code, errors, out)
+            edited = json.loads(plan_file.read_text())
+            edited["operations"] = edited["operations"][:1]
+            (Path(directory) / "edited.json").write_text(json.dumps(edited))
+            code, out = command(["apply", "--digest", digest, "--plan", str(Path(directory) / "edited.json")])
+            assert code != 0 and not api.writes
+            # The reviewed plan: written as it is, the counts the plan's.
+            code, out = command(["apply", "--digest", digest])
+            assert code == 0 and len(api.writes) == len(planned.operations), (code, len(api.writes), len(planned.operations), out[-5:])
+            assert any(line.endswith("nothing deleted") for line in out) and out[-1].startswith("review: "), out[-3:]
+            # The same file again: what it creates exists now with its values, so nothing is written (the package's
+            # preflight takes an identical object for the one it would create).
+            writes = len(api.writes)
+            code, out = command(["apply", "--digest", digest])
+            assert code == 0 and len(api.writes) == writes, (code, out[-3:])
+            # A plan whose object changed in NetBox after it was made is refused whole.
+            changed = {"doku-lab": snapshots()["doku-lab"]}
+            next(g for g in changed["doku-lab"]["guests"] if g["vmid"] == 310)["memory_mb"] = 16384
+            sync.load_snapshots = lambda _: (copy.deepcopy(changed), [])
+            code, out = command(["plan"])
+            digest = out[-1].removeprefix("digest: ")
+            vm = api.get("virtualization/virtual-machines", name="k3s-server-01")
+            vm["memory"] = 2048  # a person's edit in NetBox meanwhile
+            code, out = command(["apply", "--digest", digest])
+            assert code != 0 and len(api.writes) == writes and vm["memory"] == 2048
+            # The timer's run plans and applies at once, no file: the memory is written.
+            plan_file.unlink()
+            code, out = command(["sync"])
+            assert code == 0 and api.get("virtualization/virtual-machines", name="k3s-server-01")["memory"] == 16384 and not plan_file.exists()
+        finally:
+            sync.os.environ.pop("NETBOX_SYNC_TOKEN", None)
+            for name, value in saved.items():
+                setattr(sync, name, value)
+
+
 def parked_guests():
     """A Git VM among the parked hosts (services/parked-hosts.yaml, #1101) is recorded `offline`, where the package
     records every Git VM as `active`: created so, changed to it, left alone once there, and back to `active` when its
@@ -1612,6 +1725,8 @@ def main():
     make_guards()
     reconciliation()
     offline_node()
+    lifecycle_serial()
+    reviewed_plan()
     parked_guests()
     device_out_of_cluster()
     wireless_and_tunnels()

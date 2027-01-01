@@ -4,8 +4,11 @@
   scripts/netbox-sync.py discover <source>            read-only snapshot of one Proxmox environment into .local/netbox/
   scripts/netbox-sync.py discover-hardware [device]   hardware facts of the hosts (scripts/host-facts.py over SSH, read-only)
   scripts/netbox-sync.py discover-tailscale           what the members of a tunnel report about themselves (SSH, read-only)
-  scripts/netbox-sync.py plan                         what would change in NetBox, and what needs a human decision
-  scripts/netbox-sync.py apply                        write those changes
+  scripts/netbox-sync.py plan [--output FILE]        what would change in NetBox, and what needs a human decision; the
+                                                      plan saved (.local/netbox/plan.json) and its digest printed
+  scripts/netbox-sync.py apply --digest D [--plan F]  write that saved plan, as reviewed (refused if it is another one, or
+                                                      its objects changed in NetBox since; ADR-034)
+  scripts/netbox-sync.py sync                         plan and apply in one run, unreviewed: the 15-minute timer only
   scripts/netbox-sync.py icons                        give each device role its picture in the topology diagram (plugin)
   scripts/netbox-sync.py check-plan <root> <plan>     do the VMIDs and addresses of a saved OpenTofu plan agree with NetBox?
   scripts/netbox-sync.py prune                        remove the records inventory.yaml lists under `retired`, nothing else
@@ -64,6 +67,7 @@ SEED = ROOT / "services/netbox/inventory.yaml"
 # Hosts stopped on purpose and kept (#764): a Git VM named there is recorded `offline`, not `active` (#1101).
 PARKED = ROOT / "services/parked-hosts.yaml"
 SNAPSHOTS = ROOT / ".local/netbox"
+PLAN_FILE = SNAPSHOTS / "plan.json"  # `plan` saves it, `apply --digest` applies it (ADR-034, #1104)
 NETBOX_DEFAULT_URL = "https://netbox.doku-lab.net"
 NETBOX_URL = os.environ.get("NETBOX_URL", NETBOX_DEFAULT_URL)
 # The configuration file of the doku-netbox CLI (scripts/disposable-vm.py): generated from inventory.yaml by
@@ -382,22 +386,25 @@ def reconcile(seed, machines, snapshots, api, apply, facts=None, overlay=None, p
         assert planner.operations is plan.operations and planner.review is plan.review
         Local(seed, config, plan, planner).complete(intended, snapshots, facts or {}, overlay)
         plan.review[:] = [operator_hint(line) for line in parked_review(plan.review, intended, snapshots.get(config.iac_source), parked)]
-        applied = None
-        if apply:
-            journal = Journal(api)
-            try:
-                # The package applies only the paths its planner writes, and this script's records (inventory items,
-                # Wi-Fi, tunnels) for this one apply.
-                applied = apply_plan(Plan.from_json(plan.to_json()), journal, netbox_url=netbox_url, max_age_hours=SNAPSHOT_MAX_AGE_HOURS,
-                                     extra_paths=LOCAL_PATHS)
-            except (PlanError, NetBoxError):
-                if journal.lines:  # stopped halfway (ApplyRefused writes nothing): what is in NetBox now
-                    print("\n".join(journal.lines))
-                    print(f"\nstopped after {journal.created} created, {journal.updated} updated, nothing deleted")
-                raise
+        applied = apply_saved(Plan.from_json(plan.to_json()), api, netbox_url) if apply else None
     except PlanError as error:
         die(str(error))
     return Result(plan, applied)
+
+
+def apply_saved(plan, api, netbox_url, expect_digest=None):
+    """The package's apply of one plan, as it was read (nothing recomputed): only the paths its planner writes, and this
+    script's records (Wi-Fi, tunnels) for this one apply. With `expect_digest`, any other plan than the reviewed one is
+    refused, and so is one whose objects changed in NetBox since it was made (the package's preflight)."""
+    journal = Journal(api)
+    try:
+        return apply_plan(plan, journal, netbox_url=netbox_url, max_age_hours=SNAPSHOT_MAX_AGE_HOURS, extra_paths=LOCAL_PATHS,
+                          expect_digest=expect_digest)
+    except (PlanError, NetBoxError):
+        if journal.lines:  # stopped halfway (ApplyRefused writes nothing): what is in NetBox now
+            print("\n".join(journal.lines))
+            print(f"\nstopped after {journal.created} created, {journal.updated} updated, nothing deleted")
+        raise
 
 
 RETIRED_PREFIX, PACKAGE_RETIRED_HINT = "retired record still in NetBox: ", "; remove it in NetBox"
@@ -437,7 +444,14 @@ class Local:
         asked = self.r.requested.get(key, set())
         op = self.created.get(frozen(path, query))
         if op is not None:
-            op.body.update({name: value for name, value in fields.items() if name not in op.body and name not in asked})
+            added = {name: value for name, value in fields.items() if name not in op.body and name not in asked}
+            # The package's lifecycle check, as for its own creates (#1104, comment 4914): a field the lifecycle owns of a
+            # device under it (its serial, ...) is not added to the create, and the review says so.
+            owned = self.r.lifecycle_owned(path, None, {**op.body, **fields})
+            blocked = sorted(added) if owned is None else sorted(name for name in added if name in owned)
+            if blocked:
+                self.r.review.append(f"{label}: {', '.join(blocked)} belong to the lifecycle of this host; not written by the synchronization")
+            op.body.update({name: value for name, value in added.items() if name not in blocked})
             self.r.requested.setdefault(key, set()).update(fields)
             return Ref(op.id, op.label)
         if key in self.r.cache:
@@ -763,12 +777,71 @@ def report(r, notes, apply):
         print(f"review: {redact_text(line)}")
 
 
-def cmd_reconcile(seed, apply):
-    token = os.environ.get("NETBOX_SYNC_TOKEN") or die("set NETBOX_SYNC_TOKEN in the environment (store path /netbox)")
+def sync_token():
+    return os.environ.get("NETBOX_SYNC_TOKEN") or die("set NETBOX_SYNC_TOKEN in the environment (store path /netbox)")
+
+
+def options(args, allowed):
+    """`--name value` pairs of `allowed`; anything else is a usage error."""
+    found = {}
+    while args:
+        if len(args) < 2 or args[0] not in allowed or args[0] in found:
+            die(f"usage: {' '.join(f'[{name} …]' for name in allowed)}")
+        found[args[0]], args = args[1], args[2:]
+    return found
+
+
+def write_private(path, text):
+    """The operator's only: mode 0600 before anything is written, also over an existing file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w") as stream:
+        stream.write(text)
+
+
+def shown(path):
+    path = Path(path).resolve()
+    return str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else str(path)
+
+
+def cmd_reconcile(seed, apply, output=None):
+    """`plan` (saved to `output`, its digest printed: what `apply` is given) or `sync` (`apply`: the timer's unattended
+    run, planned and applied at once)."""
+    token = sync_token()
     snapshots, notes = load_snapshots(seed)
     overlay = json.loads(OVERLAY.read_text()) if OVERLAY.exists() else None
     r = reconcile(seed, load_iac(seed), snapshots, NetBox(NETBOX_URL, token), apply, load_facts(seed), overlay)
     report(r, notes, apply)
+    if output is not None:
+        write_private(output, r.plan.to_json())
+        print(f"\nplan saved: {shown(output)}\ndigest: {r.plan.digest()}")
+
+
+def cmd_plan(seed, args):
+    cmd_reconcile(seed, False, Path(options(args, ("--output",)).get("--output") or PLAN_FILE))
+
+
+def cmd_apply(seed, args):
+    """The saved plan, applied as it is, by the digest `plan` printed (ADR-034: the reviewed plan is the plan applied):
+    another plan, a changed file, a plan older than its snapshots allow or one whose objects changed in NetBox since is
+    refused with nothing written. Nothing is recomputed."""
+    found = options(args, ("--plan", "--digest"))
+    digest = found.get("--digest") or die("apply needs --digest <the digest `make netbox-plan` printed> "
+                                          "(the saved plan is applied only as it was reviewed)")
+    path = Path(found.get("--plan") or PLAN_FILE)
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        die(f"{shown(path)}: no saved plan; run `make netbox-plan` and read it first")
+    plan = Plan.from_json(text)
+    token = sync_token()
+    applied = apply_saved(plan, NetBox(NETBOX_URL, token), NETBOX_URL, expect_digest=digest)
+    for line in applied.lines:
+        print(line)
+    print(f"\n{applied.summary()}")
+    for line in plan.review:
+        print(f"review: {redact_text(line)}")
 
 
 # ───────────────────────── allocation check for the roots' plans ─────────────────────────
@@ -1080,9 +1153,11 @@ def run(argv):
         return cmd_document(argv[1:])
     if argv and argv[0] == "doku-config":
         return cmd_doku_config(argv[1:])
-    if not argv or argv[0] not in ("discover", "discover-hardware", "discover-tailscale", "plan", "apply", "icons", "prune", "identities", "check-plan"):
-        die("usage: netbox-sync.py discover <source> | discover-hardware [device ...] | discover-tailscale | plan | apply | icons | prune | "
-            "identities | check-plan <root> <plan> | export <directory> | document <page> | doku-config [--check]")
+    if not argv or argv[0] not in ("discover", "discover-hardware", "discover-tailscale", "plan", "apply", "sync", "icons", "prune",
+                                   "identities", "check-plan"):
+        die("usage: netbox-sync.py discover <source> | discover-hardware [device ...] | discover-tailscale | plan [--output FILE] | "
+            "apply --digest D [--plan FILE] | sync | icons | prune | identities | check-plan <root> <plan> | export <directory> | "
+            "document <page> | doku-config [--check]")
     seed = load_seed()
     if argv[0] == "discover":
         cmd_discover(seed, argv[1:])
@@ -1098,8 +1173,14 @@ def run(argv):
         cmd_check_plan(seed, argv[1:])
     elif argv[0] == "identities":
         cmd_identities(seed)
+    elif argv[0] == "plan":
+        cmd_plan(seed, argv[1:])
+    elif argv[0] == "apply":
+        cmd_apply(seed, argv[1:])
     else:
-        cmd_reconcile(seed, apply=argv[0] == "apply")
+        if argv[1:]:
+            die("usage: netbox-sync.py sync")
+        cmd_reconcile(seed, apply=True)
 
 
 def main(argv):

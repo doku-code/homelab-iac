@@ -642,6 +642,7 @@
   "stdout": {
    "lines in common, other order": true,
    "only after": [
+    "",
     "create  custom field lease_expires",
     "create  custom field lease_id",
     "create  custom field lease_owner",
@@ -650,6 +651,8 @@
     "create  lease slot lab-disp-03 address",
     "create  lease slot lab-disp-04 address",
     "create  tag disposable",
+    "digest: sha256:<digest>",
+    "plan saved: <plan file>",
     "plan: 265 to create, 21 to update, nothing deleted",
     "update  device pve-core port nic0: primary hardware address",
     "update  device pve-core port wlo1: primary hardware address",
@@ -666,7 +669,13 @@
  },
  "command/plan-after-apply": {
   "stdout": {
-   "same lines, other order": true
+   "lines in common, other order": true,
+   "only after": [
+    "",
+    "digest: sha256:<digest>",
+    "plan saved: <plan file>"
+   ],
+   "only before": []
   }
  },
  "command/state": {
@@ -700,7 +709,7 @@
  "command/usage": {
   "stderr": {
    "only after": [
-    "netbox-sync: usage: netbox-sync.py discover <source> | discover-hardware [device ...] | discover-tailscale | plan | apply | icons | prune | identities | check-plan <root> <plan> | export <directory> | document <page> | doku-config [--check]"
+    "netbox-sync: usage: netbox-sync.py discover <source> | discover-hardware [device ...] | discover-tailscale | plan [--output FILE] | apply --digest D [--plan FILE] | sync | icons | prune | identities | check-plan <root> <plan> | export <directory> | document <page> | doku-config [--check]"
    ],
    "only before": [
     "netbox-sync: usage: netbox-sync.py discover <source> | discover-hardware [device ...] | discover-tailscale | plan | apply | icons | prune | identities | check-plan <root> <plan> | export <directory> | document <page>"

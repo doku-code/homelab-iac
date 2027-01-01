@@ -4219,27 +4219,33 @@ netbox-discover-hardware:
 netbox-discover-tailscale:
 	$(NETBOX_SYNC) discover-tailscale
 
-# What the reconciliation would change in NetBox, and what needs a human decision. Writes nothing.
+# What the reconciliation would change in NetBox, and what needs a human decision. Writes nothing in NetBox: saves the
+# plan to NETBOX_PLAN (mode 0600) and prints its digest, which netbox-apply is given (ADR-034, #1104).
 #   scripts/secrets.py run /netbox -- make netbox-plan
+NETBOX_PLAN ?= .local/netbox/plan.json
 netbox-plan:
-	$(NETBOX_SYNC) plan
+	$(NETBOX_SYNC) plan --output "$(NETBOX_PLAN)"
 
-#   scripts/secrets.py run /netbox -- make netbox-apply NETBOX_APPLY_APPROVED=yes
+# Applies the saved plan as it was reviewed, nothing recomputed: refused if the file is another plan than the digest
+# names, was changed, is older than its snapshots allow, or touches objects that changed in NetBox since.
+#   scripts/secrets.py run /netbox -- make netbox-apply NETBOX_APPLY_APPROVED=yes NETBOX_PLAN_DIGEST=sha256:<from netbox-plan>
 netbox-apply:
 	@test "$(NETBOX_APPLY_APPROVED)" = yes || (echo "Read 'make netbox-plan' first, then approve the inventory write with NETBOX_APPLY_APPROVED=yes" >&2; exit 1)
-	$(NETBOX_SYNC) apply
+	@[[ "$(NETBOX_PLAN_DIGEST)" =~ ^sha256:[0-9a-f]{64}$$ ]] || (echo "Give the digest 'make netbox-plan' printed: NETBOX_PLAN_DIGEST=sha256:<hex>" >&2; exit 1)
+	$(NETBOX_SYNC) apply --plan "$(NETBOX_PLAN)" --digest "$(NETBOX_PLAN_DIGEST)"
 	$(NETBOX_SYNC) icons
 
 # NetBox follows the live state by itself: reads the cluster (GET requests only) and the hosts' own hardware and
-# switch port (root SSH, read-only), and writes what changed, with the
-# same rules as `netbox-apply` (never deletes, never overwrites what a person entered). Run by the timer below,
+# switch port (root SSH, read-only), and writes what changed: the same reconciliation, planned and applied in one run
+# without a review (`sync`; never deletes, never overwrites what a person entered, and never writes the fields the
+# lifecycle owns of a device marked `lifecycle: true`, ADR-034). Run by the timer below,
 # every 15 minutes, on the orchestration host: the roots' states and the secret store session are only there.
 #   scripts/secrets.py run /pve-management /netbox -- make netbox-autosync NETBOX_AUTOSYNC_APPROVED=yes
 netbox-autosync:
 	@test "$(NETBOX_AUTOSYNC_APPROVED)" = yes || (echo "Approve the unattended inventory write with NETBOX_AUTOSYNC_APPROVED=yes" >&2; exit 1)
 	@$(NETBOX_SYNC) discover doku-lab
 	@$(NETBOX_SYNC) discover-hardware >/dev/null || echo "hardware facts not refreshed (a host did not answer); the last ones are used" >&2
-	@$(NETBOX_SYNC) apply
+	@$(NETBOX_SYNC) sync
 	@$(VENV)/bin/python scripts/topology-model.py push || echo "topology model not published this run (reason above); the last one stays" >&2
 
 # The topology model as the inventory job pushes it (scripts/topology-model.py; docs/architecture/topology-in-grafana.md):
