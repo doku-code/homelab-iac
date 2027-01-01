@@ -11,12 +11,12 @@ source: https://github.com/opf/openproject/tree/v18.0.1/docs/api/apiv3
 source_authority: official
 verified: 2026-12-05
 created: 2026-12-05
-updated: 2026-12-08
+updated: 2027-01-01
 tags: [reference, external, openproject, api]
 related: [GUIDE-openproject-structure, ADR-022, ARCH-dokulab-program]
 related_tasks: []
 related_milestones: []
-related_implementations: [scripts/openproject_api.py, scripts/openproject_config.py, scripts/openproject-structure.py, services/openproject/structure.yaml, scripts/openproject_checklist.py, services/openproject/permissions-18.0.1.yaml, tests/fixtures/openproject/fake_openproject.py, scripts/openproject_mcp.py]
+related_implementations: [scripts/openproject_api.py, scripts/openproject_config.py, scripts/openproject-structure.py, services/openproject/structure.yaml, scripts/openproject_checklist.py, services/openproject/permissions-18.0.1.yaml, tests/fixtures/openproject/fake_openproject.py, scripts/openproject_mcp.py, scripts/openproject-export.py]
 ---
 
 # OpenProject 18.0.1 API v3 and administration for the structure and the migration
@@ -134,6 +134,12 @@ status and this identifier.
   - `GET /work_packages` without `filters` defaults to `[{"status_id":{"operator":"o"}}]` (open only). Whether the
     open-only default also applies when other filters are given without a status filter is not documented: the
     tools always send `status *`.
+  - The work packages' `project` filter adds each named project's descendants when the query includes subprojects
+    (v18.0.1 source: `Queries::WorkPackages::Filter::ProjectFilter`, its projects with descendants when
+    `context.include_subprojects?`). `GET /api/v3/work_packages?includeSubprojects=false` (or `true`) sets it
+    (`API::V3::ParseQueryParamsService`, a boolean); without the parameter the query's default is the setting
+    `display_subprojects_work_packages`. `scripts/openproject-export.py` sends `false` and still checks each answered
+    work package's project (#1289). Read in the source; the live behaviour is shown by the export after the merge.
   - Rich-text link forms (`docs/user-guide/wysiwyg/README.md`): `#12`, `##12`, `###12`, `version#3`,
     `version:"…"`, `project#12`, `project:"…"`, `meeting#…`, `document#…`, `user#4`, `user:"login"`,
     `message#…`, the `workPackageValue:`/`workPackageLabel:`/`projectValue:`/`projectLabel:` macros, `@` and `#`

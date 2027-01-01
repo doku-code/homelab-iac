@@ -17122,7 +17122,8 @@
           "scripts/openproject_checklist.py",
           "services/openproject/permissions-18.0.1.yaml",
           "tests/fixtures/openproject/fake_openproject.py",
-          "scripts/openproject_mcp.py"
+          "scripts/openproject_mcp.py",
+          "scripts/openproject-export.py"
         ]
       },
       "backrefs": [
