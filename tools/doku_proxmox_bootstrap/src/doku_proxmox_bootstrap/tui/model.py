@@ -72,6 +72,7 @@ class Session:
     message: str = ""
     history: tuple = ()              # earlier derived inputs, for undo
     envelope_line: str = ""          # why the envelope is usable or not
+    clock: str = ""                  # the clock's reading the rules last ran with
 
 
 # ── What the hardware says ─────────────────────────────────────────────────────────────────────────────────────────
@@ -182,7 +183,7 @@ def recompute(session, derived, now, message=""):
     if session.confirmed and not confirmed:
         message = (message + " " if message else "") + "The earlier confirmation is void."
     return dataclasses.replace(session, derived=derived, answer_text=text, plan=made, findings=tuple(findings),
-                               confirmed=confirmed, message=message, envelope_line=line)
+                               confirmed=confirmed, message=message, envelope_line=line, clock=envelope.stamp(now))
 
 
 def start(context, seen, now):
