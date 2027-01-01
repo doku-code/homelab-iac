@@ -20,6 +20,7 @@ sys.path.insert(0, str(HERE))
 
 from doku_proxmox_bootstrap import Refused, cli, envelope, observation, validation  # noqa: E402
 from doku_proxmox_bootstrap.tui import model  # noqa: E402
+from test_envelope import base_plan  # noqa: E402
 from test_generator import FIXTURE, NOW, PASSWORD, SETTINGS, hashed  # noqa: E402
 
 SEEN = json.loads((HERE / "fixtures/hardware-observation.json").read_text())
@@ -60,7 +61,7 @@ def base_input(seen=SEEN, profile="single-zfs"):
 def world(seen=SEEN, candidates=((SATA, ()),), cards=(), envelope_now=NOW, hash_ok=True, stick=STICK, base=None,
           with_envelope=True):
     base = base or base_input(seen)
-    made = envelope.build(base, PROFILES, SETTINGS, decision="#1 comment 1", created=envelope_now,
+    made = envelope.build(base, PROFILES, SETTINGS, base_plan=base_plan(base), decision="#1 comment 1", created=envelope_now,
                           expires=envelope_now + datetime.timedelta(hours=24),
                           candidates=[{"id": i, "approved": list(a)} for i, a in candidates], cards=cards) \
         if with_envelope else None
@@ -190,7 +191,7 @@ class Envelope(unittest.TestCase):
                                 (NOW - datetime.timedelta(hours=25), "expired")):
             with self.subTest(needle):
                 base = base_input()
-                made = envelope.build(base, PROFILES, SETTINGS, decision="#1", created=NOW, expires=LATER)
+                made = envelope.build(base, PROFILES, SETTINGS, base_plan=base_plan(base), decision="#1", created=NOW, expires=LATER)
                 made = copy.deepcopy(made)
                 made.update(created=envelope.stamp(created), expires=envelope.stamp(created + datetime.timedelta(hours=24)))
                 made["digest"] = envelope.envelope_digest(made)

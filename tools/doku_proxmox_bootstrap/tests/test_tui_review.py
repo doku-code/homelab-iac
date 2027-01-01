@@ -19,8 +19,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "src"))
 sys.path.insert(0, str(HERE))
 
-from doku_proxmox_bootstrap import Refused, iso  # noqa: E402
+from doku_proxmox_bootstrap import Refused, envelope, iso  # noqa: E402
 from doku_proxmox_bootstrap.tui import app, model, screens  # noqa: E402
+from test_envelope import base_plan  # noqa: E402
 from test_generator import NOW  # noqa: E402
 from test_tui_model import LATER, SEEN, second_card, world  # noqa: E402
 from test_tui_screens import env, keys  # noqa: E402
@@ -128,6 +129,37 @@ class Finding1(unittest.TestCase):
         self.assertIsNone(blocked.confirmed)
         forged = dataclasses.replace(blocked, confirmed=session.confirmed)  # a state no rule makes
         self.assertNotIn("CONFIRMED", screen7(forged), "the drawing checks the permission as well")
+
+
+class Finding4(unittest.TestCase):
+    """The envelope carries the authorized base plan's digest; the console makes that plan again and compares."""
+
+    def test_a_changed_profile_or_pin_under_the_same_name(self):
+        context = world().context
+        self.assertEqual(context.envelope["base_plan"]["digest"][:12], base_plan_digest(context)[:12])
+        changes = {"the profile's content": lambda s: s["deployment_profiles"]["single-zfs"]["zfs"].update(
+                       compress="zstd"),
+                   "the reboot mode": lambda s: s["deployment_profiles"]["single-zfs"].update(reboot_mode="reboot"),
+                   "an ISO pin": lambda s: s["iso"].update(sha256="e" * 64)}
+        for name, change in changes.items():
+            with self.subTest(name):
+                settings = copy.deepcopy(context.settings)
+                change(settings)
+                session = model.start(dataclasses.replace(context, settings=settings), SEEN, NOW)
+                self.assertIn("is not the plan authorized", " | ".join(model.blocking(session)))
+                self.assertIsNone(model.confirm(session, NAME).confirmed)
+                self.assertFalse(model.permitted(session)[0])
+
+    def test_the_schema_requires_it(self):
+        made = copy.deepcopy(world().context.envelope)
+        del made["base_plan"]
+        made["digest"] = envelope.envelope_digest(made)
+        with self.assertRaisesRegex(Refused, "base_plan"):
+            envelope.verify(made, world().context.base)
+
+
+def base_plan_digest(context):
+    return base_plan(context.base, context.settings)["digest"]
 
 
 class Finding2(unittest.TestCase):

@@ -184,6 +184,8 @@ def command_plan(args):
         previous = None
     if previous != made["digest"]:
         iso.discard(workdir, document)  # an ISO and manifest of another plan never stay beside this one
+        for name in ENVELOPE_FILES:  # nor an envelope (or one waiting for its authorization) of another plan
+            (workdir / name).unlink(missing_ok=True)
     iso.write_private(workdir / "plan.json", (json.dumps(made, indent=2, sort_keys=True) + "\n").encode())
     report = plan.text(document, made, settings, profile)
     iso.write_private(workdir / "plan.txt", report.encode())
@@ -255,18 +257,69 @@ def candidate_arg(value):
     return {"id": disk, "approved": [f for f in approved.split(",") if f]}
 
 
+ENVELOPE_FILES = ("envelope.json", "envelope-pending.json")
+
+
 def command_envelope(args):
+    """The authorization envelope, behind the plan's gate. One that opens nothing beyond the authorized plan (its
+    target the one candidate, its card the one card) is written at once. One that opens more is made in two steps
+    (#1235 review 1, finding 5, the lead's comment 5327): the first prints what it opens (MAY BE ERASED, one line per
+    candidate the plan keeps; one per extra card) and its digest, and keeps it in envelope-pending.json, which is not an
+    envelope; the second, given that digest as --authorized-envelope-digest after the operator authorized it, makes it
+    again from the inputs with the pending one's times, compares, and only then writes envelope.json."""
     settings, document, _, _, verified, workdir, _, _ = authorized(args, engine=False)
     if not 1 <= args.valid_hours <= 24 * 30:
         raise Refused("--valid-hours: from 1 to 720")
+    pending_path, final = workdir / ENVELOPE_FILES[1], workdir / ENVELOPE_FILES[0]
+
+    def made_at(created):
+        return envelope.build(document, settings["deployment_profiles"], settings, decision=args.decision,
+                              created=created, expires=created + datetime.timedelta(hours=args.valid_hours),
+                              base_plan=verified, candidates=args.candidate or (), cards=args.card or ())
+
+    def write(made):
+        iso.write_private(final, (json.dumps(made, indent=2, sort_keys=True) + "\n").encode())
+        pending_path.unlink(missing_ok=True)
+        print(f"{final}: {envelope.SCHEMA} {made['digest']} for plan {verified['digest']}, "
+              f"{len(made['candidate_disks'])} candidate disk(s), {len(made['management_macs'])} card(s), valid until "
+              f"{made['expires']} (decision {made['decision']['reference']}); private: serials and disk identities")
+
     now = plan.utcnow()
-    made = envelope.build(document, settings["deployment_profiles"], settings, decision=args.decision, created=now,
-                          expires=now + datetime.timedelta(hours=args.valid_hours), candidates=args.candidate or (),
-                          cards=args.card or ())
-    iso.write_private(workdir / "envelope.json", (json.dumps(made, indent=2, sort_keys=True) + "\n").encode())
-    print(f"{workdir / 'envelope.json'}: {envelope.SCHEMA} {made['digest']} for plan {verified['digest']}, "
-          f"{len(made['candidate_disks'])} candidate disk(s), {len(made['management_macs'])} card(s), valid until "
-          f"{made['expires']} (decision {made['decision']['reference']}); private: serials and disk identities")
+    if args.authorized_envelope_digest is not None:
+        if not SHA256.fullmatch(args.authorized_envelope_digest):
+            raise Refused("--authorized-envelope-digest: the envelope digest the operator authorized (64 hex digits)")
+        try:
+            pending = json.loads(pending_path.read_text())["pending_envelope"]
+            created = envelope.parse(pending["created"])
+        except (OSError, ValueError, KeyError, TypeError, Refused):
+            raise Refused(f"{pending_path}: no envelope waits for its authorization: run this stage without "
+                          "--authorized-envelope-digest first") from None
+        made = made_at(created)
+        if made != pending:
+            raise Refused("the envelope the inputs give now is not the one waiting (the candidates, the cards, the "
+                          "decision or the validity differ): run the first step again and have its digest authorized")
+        if args.authorized_envelope_digest != made["digest"]:
+            raise Refused(f"the authorized digest {args.authorized_envelope_digest} is not this envelope's "
+                          f"({made['digest']}): an authorization covers one envelope")
+        ok, line = envelope.window(made, now)
+        if not ok:
+            raise Refused(f"the waiting envelope: {line}: run the first step again")
+        write(made)
+        return
+    made = made_at(now)
+    lines = envelope.opened_lines(made, document)
+    if not lines:
+        write(made)
+        return
+    final.unlink(missing_ok=True)  # a new decision is being prepared: no earlier envelope stays beside it
+    iso.write_private(pending_path, (json.dumps({"pending_envelope": made}, indent=2, sort_keys=True) + "\n").encode())
+    print(f"The envelope for plan {verified['digest']} opens more than that plan (decision "
+          f"{made['decision']['reference']}, valid until {made['expires']}):")
+    for line in lines:
+        print(f"  {line}")
+    print(f"envelope digest {made['digest']}")
+    print("Nothing usable is written: once the operator has authorized this envelope digest, run this stage again "
+          "with the same options and --authorized-envelope-digest <digest>.")
 
 
 CRYPT = re.compile(r'^root-password-hashed = "([^"\n]*)"$', re.M)
@@ -341,6 +394,8 @@ def parser():
             s.add_argument("--valid-hours", required=True, type=int)
             s.add_argument("--candidate", action="append", type=candidate_arg, help="ID=FP,FP: one more candidate disk")
             s.add_argument("--card", action="append", help="one more card allowed for the management address")
+            s.add_argument("--authorized-envelope-digest", help="the envelope digest the operator authorized (the "
+                                                                "second step, for an envelope that opens more)")
     s = sub.add_parser("release")
     s.add_argument("--settings", required=True, type=Path)
     s.add_argument("--workdir", required=True, type=Path)

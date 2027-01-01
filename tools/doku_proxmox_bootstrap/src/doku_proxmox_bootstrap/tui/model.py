@@ -161,6 +161,21 @@ def credentials_ready(context, document):
 # ── Recomputing ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 
+def base_plan_refusals(context, now):
+    """Why the base input's plan, made again here, is not the one the envelope's decision authorized (empty: it is).
+    A changed profile, ISO pin, assistant or first-boot script gives another digest (#1235 review 1, finding 4)."""
+    base, profiles = context.base, context.settings["deployment_profiles"]
+    if base["profile"] not in profiles:
+        return [f"the base input's profile {base['profile']} is not among the settings' profiles"]
+    text = answer.render(base, profiles[base["profile"]], context.password_hash)
+    made = plan.build(base, text, context.first_boot, context.settings, now)
+    wanted = context.envelope["base_plan"]["digest"]
+    if made["digest"] != wanted:
+        return [f"the base input's plan made here ({made['digest'][:12]}) is not the plan authorized "
+                f"({wanted[:12]}): the settings, a pin or the first-boot script changed; a new plan and envelope"]
+    return []
+
+
 def recompute(session, derived, now, message=""):
     """The session with `derived` as the input: every rule run again, the plan made again, the confirmation kept only
     when the plan's digest did not move."""
@@ -183,6 +198,8 @@ def recompute(session, derived, now, message=""):
         try:
             deployment_input.check(derived, profiles, context.settings["iso"]["release"])
             ready, _ = credentials_ready(context, derived)
+            if ready and context.envelope is not None:
+                findings += [Finding(BLOCKING, r) for r in base_plan_refusals(context, now)]
             if ready:
                 text = answer.render(derived, profiles[derived["profile"]], context.password_hash)
                 made = plan.build(derived, text, context.first_boot, context.settings, now)

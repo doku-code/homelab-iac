@@ -44,7 +44,9 @@ the firmware's UUID and serial are the plan's; `excluded.*`, the kept disk at th
 NetBox field each one may change is doku-netbox's decision (#1153).
 
 What `doku.authorization-envelope/1` binds and opens (#1235, the lead's comment 5292). It binds one base deployment
-input by its SHA-256, the device, the candidate disks by the identity the answer file selects them by (the base input's
+input by its SHA-256, the digest of that input's plan the operator authorized (`base_plan`: the console makes that plan
+again and refuses when its digest differs, so a changed profile, pin or first-boot script is never accepted under the
+same layout name; review 1, finding 4), the device, the candidate disks by the identity the answer file selects them by (the base input's
 target first, with every signature it holds approved for destruction), the management cards allowed (the base input's
 first), the layouts allowed (today the base input's profile: no profile lists an alternative layout yet), its creation
 time, its expiry (never beyond the base input's plan) and the decision's reference. A derived input, the one the console
@@ -53,7 +55,13 @@ envelope), a candidate kept out, and the management card among those allowed. An
 `derived_refusals` and named as a change for the controller, which makes a new envelope; the derived input then goes
 through `deployment_input.check` and `plan.build` unchanged, so every refusal of those still applies. The producer
 refuses a candidate that is removable or of unknown removability, on USB, holds a signature it does not approve, or
-that the input's own checks would refuse as the target. The console reads an envelope and never makes, widens or
+that the input's own checks would refuse as the target. **An envelope that opens more than the authorized plan** (a
+candidate the plan keeps, a card other than its management card) is made in two steps (review 1, finding 5): the first
+prints one `MAY BE ERASED` line per such candidate (size, model, stable identity) and one per extra card, then the
+envelope's digest, and writes nothing usable (`envelope-pending.json` is not an envelope); the second writes
+`envelope.json` only when given that digest as the operator authorized it (`--authorized-envelope-digest`,
+`PROXMOX_ENVELOPE_DIGEST`), after making it again from the same inputs and comparing; one that opens nothing more needs
+only the plan's authorized digest. A new plan discards both files. The console reads an envelope and never makes, widens or
 extends one; an altered one fails its digest. The on-site confirmation binds the derived plan's digest, not the
 envelope. **Its window is read against the reader's clock:** offline that is the machine's own clock, which may be
 wrong, so an offline expiry is only as good as that clock; a clock before the creation time is refused as firmly as one

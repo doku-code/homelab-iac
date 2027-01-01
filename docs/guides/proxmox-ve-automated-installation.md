@@ -431,7 +431,17 @@ management card among those allowed (NetBox records which card holds the address
 and the reconciliation shows it as a line to review). Each change recomputes the plan and its digest and voids an
 earlier confirmation; typing the host name confirms that one digest; the handoff reads the hardware again (the
 collector with `--collect`) and refuses when anything differs, the envelope has expired or the plan no longer holds.
-The console creates, widens or extends no envelope: only the envelope stage does, from the operator's decision.
+Any difference in a re-read (identity, disks, cards, a link lost) voids the confirmation, and so does a refused
+handoff: the host name is typed again. The handoff directory (`D/handoff`) exists only complete and only for the
+confirmation in force: it is written into a private sibling renamed last, and removed when the console starts and at
+every voided confirmation. Below 80x24 every key but `q` is ignored.
+The console creates, widens or extends no envelope: only the envelope stage does, from the operator's decision
+(`make proxmox-install-envelope`, behind the plan's authorized digest). The envelope carries that plan's digest, and the
+console makes the base input's plan again and refuses when it differs (a changed profile, pin or first-boot script).
+An envelope that opens more than the plan (a candidate disk the plan keeps, another card) needs its own authorization:
+the stage first prints one `MAY BE ERASED` line per such disk and one per extra card with the envelope's digest, writes
+nothing usable, and writes the envelope only when run again with that digest as the operator authorized it
+(`PROXMOX_ENVELOPE_DIGEST`). The operator gives both digests, at the terminal or on the decision work package.
 
 Offline, the envelope's expiry is only as good as the machine's clock: the approval screen shows the envelope's
 creation and expiry and the clock's reading, and a clock before the creation or after the expiry refuses. Connected,

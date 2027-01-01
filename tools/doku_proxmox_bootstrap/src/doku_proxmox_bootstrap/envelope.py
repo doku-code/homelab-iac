@@ -2,7 +2,8 @@
 installed on it, and what the machine's console may still choose inside it (#1235, the lead's comment 5292).
 
 Two levels of authorization. The envelope comes from the controller side, after the operator's decision for that
-machine: it binds one base deployment input by its SHA-256 and opens exactly three choices,
+machine: it binds one base deployment input by its SHA-256 and the plan authorized for it by its digest (the console
+recomputes that plan and compares, #1235 review 1, finding 4), and opens exactly three choices,
 
 - which candidate disk is the target, that candidate's fingerprints approved for destruction copied from the envelope,
   never typed;
@@ -105,7 +106,7 @@ def with_card(document, mac):
     return derived
 
 
-def build(document, profiles, settings, *, decision, created, expires, candidates=(), cards=()):
+def build(document, profiles, settings, *, decision, created, expires, base_plan, candidates=(), cards=()):
     """The envelope for a checked base input (deployment_input.check). The base input's target disks are candidates
     with their approvals, its management card allowed; candidates adds disks of the base input, each
     {"id": one of its udev values, "approved": its fingerprints}; cards adds cards of the base input by MAC.
@@ -113,9 +114,12 @@ def build(document, profiles, settings, *, decision, created, expires, candidate
     Refused: a candidate the base input does not list exactly once, removable or of unknown removability, on USB, with a
     signature not approved or an approval of a signature it does not hold, or that the deployment input's own checks
     would refuse as the target; a card the base input does not list; a decision without a reference; an expiry not after
-    the creation, or later than the base input's plan would expire. Controller-side code only."""
+    the creation, or later than the base input's plan would expire; a base_plan (the authorized, verified plan) that is
+    not the base input's. Controller-side code only."""
     if not isinstance(decision, str) or not DECISION.fullmatch(decision):
         raise Refused("the decision: where the operator's decision is recorded (a work package and its comment)")
+    if base_plan["digests"]["input"] != input_digest(document):
+        raise Refused("the base plan is not this input's plan: plan it and have that plan authorized")
     profile = profiles[document["profile"]]
     entries = [{**identity(d), "approved_for_destruction": sorted(d["approved_for_destruction"])}
                for d in document["disks"] if d["role"] == "target"]
@@ -158,11 +162,41 @@ def build(document, profiles, settings, *, decision, created, expires, candidate
         raise Refused(f"the envelope would outlive the base input's plan ({stamp(until)}): observe the machine again, "
                       "or an earlier expiry")
     envelope = {"schema": SCHEMA, "generator": __version__, "device": device(document),
-                "base_input": {"sha256": input_digest(document)}, "candidate_disks": entries, "management_macs": macs,
+                "base_input": {"sha256": input_digest(document)},
+                "base_plan": {"digest": base_plan["digest"]}, "candidate_disks": entries, "management_macs": macs,
                 "layouts": [document["profile"]], "created": stamp(created), "expires": stamp(expires),
                 "decision": {"reference": decision}}
     envelope["digest"] = envelope_digest(envelope)
     return contracts.check(envelope, SCHEMA, "the envelope")
+
+
+def opened(envelope, document):
+    """What the envelope opens beyond the base input's own plan: (kind, the base input's disk or the MAC) for each
+    candidate that plan keeps and each card other than its management card. Empty: the plan's authorization covers
+    the envelope; otherwise the envelope needs its own (#1235 review 1, finding 5)."""
+    targets = {tuple(identity(d).values()) for d in document["disks"] if d["role"] == "target"}
+    (card,) = [c["mac"] for c in document["network"]["interfaces"] if c["management"]]
+    found = []
+    for candidate in envelope["candidate_disks"]:
+        if (candidate["property"], candidate["value"]) not in targets:
+            (disk,) = [d for d in document["disks"] if tuple(identity(d).values()) == (candidate["property"],
+                                                                                      candidate["value"])]
+            found.append(("disk", disk))
+    found += [("card", mac) for mac in envelope["management_macs"] if mac != card]
+    return found
+
+
+def opened_lines(envelope, document):
+    """One line per opened choice, for the operator to authorize the envelope's digest on."""
+    lines = []
+    for kind, item in opened(envelope, document):
+        if kind == "disk":
+            name, value = pin(item)
+            lines.append(f"MAY BE ERASED  {item['size_bytes'] / 2**30:.0f} GiB  {item['model']}  {name}={value}  "
+                         f"({len(item['signatures'])} signature(s), kept by the plan)")
+        else:
+            lines.append(f"MAY CARRY THE MANAGEMENT ADDRESS  card {item}  (not the plan's card)")
+    return lines
 
 
 def window(envelope, now):

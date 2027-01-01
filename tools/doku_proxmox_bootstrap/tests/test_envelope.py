@@ -16,9 +16,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "src"))
 sys.path.insert(0, str(HERE))
 
-from doku_proxmox_bootstrap import Refused, contracts, deployment_input, envelope  # noqa: E402
+from doku_proxmox_bootstrap import Refused, answer, cli, contracts, deployment_input, envelope, plan  # noqa: E402
 from test_contracts import FIXTURES, WRITE_ENV, fixture_input, text  # noqa: E402
-from test_generator import NOW, PASSWORD, SETTINGS, Iso, checked  # noqa: E402
+from test_generator import NOW, PASSWORD, SETTINGS, Iso, checked, hashed  # noqa: E402
 
 PROFILES = SETTINGS["deployment_profiles"]
 DECISION = "#1 comment 1"
@@ -27,9 +27,15 @@ SECOND_CARD = "02:00:00:00:00:02"
 SATA = "SYN_SATA_1000_SYN-DISK-0002"
 
 
+def base_plan(document, settings=SETTINGS):
+    """The base input's plan as the plan stage makes it (its digest is what the operator authorizes)."""
+    text = answer.render(document, settings["deployment_profiles"][document["profile"]], hashed(document))
+    return plan.build(document, text, cli.FIRST_BOOT.read_bytes(), settings, NOW)
+
+
 def fixture_envelope():
     """What the producer makes of the input fixture: its target the one candidate, a second card allowed."""
-    return envelope.build(fixture_input(), PROFILES, SETTINGS, decision=DECISION, created=NOW, expires=EXPIRES,
+    return envelope.build(fixture_input(), PROFILES, SETTINGS, base_plan=base_plan(fixture_input()), decision=DECISION, created=NOW, expires=EXPIRES,
                           cards=[SECOND_CARD])
 
 
@@ -48,7 +54,7 @@ def sata_approvals(document):
 
 def zfs_envelope(**extra):
     document = zfs_input()
-    return document, envelope.build(document, PROFILES, SETTINGS, decision=DECISION, created=NOW, expires=EXPIRES,
+    return document, envelope.build(document, PROFILES, SETTINGS, base_plan=base_plan(document), decision=DECISION, created=NOW, expires=EXPIRES,
                                     candidates=[{"id": SATA, "approved": sata_approvals(document)}], **extra)
 
 
@@ -95,7 +101,7 @@ class Binds(unittest.TestCase):
 class Producer(unittest.TestCase):
     def build(self, document=None, **kwargs):
         args = {"decision": DECISION, "created": NOW, "expires": EXPIRES, **kwargs}
-        return envelope.build(document or zfs_input(), PROFILES, SETTINGS, **args)
+        return envelope.build(document or zfs_input(), PROFILES, SETTINGS, base_plan=base_plan(document or zfs_input()), **args)
 
     def test_it_refuses(self):
         document = zfs_input()
@@ -117,6 +123,11 @@ class Producer(unittest.TestCase):
         for forged in ("#1\nforged", "#1\tx", "x" * 121):
             with self.subTest(forged=forged), self.assertRaisesRegex(Refused, "the decision: where"):
                 self.build(document, decision=forged)
+
+    def test_the_base_plan_is_the_inputs(self):
+        with self.assertRaisesRegex(Refused, "not this input's plan"):
+            envelope.build(zfs_input(), PROFILES, SETTINGS, decision=DECISION, created=NOW, expires=EXPIRES,
+                           base_plan=base_plan(fixture_input()))
 
     def test_a_removable_disk_is_never_a_candidate(self):
         for removable, kind in ((True, "sata"), (None, "sata"), (False, "usb")):
@@ -237,7 +248,7 @@ class Derived(unittest.TestCase):
         self.assertIn("a kept disk approves no destruction", " ".join(self.refusals(kept)))
 
     def test_a_disk_outside_the_candidates(self):
-        base, made = self.base, envelope.build(self.base, PROFILES, SETTINGS, decision=DECISION, created=NOW,
+        base, made = self.base, envelope.build(self.base, PROFILES, SETTINGS, base_plan=base_plan(self.base), decision=DECISION, created=NOW,
                                                expires=EXPIRES)
         derived = copy.deepcopy(base)
         derived["disks"][1]["role"] = "target"
@@ -245,7 +256,7 @@ class Derived(unittest.TestCase):
         self.assertIn("not a candidate of the envelope", " ".join(envelope.derived_refusals(made, base, derived)))
 
     def test_a_card_outside_the_envelope(self):
-        base, made = self.base, envelope.build(self.base, PROFILES, SETTINGS, decision=DECISION, created=NOW,
+        base, made = self.base, envelope.build(self.base, PROFILES, SETTINGS, base_plan=base_plan(self.base), decision=DECISION, created=NOW,
                                                expires=EXPIRES)
         self.assertIn("not one the envelope allows",
                       " ".join(envelope.derived_refusals(made, base, envelope.with_card(base, SECOND_CARD))))
@@ -272,18 +283,96 @@ class Stage(unittest.TestCase):
         self.assertFalse((self.work / "envelope.json").exists())
 
     def test_writes_the_envelope_privately(self):
+        """An envelope that opens nothing beyond the authorized plan is written at once."""
         self.plan()
-        code, out, err = self.envelope("--card", SECOND_CARD.upper())
+        code, out, err = self.envelope()
         self.assertEqual(code, 0, err)
         path = self.work / "envelope.json"
         self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
         made = json.loads(path.read_text())
         document = json.loads(self.input_path.read_text())
         self.assertIs(envelope.read(made, document, NOW), made)
-        self.assertEqual(made["management_macs"], ["02:00:00:00:00:01", SECOND_CARD])
+        self.assertEqual(made["base_plan"], {"digest": self.authorized}, "the plan the operator authorized")
+        self.assertEqual(made["management_macs"], ["02:00:00:00:00:01"])
         self.assertEqual(made["expires"], envelope.stamp(NOW + datetime.timedelta(hours=24)))
         self.assertIn(made["digest"], out)
         self.assertNotIn(PASSWORD, out + err)
+        self.assertNotIn("MAY", out)
+
+    def two_steps(self, *options):
+        """The first step: nothing usable written, what it opens printed with its digest."""
+        code, out, err = self.envelope(*options)
+        self.assertEqual(code, 0, err)
+        self.assertFalse((self.work / "envelope.json").exists(), "nothing usable before its own authorization")
+        pending = json.loads((self.work / "envelope-pending.json").read_text())
+        self.assertEqual(oct((self.work / "envelope-pending.json").stat().st_mode & 0o777), "0o600")
+        with self.assertRaises(Refused):
+            envelope.verify(pending, json.loads(self.input_path.read_text()))  # not an envelope a console reads
+        digest = out.split("envelope digest ", 1)[1].split()[0]
+        self.assertEqual(digest, pending["pending_envelope"]["digest"])
+        return out, digest
+
+    def test_an_extra_card_needs_its_own_authorization(self):
+        """#1235 review 1, finding 5 (the lead's comment 5327)."""
+        self.plan()
+        out, digest = self.two_steps("--card", SECOND_CARD.upper())
+        self.assertIn(f"MAY CARRY THE MANAGEMENT ADDRESS  card {SECOND_CARD}", out)
+        code, _, err = self.envelope("--card", SECOND_CARD, "--authorized-envelope-digest", "2" * 64)
+        self.assertEqual((code, "is not this envelope's" in err), (1, True), err)
+        code, _, err = self.envelope("--authorized-envelope-digest", digest)  # the card left out
+        self.assertEqual((code, "not the one waiting" in err), (1, True), err)
+        code, _, err = self.cli("envelope", "--workdir", str(self.work), "--authorized-digest", self.authorized,
+                                "--decision", DECISION, "--valid-hours", "48", "--card", SECOND_CARD,
+                                "--authorized-envelope-digest", digest)
+        self.assertEqual((code, "not the one waiting" in err), (1, True), "another validity is another envelope")
+        self.assertFalse((self.work / "envelope.json").exists())
+        self.now = NOW + datetime.timedelta(hours=1)  # the second step later: the first step's times are kept
+        code, out, err = self.envelope("--card", SECOND_CARD, "--authorized-envelope-digest", digest)
+        self.assertEqual(code, 0, err)
+        made = json.loads((self.work / "envelope.json").read_text())
+        self.assertEqual((made["digest"], made["management_macs"]), (digest, ["02:00:00:00:00:01", SECOND_CARD]))
+        self.assertEqual(made["created"], envelope.stamp(NOW))
+        self.assertFalse((self.work / "envelope-pending.json").exists())
+        code, _, err = self.envelope("--card", SECOND_CARD, "--authorized-envelope-digest", digest)
+        self.assertEqual((code, "no envelope waits" in err), (1, True), "an authorization is used once")
+
+    def test_a_candidate_the_plan_keeps_is_printed_as_erasable(self):
+        self.input_path.write_text(json.dumps(zfs_input()))
+        self.plan()
+        document = json.loads(self.input_path.read_text())
+        out, digest = self.two_steps("--candidate", f"{SATA}=" + ",".join(sata_approvals(document)))
+        (line,) = [line for line in out.splitlines() if "MAY BE ERASED" in line]
+        self.assertIn(f"ID_SERIAL={SATA}", line)
+        self.assertIn("932 GiB  SYN SATA 1000", line)
+        self.assertIn("kept by the plan", line)
+        self.now = NOW + datetime.timedelta(hours=25)
+        code, _, err = self.envelope("--candidate", f"{SATA}=" + ",".join(sata_approvals(document)),
+                                     "--authorized-envelope-digest", digest)
+        self.assertEqual((code, "expired" in err), (1, True), err)
+        self.assertFalse((self.work / "envelope.json").exists())
+
+    def test_a_new_plan_discards_the_envelopes(self):
+        self.plan()
+        self.assertEqual(self.envelope()[0], 0)
+        self.two_steps("--card", SECOND_CARD)
+        (self.work / "envelope.json").write_text("{}")
+        self.input_path.write_text(json.dumps(zfs_input()))
+        self.plan()
+        self.assertEqual([p for p in ("envelope.json", "envelope-pending.json") if (self.work / p).exists()], [])
+
+    def test_an_altered_or_expired_plan(self):
+        """(d) of the review: the producer's gate refuses an altered and an expired saved plan."""
+        self.plan()
+        saved = json.loads((self.work / "plan.json").read_text())
+        altered = {**saved, "valid_until": "2099-01-01T00:00:00Z"}
+        (self.work / "plan.json").write_text(json.dumps(altered))
+        code, _, err = self.envelope()
+        self.assertEqual((code, "altered" in err), (1, True), err)
+        (self.work / "plan.json").write_text(json.dumps(saved))
+        self.now = NOW + datetime.timedelta(days=SETTINGS["plan_validity_days"] + 1)
+        code, _, err = self.envelope()
+        self.assertEqual((code, "expired" in err or "older than" in err), (1, True), err)
+        self.assertFalse((self.work / "envelope.json").exists())
 
     def test_refusals(self):
         self.plan()

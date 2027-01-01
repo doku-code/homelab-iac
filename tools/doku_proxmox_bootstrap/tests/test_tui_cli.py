@@ -26,6 +26,7 @@ sys.path.insert(0, str(HERE))
 
 from doku_proxmox_bootstrap import answer, cli, collector, envelope, plan  # noqa: E402
 from doku_proxmox_bootstrap.tui import app, screens  # noqa: E402
+from test_envelope import base_plan  # noqa: E402
 from test_generator import NOW, PASSWORD, SETTINGS, hashed  # noqa: E402
 from test_tui_model import PROFILES, SATA, SEEN, STICK, base_input  # noqa: E402
 
@@ -50,7 +51,7 @@ class Entry(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir)
         self.base = base_input()
         crypt = hashed(self.base)
-        made = envelope.build(self.base, PROFILES, SETTINGS, decision="#1 comment 1", created=NOW,
+        made = envelope.build(self.base, PROFILES, SETTINGS, base_plan=base_plan(self.base), decision="#1 comment 1", created=NOW,
                               expires=NOW + datetime.timedelta(hours=24),
                               candidates=[{"id": SATA, "approved": []}])
         self.paths = {"settings": self.dir / "settings.yaml", "observation": self.dir / "observation.json",

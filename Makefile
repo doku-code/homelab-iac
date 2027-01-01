@@ -2841,7 +2841,8 @@ pbs-config-backup:
 
 .PHONY: proxmox-install-live-discovery proxmox-install-validate-install proxmox-install-validate-single-stick \
 	proxmox-install-check proxmox-install-observe \
-	proxmox-install-check-observation proxmox-install-check-input proxmox-install-plan proxmox-install-iso
+	proxmox-install-check-observation proxmox-install-check-input proxmox-install-plan proxmox-install-iso \
+	proxmox-install-envelope
 
 # Proxmox VE automated installation (#1107; docs/guides/proxmox-ve-automated-installation.md). Offline: the package
 # tools/doku_proxmox_bootstrap and the site's settings, wrapper and targets; the provisioning chain (#1152,
@@ -2884,6 +2885,19 @@ proxmox-install-iso:
 	@test -n "$(PROXMOX_DEVICE)" || { echo "Set PROXMOX_DEVICE=<the NetBox device name>" >&2; exit 1; }
 	@test -n "$(PROXMOX_PLAN_DIGEST)" || { echo "Set PROXMOX_PLAN_DIGEST=<the plan digest the operator authorized>" >&2; exit 1; }
 	$(VENV)/bin/python scripts/proxmox-install.py iso "$(PROXMOX_DEVICE)" --authorized-digest "$(PROXMOX_PLAN_DIGEST)" $(if $(filter yes,$(PROXMOX_ISO_DOWNLOAD)),--download)
+
+# The authorization envelope for the console on the machine (#1235; private, .local/ only), behind the ISO's gate
+# (PROXMOX_PLAN_DIGEST). PROXMOX_DECISION: where the operator's decision is recorded; PROXMOX_VALID_HOURS (default 24);
+# PROXMOX_CANDIDATES: more candidate disks, each ID=FP,FP; PROXMOX_CARDS: more cards for the management address. An
+# envelope that opens more than the plan prints MAY BE ERASED (or MAY CARRY THE MANAGEMENT ADDRESS) per choice and its
+# digest, and writes nothing usable; PROXMOX_ENVELOPE_DIGEST, the digest the operator authorized, writes it. Only the
+# operator gives either digest, at the terminal or on the decision work package.
+#   scripts/secrets.py run <the input's secret path> -- make proxmox-install-envelope PROXMOX_DEVICE=<device> PROXMOX_PLAN_DIGEST=<digest> PROXMOX_DECISION='<work package and comment>' [PROXMOX_ENVELOPE_DIGEST=<digest>]
+proxmox-install-envelope:
+	@test -n "$(PROXMOX_DEVICE)" || { echo "Set PROXMOX_DEVICE=<the NetBox device name>" >&2; exit 1; }
+	@test -n "$(PROXMOX_PLAN_DIGEST)" || { echo "Set PROXMOX_PLAN_DIGEST=<the plan digest the operator authorized>" >&2; exit 1; }
+	@test -n "$(PROXMOX_DECISION)" || { echo "Set PROXMOX_DECISION=<where the operator's decision is recorded>" >&2; exit 1; }
+	$(VENV)/bin/python scripts/proxmox-install.py envelope "$(PROXMOX_DEVICE)" --authorized-digest "$(PROXMOX_PLAN_DIGEST)" --decision "$(PROXMOX_DECISION)" --valid-hours "$(or $(PROXMOX_VALID_HOURS),24)" $(foreach c,$(PROXMOX_CANDIDATES),--candidate "$(c)") $(foreach m,$(PROXMOX_CARDS),--card "$(m)") $(if $(PROXMOX_ENVELOPE_DIGEST),--authorized-envelope-digest "$(PROXMOX_ENVELOPE_DIGEST)")
 
 # #1107 step 3, the live-stick discovery route on a disposable VM (comment 4769; scripts/proxmox-install-validate.py):
 # a live-discovery slot of pve-lab boots the pinned Debian live image with a disk prepared as an old Proxmox VE disk

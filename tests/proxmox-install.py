@@ -172,12 +172,27 @@ def wrapper():
     # Another device's input copied into this device's directory: refused before anything runs.
     (work / "syn-pve-09").mkdir()
     (work / "syn-pve-09/deployment-input.json").write_text(site_text)
-    for command in ("check-input", "plan", "iso"):
+    for command in ("check-input", "plan", "iso", "envelope"):
         try:
             wrap.main([command, "syn-pve-09"])
             raise AssertionError(f"{command} accepted another device's input")
         except SystemExit as stop:
             assert "is the input of 'syn-pve-01', not of 'syn-pve-09'" in str(stop.code), stop.code
+    # The envelope stage's options reach the package as given (#1235 review 1, finding 5).
+    passed, real = [], wrap.bootstrap.main
+    wrap.bootstrap.main = lambda argv: passed.append(argv) or 0
+    try:
+        wrap.main(["envelope", "syn-pve-01", "--authorized-digest", "a" * 64, "--decision", "#1 comment 2",
+                   "--candidate", "SYN-DISK-0002=", "--card", "02:00:00:00:00:02", "--authorized-envelope-digest",
+                   "b" * 64])
+        wrap.main(["envelope", "syn-pve-01", "--authorized-digest", "a" * 64, "--decision", "#1 comment 2"])
+    finally:
+        wrap.bootstrap.main = real
+    head = ["envelope", "--settings", str(wrap.SETTINGS), "--input", str(work / "syn-pve-01/deployment-input.json"),
+            "--workdir", str(work / "syn-pve-01"), "--authorized-digest", "a" * 64, "--decision", "#1 comment 2",
+            "--valid-hours", "24"]
+    assert passed == [head + ["--candidate", "SYN-DISK-0002=", "--card", "02:00:00:00:00:02",
+                              "--authorized-envelope-digest", "b" * 64], head], passed
     observe(wrap, work)
     assert subprocess.run(["git", "check-ignore", "-q", ".local/proxmox-install/x/answer.toml"], cwd=ROOT).returncode == 0
 
@@ -307,6 +322,13 @@ def make_and_ci():
     assert "--download" in recipe("proxmox-install-iso") or "PROXMOX_ISO_DOWNLOAD" in recipe("proxmox-install-iso")
     assert '--authorized-digest "$(PROXMOX_PLAN_DIGEST)"' in recipe("proxmox-install-iso")
     assert 'test -n "$(PROXMOX_PLAN_DIGEST)"' in recipe("proxmox-install-iso"), "no ISO without the authorized digest"
+    # The envelope (#1235 review 1, finding 5): behind the plan's gate, its own digest through an approval variable.
+    body = recipe("proxmox-install-envelope")
+    for words in ('envelope "$(PROXMOX_DEVICE)"', '--authorized-digest "$(PROXMOX_PLAN_DIGEST)"',
+                  'test -n "$(PROXMOX_PLAN_DIGEST)"', 'test -n "$(PROXMOX_DECISION)"',
+                  '--authorized-envelope-digest "$(PROXMOX_ENVELOPE_DIGEST)"'):
+        assert words in body, words
+    assert "secrets.py" not in body, "the caller injects the password"
     body = recipe("proxmox-install-observe")
     assert 'observe "$(PROXMOX_DEVICE)" --host "$(PROXMOX_HOST)"' in body, body
     assert 'check-observation "$(PROXMOX_DEVICE)"' in recipe("proxmox-install-check-observation")

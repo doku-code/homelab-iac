@@ -7,6 +7,14 @@ package tools/doku_proxmox_bootstrap (stages as separate commands, each idempote
   scripts/proxmox-install.py check-input <device>
   scripts/secrets.py run <the input's secret path> -- scripts/proxmox-install.py plan <device>
   scripts/secrets.py run <the input's secret path> -- scripts/proxmox-install.py iso <device> --authorized-digest D [--download]
+  scripts/secrets.py run <the input's secret path> -- scripts/proxmox-install.py envelope <device> --authorized-digest D
+      --decision R --valid-hours H [--candidate ID=FP,FP]… [--card MAC]… [--authorized-envelope-digest E]
+
+envelope (#1235): the authorization envelope for the console on the machine, from the decision R, behind the same gate
+as iso. One that opens nothing beyond the authorized plan is written at once; one that opens more (a candidate disk
+the plan keeps, another card) prints each as MAY BE ERASED or MAY CARRY THE MANAGEMENT ADDRESS with the envelope's
+digest and writes nothing usable; once the operator has authorized that digest E, the same command with
+--authorized-envelope-digest E writes envelope.json.
 
 <device> is the NetBox device name. Its files live in .local/proxmox-install/<device>/ (git-ignored, mode 0700):
 observation.json (the hardware observation: `observe` runs the package's collector over root SSH on a running system,
@@ -148,10 +156,16 @@ def live_iso(settings, download):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=("observe", "check-observation", "check-input", "plan", "iso"))
+    parser.add_argument("command", choices=("observe", "check-observation", "check-input", "plan", "iso", "envelope"))
     parser.add_argument("device", help="the NetBox device name")
     parser.add_argument("--download", action="store_true", help="fetch the official ISO when it is not cached")
-    parser.add_argument("--authorized-digest", default="", help="iso: the plan digest the operator authorized")
+    parser.add_argument("--authorized-digest", default="", help="iso, envelope: the plan digest the operator authorized")
+    parser.add_argument("--decision", default="", help="envelope: where the operator's decision is recorded")
+    parser.add_argument("--valid-hours", default="24", help="envelope: how long it is valid (1 to 720 hours)")
+    parser.add_argument("--candidate", action="append", default=[], help="envelope: ID=FP,FP, one more candidate disk")
+    parser.add_argument("--card", action="append", default=[], help="envelope: one more card for the management address")
+    parser.add_argument("--authorized-envelope-digest", default="",
+                        help="envelope: the envelope digest the operator authorized (the second step)")
     parser.add_argument("--host", help="observe: the running system's address")
     args = parser.parse_args(argv)
     if not DEVICE.fullmatch(args.device):
@@ -177,6 +191,13 @@ def main(argv=None):
     if args.command == "iso":
         passed += ["--authorized-digest", args.authorized_digest,
                    "--source-iso", str(source_iso(bootstrap.load_settings(SETTINGS), args.download))]
+    if args.command == "envelope":
+        passed += ["--authorized-digest", args.authorized_digest, "--decision", args.decision,
+                   "--valid-hours", args.valid_hours]
+        passed += [part for value in args.candidate for part in ("--candidate", value)]
+        passed += [part for value in args.card for part in ("--card", value)]
+        if args.authorized_envelope_digest:
+            passed += ["--authorized-envelope-digest", args.authorized_envelope_digest]
     return bootstrap.main(passed)
 
 
