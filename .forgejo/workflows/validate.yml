@@ -594,14 +594,21 @@ jobs:
         run: .venv/bin/python tests/sdk-release.py
 
       # make setup-controller installed them with --require-hashes, from the Forgejo index or a release file of the forge
-      # (`name @ <url>/v<version>/<wheel>`); anonymous read, no token.
+      # (`name @ <url>/v<version>/<wheel>`); anonymous read, no token. Every line pip reads (continuations joined,
+      # comments and blank lines dropped) is one of three shapes, whole, as tests/doku-packages.py requires: no extras,
+      # no bare URL, no other option (#1104 review, finding 5).
       - name: Check the hash-pinned DokuLab packages
         run: |
           set -euo pipefail
           .venv/bin/python tests/doku-packages.py
-          pins="$(sed -n -e 's/^\([a-z0-9-]*\)==\([0-9.]*\).*/\1 \2/p' \
-            -e 's/^\([a-z0-9-]*\) @ .*\/releases\/download\/v\([0-9.]*\)\/.*/\1 \2/p' requirements-doku.txt)"
-          test "$(wc -l <<< "$pins")" = "$(grep -cE '^[a-z0-9-]+ *(==| @ )' requirements-doku.txt)"
+          lines="$(sed -e ':a' -e '/\\$/N' -e 's/[[:space:]]*\\\n[[:space:]]*/ /' -e 'ta' requirements-doku.txt \
+            | grep -vE '^[[:space:]]*(#|$)' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          forge='https://git\.doku-lab\.net'
+          bad="$(grep -vxE "doku-[a-z]+==[0-9.]+( --hash=sha256:[0-9a-f]{64})+|doku-[a-z]+ @ $forge/doku-automation/[a-z-]+-sdk/releases/download/v[0-9]+\.[0-9]+\.[0-9]+/[a-z_]+-[0-9.]+-py3-none-any\.whl --hash=sha256:[0-9a-f]{64}|--index-url $forge/api/packages/doku-automation/pypi/simple/" <<< "$lines" || true)"
+          test -z "$bad" || { echo "requirements-doku.txt: not a recognised pin: $bad" >&2; exit 1; }
+          pins="$(sed -n -e 's/^\(doku-[a-z]*\)==\([0-9.]*\) .*/\1 \2/p' \
+            -e 's/^\(doku-[a-z]*\) @ .*\/releases\/download\/v\([0-9.]*\)\/.*/\1 \2/p' <<< "$lines")"
+          test "$(wc -l <<< "$pins")" = "$(grep -cvE '^--index-url ' <<< "$lines")"
           test -n "$pins"
           while read -r name pinned; do
             installed="$(.venv/bin/python -c 'import importlib.metadata as m, sys; print(m.version(sys.argv[1]))' "$name")"

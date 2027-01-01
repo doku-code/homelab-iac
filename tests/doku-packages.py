@@ -25,6 +25,25 @@ RELEASE_URL = re.compile(re.escape(FORGE) + r"doku-automation/([a-z-]+)-sdk/rele
                          r"([a-z_]+)-([0-9.]+)-py3-none-any\.whl")
 
 
+# Every line pip reads (continuations joined, comments and blank lines left out) is one of these, whole: a registry
+# pin with its hashes, a release file of the forge with its one hash, or the Forgejo index. No extras, no bare URL,
+# no other option (-r, -c, --index-url=…, --no-binary …) (#1104 review, finding 5).
+LINES = (re.compile(r"doku-[a-z]+==[0-9.]+(?: --hash=sha256:[0-9a-f]{64})+"),
+         re.compile(r"doku-[a-z]+ @ " + RELEASE_URL.pattern + r" --hash=sha256:[0-9a-f]{64}"),
+         re.compile(r"--index-url " + re.escape(FORGEJO_INDEX)))
+
+
+def logical_lines(text):
+    """The lines as pip reads them: a trailing backslash joins the next line; comments and blank lines dropped."""
+    joined = re.sub(r"[ \t]*\\\n[ \t]*", " ", text)
+    return [line.strip() for line in joined.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+
+
+def unrecognised(text):
+    """The lines that are no recognised pin (see LINES)."""
+    return [line for line in logical_lines(text) if not any(shape.fullmatch(line) for shape in LINES)]
+
+
 def pins(text):
     """(name, version, form, hashes, url) of every requirement; fails on a line of another shape."""
     found = []
@@ -57,8 +76,30 @@ def refused(requirements, extra):
         return not (base / "target").exists() or not any((base / "target").iterdir())
 
 
+def shapes():
+    """What unrecognised refuses and what it accepts (finding 5: such lines escaped both checks before)."""
+    url = FORGE + "doku-automation/doku-netbox-sdk/releases/download/v0.5.0/doku_netbox-0.5.0-py3-none-any.whl"
+    digest = "a" * 64
+    good = [f"doku-netbox @ {url} \\\n    --hash=sha256:{digest}\n", f"doku-secrets==0.1.0 \\\n    --hash=sha256:{digest} \\\n"
+            f"    --hash=sha256:{'b' * 64}\n", f"--index-url {FORGEJO_INDEX}\n", "# a comment\n\n"]
+    for text in good:
+        assert unrecognised(text) == [], text
+    bad = [f"doku-netbox[cli] @ {url} --hash=sha256:{digest}\n",  # an extra
+           f"{url} --hash=sha256:{digest}\n",  # a bare URL
+           "https://elsewhere.example/doku_netbox-0.5.0-py3-none-any.whl --hash=sha256:" + digest + "\n",
+           "-r other.txt\n", "-c constraints.txt\n", f"--index-url={FORGEJO_INDEX}\n",
+           "--index-url https://pypi.org/simple/\n", f"doku-netbox @ {url} --hash=sha256:{digest} --no-binary :all:\n",
+           "doku-netbox==0.5.0\n", f"doku-netbox @ {url.replace('git.doku-lab.net', 'git.doku-lab.net.example')} "
+           f"--hash=sha256:{digest}\n", f"doku-netbox @ {url} \\\n    --hash=sha256:{digest} \\\n    -r x.txt\n"]
+    for text in bad:
+        assert len(unrecognised(text)) == 1, text
+
+
 def main():
-    text = "\n".join(line for line in REQUIREMENTS.read_text().splitlines() if not line.lstrip().startswith("#"))
+    shapes()
+    raw = REQUIREMENTS.read_text()
+    assert unrecognised(raw) == [], f"requirements-doku.txt: not a recognised pin: {unrecognised(raw)}"
+    text = "\n".join(line for line in raw.splitlines() if not line.lstrip().startswith("#"))
     for option in ("--extra-index-url", "--find-links", "--trusted-host", "-i ", "-f "):
         assert option not in text, f"{option}: no second source (dependency confusion)"
     found = pins(text)
