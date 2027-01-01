@@ -51,6 +51,17 @@ The reconciliation never writes the fields that lifecycle owns: its status, seri
 primary and out-of-band addresses, its ports' primary hardware address, its addresses' status and its parts. A
 difference is a review line. It is created `planned`, its addresses `reserved`.
 
+A machine given a new name keeps its device. The rename is declared on the entry (`renamed_from: <old name>`, for
+example pve-rack, the former pve-infra), and the lifecycle's repurpose renames the device in place, keeping its history:
+1. `make netbox-repurpose NETBOX_DEVICE=<name> NETBOX_OBSERVATION=<file>` takes the machine's hardware observation (the
+   collector's `doku.hardware-observation/1`). It finds the device that holds the observed identity, never one by
+   name, and it must be the entry's `renamed_from`, offline or in inventory. It saves the plan and prints its digest.
+2. `make netbox-apply NETBOX_APPLY_APPROVED=yes NETBOX_PLAN=.local/netbox/repurpose-<name>.json NETBOX_PLAN_DIGEST=…`
+   gives the device the new name and role and the state `planned`.
+
+Until then the reconciliation plans nothing for the renamed entry and says why. `renamed_from` stays on the entry:
+an entry of the old name, or a device of each name in NetBox, is refused, so the old device is never created again.
+
 <!-- netbox:generated:start -->
 ## Devices
 

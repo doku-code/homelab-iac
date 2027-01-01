@@ -4167,7 +4167,7 @@ NETBOX_SECRET_INPUTS := NETBOX_SECRET_KEY NETBOX_API_TOKEN_PEPPER NETBOX_SUPERUS
 NETBOX_SYNC := $(VENV)/bin/python scripts/netbox-sync.py
 
 .PHONY: netbox-autosync netbox-autosync-install topology-model-print
-.PHONY: netbox-check netbox-deploy netbox-identities netbox-discover netbox-discover-hardware netbox-discover-tailscale netbox-plan netbox-apply netbox-prune netbox-inventory netbox-export netbox-docs
+.PHONY: netbox-check netbox-deploy netbox-identities netbox-discover netbox-discover-hardware netbox-discover-tailscale netbox-plan netbox-apply netbox-repurpose netbox-prune netbox-inventory netbox-export netbox-docs
 
 # Offline: renders the pinned chart with our values (needs the chart download) and runs the inventory
 # reconciliation against an in-memory NetBox.
@@ -4234,6 +4234,16 @@ netbox-apply:
 	@[[ "$(NETBOX_PLAN_DIGEST)" =~ ^sha256:[0-9a-f]{64}$$ ]] || (echo "Give the digest 'make netbox-plan' printed: NETBOX_PLAN_DIGEST=sha256:<hex>" >&2; exit 1)
 	$(NETBOX_SYNC) apply --plan "$(NETBOX_PLAN)" --digest "$(NETBOX_PLAN_DIGEST)"
 	$(NETBOX_SYNC) icons
+
+# The lifecycle's repurpose of a renamed device (`renamed_from` in inventory.yaml; ADR-034, #1104): the device that holds
+# the identity of the machine's hardware observation (the collector's doku.hardware-observation/1, never a name) gets
+# the entry's name and role and the state `planned`: the same device object, its history kept. Reads NetBox only; saves
+# the plan (mode 0600) and prints its digest, which netbox-apply is given with NETBOX_PLAN set to that file.
+#   scripts/secrets.py run /netbox -- make netbox-repurpose NETBOX_DEVICE=pve-rack NETBOX_OBSERVATION=<file>
+NETBOX_REPURPOSE_PLAN ?= .local/netbox/repurpose-$(NETBOX_DEVICE).json
+netbox-repurpose:
+	@test -n "$(NETBOX_DEVICE)" && test -n "$(NETBOX_OBSERVATION)" || (echo "Name the renamed device and its observation: NETBOX_DEVICE=<name> NETBOX_OBSERVATION=<file>" >&2; exit 1)
+	$(NETBOX_SYNC) repurpose "$(NETBOX_DEVICE)" --observation "$(NETBOX_OBSERVATION)" --output "$(NETBOX_REPURPOSE_PLAN)"
 
 # NetBox follows the live state by itself: reads the cluster (GET requests only) and the hosts' own hardware and
 # switch port (root SSH, read-only), and writes what changed: the same reconciliation, planned and applied in one run

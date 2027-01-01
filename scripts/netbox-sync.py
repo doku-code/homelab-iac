@@ -9,6 +9,9 @@
   scripts/netbox-sync.py apply --digest D [--plan F]  write that saved plan, as reviewed (refused if it is another one, or
                                                       its objects changed in NetBox since; ADR-034)
   scripts/netbox-sync.py sync                         plan and apply in one run, unreviewed: the 15-minute timer only
+  scripts/netbox-sync.py repurpose <device> --observation FILE [--output FILE]
+                                                      the plan that renames the device the machine's identity selects (its
+                                                      entry's `renamed_from`), saved with its digest for `apply` (ADR-034)
   scripts/netbox-sync.py icons                        give each device role its picture in the topology diagram (plugin)
   scripts/netbox-sync.py check-plan <root> <plan>     do the VMIDs and addresses of a saved OpenTofu plan agree with NetBox?
   scripts/netbox-sync.py prune                        remove the records inventory.yaml lists under `retired`, nothing else
@@ -53,6 +56,8 @@ import yaml
 from doku_netbox import (Config, ConfigError, IntendedMachine, NetBox, NetBoxError, Operation, Plan, PlanError, Planner, Ref, apply_plan,
                          compute_plan, redact_text)
 from doku_netbox.allocation import allocation_check, planned_machines
+from doku_netbox.hardware import load_observation
+from doku_netbox.hosts import plan_repurpose
 from doku_netbox.intended import machines_from_tofu_output
 from doku_netbox.observe import ObservationError, load_snapshot, observation, parse_disk, parse_nic  # noqa: F401 - parse_* are used by tests/netbox.py
 from doku_netbox.observe import discover as observe
@@ -374,6 +379,7 @@ def reconcile(seed, machines, snapshots, api, apply, facts=None, overlay=None, p
         for name, snapshot in snapshots.items():
             if snapshot["age_hours"] > SNAPSHOT_MAX_AGE_HOURS:
                 die(f"{name}: snapshot older than {SNAPSHOT_MAX_AGE_HOURS} h; run `make netbox-discover NETBOX_SOURCE={name}`")
+    seed, waiting = held_back(seed, api)
     config = package_config(seed)
     try:
         intended = [m if isinstance(m, IntendedMachine) else IntendedMachine.from_mapping(m) for m in machines]
@@ -385,11 +391,90 @@ def reconcile(seed, machines, snapshots, api, apply, facts=None, overlay=None, p
         (planner,) = made
         assert planner.operations is plan.operations and planner.review is plan.review
         Local(seed, config, plan, planner).complete(intended, snapshots, facts or {}, overlay)
-        plan.review[:] = [operator_hint(line) for line in parked_review(plan.review, intended, snapshots.get(config.iac_source), parked)]
+        plan.review[:] = waiting + [operator_hint(line) for line in parked_review(plan.review, intended, snapshots.get(config.iac_source), parked)]
         applied = apply_saved(Plan.from_json(plan.to_json()), api, netbox_url) if apply else None
     except PlanError as error:
         die(str(error))
     return Result(plan, applied)
+
+
+def renames(seed):
+    """The renamed devices of inventory.yaml, new name -> old (`renamed_from`, #1104): a repurposed machine keeps its
+    NetBox device, which the lifecycle's repurpose renames. The mark stays after the rename: an entry of the old name
+    is refused, so that the synchronization can never create the old device again beside the renamed one."""
+    names, found = {entry["name"] for entry in seed["devices"]}, {}
+    for entry in seed["devices"]:
+        old = entry.get("renamed_from")
+        if old is None:
+            continue
+        if not isinstance(old, str) or not old or old == entry["name"] or old in found.values():
+            die(f"device {entry['name']}: `renamed_from` must name one other device, once")
+        if old in names:
+            die(f"device {old}: renamed to {entry['name']} (`renamed_from`); an entry of the old name would be a second device")
+        found[entry["name"]] = old
+    return found
+
+
+def held_back(seed, api):
+    """inventory.yaml without the renamed devices whose repurpose is not applied yet (NetBox still has the old name and
+    not the new one), and a review line for each: planned under its new name, such a device would be created a second
+    time. Both names in NetBox is refused. An empty NetBox (no site yet) has nothing to rename: every device is
+    created under its name."""
+    moved = renames(seed)
+    sites = [s for s in api.list("dcim/sites", {"slug": seed["site"]["slug"]}) if s.get("slug") == seed["site"]["slug"]] if moved else []
+    if not sites:
+        return seed, []
+    held, lines = set(), []
+    for new, old in sorted(moved.items()):
+        has = {name: [d for d in api.list(DEVICES, {"name": name, "site_id": sites[0]["id"]}) if d.get("name") == name] for name in (new, old)}
+        if has[new] and has[old]:
+            die(f"device {new}: NetBox has a device {new} and a device {old}; the repurpose renames one device: remove the duplicate first")
+        if has[old]:
+            held.add(new)
+            lines.append(f"device {new}: NetBox still calls it {old}; nothing is planned for it until its repurpose is applied "
+                         f"(`make netbox-repurpose NETBOX_DEVICE={new} NETBOX_OBSERVATION=<file>`, then `make netbox-apply` with that plan)")
+    if not held:
+        return seed, []
+    kept = dict(seed)
+    kept["devices"] = [entry for entry in seed["devices"] if entry["name"] not in held]
+    kept["cables"] = [cable for cable in seed.get("cables", []) if not {cable["a"][0], cable["b"][0]} & held]
+    return kept, lines
+
+
+def cmd_repurpose(seed, args):
+    """The lifecycle's repurpose of a renamed device (ADR-034; the operator's decision on #1104): the device that holds
+    the identity of the machine's hardware observation (`doku.hardware-observation/1`, the collector's; never a name)
+    gets the entry's name and role and the state `planned`, the same device object with its history. Reads NetBox only;
+    the plan is saved with its digest for `apply`, never applied here. Refused: an observation that selects another
+    device than the entry's `renamed_from`, and a plan with conflicts (nothing saved)."""
+    if not args or args[0].startswith("-"):
+        die("usage: netbox-sync.py repurpose <device> --observation FILE [--output FILE]")
+    name, found = args[0], options(args[1:], ("--observation", "--output"))
+    old = renames(seed).get(name) or die(f"device {name}: no entry of inventory.yaml with `renamed_from`; a repurpose follows a declared rename")
+    entry = next(entry for entry in seed["devices"] if entry["name"] == name)
+    source = found.get("--observation") or die("repurpose needs --observation FILE: the machine's doku.hardware-observation/1")
+    try:
+        data = json.loads(Path(source).read_text())
+    except (OSError, ValueError) as error:
+        die(f"{source}: not a readable JSON observation ({type(error).__name__})")
+    plan = plan_repurpose(NetBox(NETBOX_URL, sync_token()), load_observation(data), name, entry["role"], netbox_url=NETBOX_URL)
+    for op in plan.operations:
+        if op.before.get("name") not in (old, name):
+            die(f"device {name}: the observation selects the device {op.before.get('name')}, not {old}; nothing saved")
+    for line in plan.lines():
+        print(line)
+    for line in plan.review:
+        print(f"review: {redact_text(line)}")
+    if plan.conflicts:
+        for conflict in plan.conflicts:
+            print(f"conflict: {redact_text(conflict.line())}")
+        die(f"device {name}: {len(plan.conflicts)} conflict(s) need a person's decision; nothing saved")
+    if not plan.operations:
+        print(f"device {name}: NetBox holds it already under this name and role, planned; nothing to apply")
+        return
+    output = Path(found.get("--output") or SNAPSHOTS / f"repurpose-{name}.json")
+    write_private(output, plan.to_json())
+    print(f"\nplan saved: {shown(output)}\ndigest: {plan.digest()}")
 
 
 def apply_saved(plan, api, netbox_url, expect_digest=None):
@@ -1153,10 +1238,10 @@ def run(argv):
         return cmd_document(argv[1:])
     if argv and argv[0] == "doku-config":
         return cmd_doku_config(argv[1:])
-    if not argv or argv[0] not in ("discover", "discover-hardware", "discover-tailscale", "plan", "apply", "sync", "icons", "prune",
-                                   "identities", "check-plan"):
+    if not argv or argv[0] not in ("discover", "discover-hardware", "discover-tailscale", "plan", "apply", "sync", "repurpose", "icons",
+                                   "prune", "identities", "check-plan"):
         die("usage: netbox-sync.py discover <source> | discover-hardware [device ...] | discover-tailscale | plan [--output FILE] | "
-            "apply --digest D [--plan FILE] | sync | icons | prune | identities | check-plan <root> <plan> | export <directory> | "
+            "apply --digest D [--plan FILE] | sync | repurpose <device> --observation FILE [--output FILE] | icons | prune | identities | check-plan <root> <plan> | export <directory> | "
             "document <page> | doku-config [--check]")
     seed = load_seed()
     if argv[0] == "discover":
@@ -1177,6 +1262,8 @@ def run(argv):
         cmd_plan(seed, argv[1:])
     elif argv[0] == "apply":
         cmd_apply(seed, argv[1:])
+    elif argv[0] == "repurpose":
+        cmd_repurpose(seed, argv[1:])
     else:
         if argv[1:]:
             die("usage: netbox-sync.py sync")

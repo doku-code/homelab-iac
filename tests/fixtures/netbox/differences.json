@@ -709,7 +709,7 @@
  "command/usage": {
   "stderr": {
    "only after": [
-    "netbox-sync: usage: netbox-sync.py discover <source> | discover-hardware [device ...] | discover-tailscale | plan [--output FILE] | apply --digest D [--plan FILE] | sync | icons | prune | identities | check-plan <root> <plan> | export <directory> | document <page> | doku-config [--check]"
+    "netbox-sync: usage: netbox-sync.py discover <source> | discover-hardware [device ...] | discover-tailscale | plan [--output FILE] | apply --digest D [--plan FILE] | sync | repurpose <device> --observation FILE [--output FILE] | icons | prune | identities | check-plan <root> <plan> | export <directory> | document <page> | doku-config [--check]"
    ],
    "only before": [
     "netbox-sync: usage: netbox-sync.py discover <source> | discover-hardware [device ...] | discover-tailscale | plan | apply | icons | prune | identities | check-plan <root> <plan> | export <directory> | document <page>"

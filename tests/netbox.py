@@ -208,6 +208,12 @@ def make_guards():
         refused = subprocess.run(["make", "-C", str(ROOT), "netbox-apply", "NETBOX_APPLY_APPROVED=yes", f"NETBOX_PLAN_DIGEST={digest}"],
                                  capture_output=True, text=True)
         assert refused.returncode != 0 and "Give the digest" in refused.stderr, (digest, refused.stderr)
+    repurpose_recipe = re.search(r"^netbox-repurpose:.*?(?=^\S)", make, re.M | re.S).group(0)
+    assert '$(NETBOX_SYNC) repurpose "$(NETBOX_DEVICE)" --observation "$(NETBOX_OBSERVATION)" --output "$(NETBOX_REPURPOSE_PLAN)"' in repurpose_recipe
+    assert "apply" not in repurpose_recipe, "the repurpose saves its plan; netbox-apply writes it"
+    for given in ([], ["NETBOX_DEVICE=pve-rack"], ["NETBOX_OBSERVATION=x.json"]):
+        refused = subprocess.run(["make", "-C", str(ROOT), "netbox-repurpose", *given], capture_output=True, text=True)
+        assert refused.returncode != 0 and "Name the renamed device" in refused.stderr, (given, refused.stderr)
     unit = (DIR / "autosync/netbox-autosync.service").read_text()
     assert "make --no-print-directory netbox-autosync NETBOX_AUTOSYNC_APPROVED=yes" in unit and "prune" not in unit
     assert not re.search(r"(?i)(token|password)\s*=", unit), "credentials come from the secret store at run time"
@@ -394,10 +400,13 @@ def reconciliation():
     assert k3s["cluster"] == cluster["doku-lab"] and k3s["tags"] == [tags["iac"]]
     assert k3s["custom_fields"] == {"proxmox_vmid": 310, "defined_in": sync.SOURCE_URL + "terraform/stacks/k3s"}
     assert k3s["memory"] == 4096 and k3s["device"] == device["pve-lab"]["id"], "sizing and host observed"
-    # #1104: a machine bought and not connected is a planned device with only what the operator stated: no serial,
-    # port, cluster, rack or address until discovery; nothing observed is invented for it.
-    planned = [d for d in seed["devices"] if d.get("status") == "planned"]
-    assert {d["name"] for d in planned} >= {"pve-k3s-01", "pve-k3s-02", "pve-k3s-03"}
+    # #1104: a machine bought and not connected is a lifecycle device with only what the operator stated: no serial,
+    # port, cluster, rack or address until discovery; nothing observed is invented for it; created planned.
+    planned = [d for d in seed["devices"] if d["name"].startswith("pve-k3s-")]
+    assert {d["name"] for d in planned} == {"pve-k3s-01", "pve-k3s-02", "pve-k3s-03"}
+    assert all(d.get("lifecycle") is True and "status" not in d for d in planned), "the lifecycle owns their status"
+    for entry in planned:
+        assert device[entry["name"]]["status"] == "planned" and not device[entry["name"]].get("serial"), entry["name"]
     for entry in planned:
         assert not set(entry) & {"serial", "ports", "cluster", "rack", "position", "address", "facts"}, entry["name"]
         made = device[entry["name"]]
@@ -1372,10 +1381,15 @@ def seed_and_inventory():
         assert types[device["type"]]["manufacturer"] != "Unidentified" or device.get("review"), f"{device['name']}: unread hardware must be flagged for review"
         assert device.get("rack") is None or device["rack"] in racks, device["name"]
         sync.device_ports(device, types[device["type"]])  # every member and parent is a port of the device
-    # pve-infra left the cluster and is off (#1115): no facts to read, no cluster, offline; the device itself stays.
+    # pve-infra left the cluster and is off (#1115): no facts to read, no cluster; the same device becomes pve-rack through
+    # the lifecycle's repurpose (#1104): renamed, under the lifecycle, no status of the sync's.
     assert {d["name"] for d in seed["devices"] if d.get("facts")} == {"pve-management", "pve-core", "pve-lab", "pve-compute"}
-    infra = next(d for d in seed["devices"] if d["name"] == "pve-infra")
-    assert "cluster" in infra and infra["cluster"] is None and infra["status"] == "offline" and infra["type"] == "beelink-mini-s"
+    rack = next(d for d in seed["devices"] if d["name"] == "pve-rack")
+    assert "cluster" in rack and rack["cluster"] is None and "status" not in rack and rack["type"] == "beelink-mini-s"
+    assert rack["renamed_from"] == "pve-infra" and rack["lifecycle"] is True and sync.renames(seed) == {"pve-rack": "pve-infra"}
+    assert not any(d["name"] == "pve-infra" for d in seed["devices"])
+    assert {d["name"] for d in seed["devices"] if d.get("lifecycle")} == {"pve-rack", "pve-k3s-01", "pve-k3s-02", "pve-k3s-03"}, \
+        "the running nodes stay outside the lifecycle: the sync keeps writing what it writes for them"
     # Stated cables: both ends are ports of their devices, no port twice, none for a host that hears the switch itself.
     by_name = {d["name"]: d for d in seed["devices"]}
     ends = [tuple(end) for cable in seed["cables"] for end in (cable["a"], cable["b"])]
@@ -1658,11 +1672,125 @@ def parked_guests():
     assert fresh.get(vms, name="jellyfin")["status"] == "offline"
 
 
+def repurpose():
+    """#1104 (the operator's decision, comment 5012): pve-infra becomes pve-rack, the same NetBox device. Until the
+    lifecycle's repurpose is applied the sync plans nothing for the renamed entry (it would create a second device);
+    `repurpose` binds the machine's observation by its identity, never by name, saves the plan with its digest, and
+    `apply --digest` renames the device in place; the sync then follows and never brings the old name, role or status
+    back. Refused: an entry of the old name, both names in NetBox, an observation of another device, a device that is
+    not offline or in inventory (nothing saved)."""
+    import json
+    seed = yaml.safe_load((DIR / "inventory.yaml").read_text())
+    seed["cables"] = []
+    before = copy.deepcopy(seed)  # the entry as it stood: pve-infra, outside the lifecycle, offline
+    entry = next(d for d in before["devices"] if d["name"] == "pve-rack")
+    for key in ("renamed_from", "lifecycle"):
+        del entry[key]
+    entry.update(name="pve-infra", status="offline")
+    observed = {"doku-lab": snapshots()["doku-lab"]}
+    seen = json.loads((ROOT / "tools/doku_proxmox_bootstrap/tests/fixtures/hardware-observation.json").read_text())
+    api = FakeNetBox()
+    sync.reconcile(before, MACHINES, observed, api, True, facts(), parked=())
+    infra = api.get("dcim/devices", name="pve-infra")
+    infra["serial"] = seen["identity"]["system"]["serial"]  # what NetBox recorded of the machine before it left
+    # The renamed entry before the repurpose: nothing planned for it, a review line says why; the other devices planned as usual.
+    plan = sync.reconcile(seed, MACHINES, observed, api, False, facts(), parked=())
+    assert not [op for op in plan.operations if "pve-rack" in op or "pve-infra" in op], plan.operations
+    assert any(line.startswith("device pve-rack: NetBox still calls it pve-infra; nothing is planned for it") for line in plan.review)
+    # Refused before anything is planned: an entry of the old name beside the renamed one; both names in NetBox.
+    doubled = copy.deepcopy(seed)
+    doubled["devices"].append({**entry})
+    refused(lambda: sync.reconcile(doubled, MACHINES, observed, api, False, facts(), parked=()), "an entry of the old name would be a second device")
+    saved = {name: getattr(sync, name) for name in ("load_seed", "NetBox", "PLAN_FILE", "SNAPSHOTS")}
+
+    def command(argv):
+        printed, code = [], 0
+        sync.print = lambda *args, **kw: printed.append(" ".join(str(a) for a in args))
+        try:
+            sync.main(argv)
+        except SystemExit as error:
+            code = error.code
+        finally:
+            del sync.print
+        return code, "\n".join(printed).splitlines()
+
+    with tempfile.TemporaryDirectory() as directory:
+        observation = Path(directory) / "observation.json"
+        observation.write_text(json.dumps(seen))
+        output = Path(directory) / "repurpose.json"
+        try:
+            sync.load_seed, sync.NetBox, sync.SNAPSHOTS = (lambda: seed), (lambda url, token: api), Path(directory)
+            sync.os.environ["NETBOX_SYNC_TOKEN"] = "synthetic-token"
+            # An observation that selects another device (the identity NetBox holds for pve-core): nothing saved.
+            core = api.get("dcim/devices", name="pve-core")
+            held, core["serial"], infra["serial"] = (core["serial"], core["status"]), infra["serial"], "SYN-OTHER-0002"
+            core["status"] = "offline"  # repurposable itself: only the name of the entry's `renamed_from` refuses it
+            code, out = command(["repurpose", "pve-rack", "--observation", str(observation), "--output", str(output)])
+            assert code == 2 and "selects the device pve-core, not pve-infra; nothing saved" in out[-1] and not output.exists(), (code, out)
+            (core["serial"], core["status"]), infra["serial"] = held, seen["identity"]["system"]["serial"]
+            # A device that is not offline or in inventory is a conflict: nothing saved.
+            infra["status"] = "active"
+            code, out = command(["repurpose", "pve-rack", "--observation", str(observation), "--output", str(output)])
+            assert code and any(line.startswith("conflict: ") for line in out) and not output.exists(), (code, out)
+            infra["status"] = "offline"
+            for argv in (["repurpose", "pve-core", "--observation", str(observation)], ["repurpose", "pve-rack"]):
+                code, out = command(argv)
+                assert code and not output.exists(), argv
+            # The plan: one update of the same device, saved with its digest.
+            writes = len(api.writes)
+            code, out = command(["repurpose", "pve-rack", "--observation", str(observation), "--output", str(output)])
+            assert code == 0 and len(api.writes) == writes, (code, out)
+            assert out[0] == "update  device pve-infra: repurposed as pve-rack (hypervisor), planned", out
+            digest = out[-1].removeprefix("digest: ")
+            assert re.fullmatch(r"sha256:[0-9a-f]{64}", digest) and oct(output.stat().st_mode & 0o777) == "0o600"
+            # Applied by its digest: the same device object, renamed, planned.
+            code, out = command(["apply", "--plan", str(output), "--digest", digest])
+            assert code == 0, (code, out)
+            rack = api.get("dcim/devices", id=infra["id"])
+            assert rack["name"] == "pve-rack" and rack["status"] == "planned" and rack["serial"] == seen["identity"]["system"]["serial"]
+            assert len(api.objects["dcim/devices"]) == len({d["id"] for d in api.objects["dcim/devices"]}) and \
+                not [d for d in api.objects["dcim/devices"] if d["name"] == "pve-infra"], "no second device"
+            code, out = command(["repurpose", "pve-rack", "--observation", str(observation), "--output", str(output)])
+            assert code == 0 and out[-1].endswith("nothing to apply"), out
+        finally:
+            sync.os.environ.pop("NETBOX_SYNC_TOKEN", None)
+            for name, value in saved.items():
+                setattr(sync, name, value)
+    # The sync follows: nothing reverses the name, the role or the lifecycle's status, and nothing creates pve-infra again.
+    plan = sync.reconcile(seed, MACHINES, observed, api, True, facts(), parked=())
+    assert not [op for op in plan.operations if op.startswith("create  device ")], plan.operations
+    rack = api.get("dcim/devices", id=infra["id"])
+    assert rack["name"] == "pve-rack" and rack["status"] == "planned", rack
+    assert not [op for op in sync.reconcile(seed, MACHINES, observed, api, False, facts(), parked=()).operations if "device pve-rack" in op]
+    # Both names in NetBox (a device created meanwhile under the old one): refused.
+    api.create("dcim/devices", {**{k: v for k, v in rack.items() if k != "id"}, "name": "pve-infra", "serial": ""})
+    refused(lambda: sync.reconcile(seed, MACHINES, observed, api, False, facts(), parked=()), "remove the duplicate first")
+
+
+def refused(call, words):
+    """The call ends as `die` ends it (exit 2), its message naming `words`."""
+    import contextlib
+    import io
+    err = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(err):
+            call()
+    except SystemExit as error:
+        assert error.code == 2 and words in err.getvalue(), (error.code, err.getvalue())
+    else:
+        raise AssertionError(f"not refused: {words}")
+
+
 def device_out_of_cluster():
     """A device declared with `cluster: null` (#1115, pve-infra) leaves its cluster: the planned update names the
     cluster and the status, the next plan nothing; a device without the key keeps its cluster, as the package does."""
     seed = yaml.safe_load((DIR / "inventory.yaml").read_text())
     seed["cables"] = []
+    # The entry as it stood before its repurpose (#1104): named pve-infra, outside the lifecycle, declared offline.
+    entry = next(d for d in seed["devices"] if d["name"] == "pve-rack")
+    for key in ("renamed_from", "lifecycle"):
+        del entry[key]
+    entry.update(name="pve-infra", status="offline")
 
     def taken():
         return {"doku-lab": snapshots()["doku-lab"]}
@@ -1729,6 +1857,7 @@ def main():
     reviewed_plan()
     parked_guests()
     device_out_of_cluster()
+    repurpose()
     wireless_and_tunnels()
     allocation()
     host_facts()
