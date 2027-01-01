@@ -2248,7 +2248,8 @@ def test_nvme_host_scripts():
         assert code == 0, err
 
         # boot-nvme: both disks by the fixed templates, read back, then the order scsi0 and the start.
-        for mode, args in (("debian", both()), ("installed", both(pv.NVME_BOOT)), ("reversed", reversed_)):
+        twin = both().replace("serial=DOKUSYN-NVME-2", "serial=drive-scsi2")
+        for mode, args in (("debian", both()), ("installed", both(pv.NVME_BOOT)), ("reversed", reversed_), ("twin", twin)):
             code, out, err, log, files = host("boot-nvme", "902", lease, mode, local=stored)
             assert code == 0 and log[-5:] == [f"qm set 902 --args {args}", "qm config 902", "qm set 902 --boot order=scsi0",
                                               "qm config 902", "qm start 902"], (mode, err, log)
@@ -2280,14 +2281,15 @@ def test_nvme_host_scripts():
 
         # Every stop removes exactly one allowed combination; any other `args` are refused and stay.
         assert reversed_.index("DOKUSYN-NVME-2") < reversed_.index("DOKUSYN-NVME-1") and reversed_ != both()
-        for allowed in (both(), both(pv.NVME_BOOT), reversed_, with_stick, pv.STICK_ARGS.format(path=path(stick))):
+        for allowed in (both(), both(pv.NVME_BOOT), reversed_, twin, with_stick, pv.STICK_ARGS.format(path=path(stick))):
             for script, status in (("stop", "running"), ("detach", "stopped"), ("unstick", "running")):
                 code, out, err, log, files = host(script, "902", lease, config=PROTECT_CONFIG + f"args: {allowed}\n", status=status)
                 assert code == 0 and "qm set 902 --delete args" in log and "args:" not in (state / "config").read_text(), (script, allowed, err)
         for other in (both(vm="903"), both(pv.NVME_BOOT).replace("dokunvme1,bootindex=1", "dokunvme1") + ",bootindex=1",
                       both() + " " + pv.STICK_ARGS.format(path=path(stick)), pv.NVME_ARGS.format(path=path(nvme[1]), slot=1),
                       both().replace("serial=DOKUSYN-NVME-2", "serial=OTHER"), both() + " -device foo",
-                      pv.STICK_ARGS.format(path=path(stick)) + " " + reversed_, reversed_ + pv.NVME_BOOT):
+                      pv.STICK_ARGS.format(path=path(stick)) + " " + reversed_, reversed_ + pv.NVME_BOOT,
+                      both().replace("serial=DOKUSYN-NVME-1", "serial=drive-scsi2"), twin.replace("drive-scsi2", "drive-scsi3")):
             code, out, err, log, files = host("stop", "902", lease, config=PROTECT_CONFIG + f"args: {other}\n", status="running")
             assert code == 2 and "not this run's stick" in err and "qm set 902 --delete args" not in log, (other, err)
         code, out, err, log, files = host("boot-disk", "902", lease, "scsi1", config=PROTECT_CONFIG + f"args: {both()}\n")

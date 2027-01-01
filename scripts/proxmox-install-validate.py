@@ -234,6 +234,9 @@ stick_args() { printf '%s' "STICK_ARGS"; }
 NVME_MACHINE = "storage-protection"
 NVME_SLOTS = {1: 32 * 1024 ** 3, 2: 4 * 1024 ** 3}  # bytes
 NVME_ARGS = "-drive file={path},if=none,id=dokunvme{slot},format=raw -device nvme,serial=DOKUSYN-NVME-{slot},drive=dokunvme{slot}"
+# The "ambiguous" case (the lead, 2027-01-01): slot 2 reports the short serial QEMU gives the SCSI disk scsi2, the key a
+# mirror's second target is named by, so that one filter value matches two observed disks of different buses.
+NVME_TWIN_SERIAL = "drive-scsi2"
 NVME_BOOT = ",bootindex=1"  # slot 1 ahead of the configuration's order: the installed system of the NVMe case
 NVME_PATH = r"""
 nvme_path() {
@@ -244,15 +247,19 @@ nvme_path() {
 }
 nvme_args() { printf '%s' "NVME_ARGS"; }
 nvme_reversed() { printf '%s' "NVME_REVERSED"; }
+nvme_twin() { printf '%s' "NVME_TWIN"; }
 nvme_stored() {
   [ -f "$1" ] && [ ! -L "$1" ] || { echo "refused: $1 is not a stored NVMe image" >&2; exit 2; }
   [ "$(stat -c '%u %a' -- "$1")" = "0 600" ] || { echo "refused: $1 is not root's only" >&2; exit 2; }
 }
 """.replace("NVME_ARGS", NVME_ARGS.format(path="$1", slot=1) + "$3 " + NVME_ARGS.format(path="$2", slot=2)).replace(
-    "NVME_REVERSED", NVME_ARGS.format(path="$2", slot=2) + " " + NVME_ARGS.format(path="$1", slot=1))
+    "NVME_REVERSED", NVME_ARGS.format(path="$2", slot=2) + " " + NVME_ARGS.format(path="$1", slot=1)).replace(
+    "NVME_TWIN", NVME_ARGS.format(path="$1", slot=1) + " " + NVME_ARGS.format(path="$2", slot=2).replace(
+        "serial=DOKUSYN-NVME-2", f"serial={NVME_TWIN_SERIAL}"))
 # The `args` a VM of the range may carry, exactly: the stick alone, the stick with both NVMe disks, both NVMe disks
 # (Debian's boot), both with slot 1 booting first (the installed system of the NVMe case), both with slot 2 given first
-# (Debian's boot in the order case). Nothing else. Called as a
+# (Debian's boot in the order case), both with slot 2 reporting scsi2's short serial (the ambiguous case). Nothing
+# else. Called as a
 # statement, not in a command substitution (where bash drops `set -e`): a path refused stops the script.
 ALLOWED_ARGS = r"""
 allowed_args() {
@@ -265,7 +272,7 @@ allowed_args() {
     s="$(stick_args "$p")"
     allowed+="$s"$'\n'"$s $(nvme_args "$p1" "$p2" "")"$'\n'
   done
-  allowed+="$(nvme_args "$p1" "$p2" "")"$'\n'"$(nvme_args "$p1" "$p2" "NVME_BOOT")"$'\n'"$(nvme_reversed "$p1" "$p2")"$'\n'
+  allowed+="$(nvme_args "$p1" "$p2" "")"$'\n'"$(nvme_args "$p1" "$p2" "NVME_BOOT")"$'\n'"$(nvme_reversed "$p1" "$p2")"$'\n'"$(nvme_twin "$p1" "$p2")"$'\n'
 }
 """.replace("NVME_BOOT", NVME_BOOT)
 # Every stop and detach removes the stick's `args` when they are exactly this VM's stick, and refuses any other `args`.
@@ -461,10 +468,11 @@ HOST_UNSTICK = OWN_VM + OWNED + UNSTICK + r"""echo done
 
 # This lease's VM, stopped, without a CD-ROM and without `args`, booted with both NVMe disks attached: `debian` from
 # scsi0 (the preparation and the listings before and after), `installed` with slot 1 ahead of scsi0 (the installed
-# system of the NVMe case), `reversed` from scsi0 with slot 2's device given first (the order case's observation).
+# system of the NVMe case), `reversed` from scsi0 with slot 2's device given first (the order case's observation),
+# `twin` from scsi0 with slot 2 reporting scsi2's short serial (the ambiguous case's observation).
 # `args` are read back before the start.
 HOST_BOOT_NVME = OWN_VM + r"""mode="$3"
-[[ "$mode" =~ ^(debian|installed|reversed)$ ]] || { echo "refused" >&2; exit 2; }
+[[ "$mode" =~ ^(debian|installed|reversed|twin)$ ]] || { echo "refused" >&2; exit 2; }
 """ + OWNED + r"""test "$(qm status "$vmid")" = "status: stopped" || { echo "refused: VM $vmid is not stopped" >&2; exit 2; }
 config="$(qm config "$vmid")"
 grep -q '^scsi4:' <<<"$config" || { echo "refused: VM $vmid is not a storage-protection machine" >&2; exit 2; }
@@ -475,7 +483,11 @@ p2="$(nvme_path 2)"
 nvme_stored "$p1"
 nvme_stored "$p2"
 if [ "$mode" = installed ]; then boot="NVME_BOOT"; else boot=""; fi
-if [ "$mode" = reversed ]; then args="$(nvme_reversed "$p1" "$p2")"; else args="$(nvme_args "$p1" "$p2" "$boot")"; fi
+case "$mode" in
+  reversed) args="$(nvme_reversed "$p1" "$p2")" ;;
+  twin) args="$(nvme_twin "$p1" "$p2")" ;;
+  *) args="$(nvme_args "$p1" "$p2" "$boot")" ;;
+esac
 qm set "$vmid" --args "$args" >/dev/null
 seen="$(qm config "$vmid" | sed -n 's/^args: //p')"
 [ "$seen" = "$args" ] || { echo "refused: VM $vmid has args '$seen', not its NVMe disks': not started" >&2; exit 3; }
