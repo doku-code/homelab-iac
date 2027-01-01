@@ -181,9 +181,14 @@ def test_discovery():
         assert not list(box.iterdir())
         code_, digest = receiver.store(box, good, now)
         assert code_ == 201 and [p.name for p in box.iterdir()] == [f"19700101T000000Z-{digest}.json"]
-        assert receiver.store(box, good, time.gmtime(99)) == (200, digest) and len(list(box.iterdir())) == 1
+        sys.path.insert(0, str(ROOT / "tools/doku_proxmox_bootstrap/src"))
+        from doku_proxmox_bootstrap import observation
+        assert observation.digest(json.loads(good)).startswith(digest), "the digest on the console is the one the controller prints"
+        assert receiver.store(box, good + b" ", time.gmtime(99)) == (200, digest) and len(list(box.iterdir())) == 1
         receiver.KEEP = 1
-        assert receiver.store(box, good + b" ", now)[0] == 507 and len(list(box.iterdir())) == 1
+        assert receiver.store(box, good.replace(b"[]", b"[1]"), now)[0] == 507 and len(list(box.iterdir())) == 1
+    sent = (ROLE / "files/send.py").read_text()
+    assert all(key in schema["required"] and f"seen.get('{key}')" in sent for key in ("storage", "network", "anomalies"))
     hook = code(render("discovery-hook.sh.j2"))
     assert not re.search(r"\b(mount|mkfs|dd|wipefs|sfdisk|sgdisk|parted|vgchange)\b", hook), "it touches no disk"
     subprocess.run(["sh", "-n"], input=hook, text=True, check=True)

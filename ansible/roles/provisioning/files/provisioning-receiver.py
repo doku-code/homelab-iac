@@ -24,12 +24,12 @@ def store(directory, body, now):
         return 400, "not JSON"
     if not isinstance(document, dict) or document.get("schema") != SCHEMA:
         return 400, f"not a {SCHEMA}"
-    digest = hashlib.sha256(body).hexdigest()[:12]
+    digest = hashlib.sha256(json.dumps(document, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:12]
     kept = [p.name for p in directory.glob("*.json")]
     if any(name.endswith(f"-{digest}.json") for name in kept):
         return 200, digest
     if len(kept) >= KEEP:
-        return 507, "full: the controller removes the handled ones"
+        return 507, "full: a person removes the handled ones on the provisioning server"
     partial = directory / f".{digest}"
     partial.write_bytes(body)
     partial.rename(directory / f"{time.strftime('%Y%m%dT%H%M%SZ', now)}-{digest}.json")

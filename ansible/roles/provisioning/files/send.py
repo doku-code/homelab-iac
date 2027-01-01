@@ -15,7 +15,7 @@ def main(server, collector):
         print("DISCOVERY FAILED: the collector stopped:", done.stderr.decode(errors="replace")[-400:])
         return 1
     seen = json.loads(done.stdout)
-    print(f"read: {len(seen.get('disks') or [])} disks, {len(seen.get('interfaces') or [])} network cards, "
+    print(f"read: {len(seen.get('storage') or [])} disks, {len(seen.get('network') or [])} network cards, "
           f"{len(seen.get('anomalies') or [])} remarks")
     request = urllib.request.Request(f"http://{server}/observations", data=done.stdout, headers={"Content-Type": "application/json"})
     try:

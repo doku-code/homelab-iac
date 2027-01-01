@@ -21,7 +21,7 @@ choose --default discovery target && goto ${target} || goto menu
 :discovery
 echo Loading the discovery system (1.4 GB)
 imgfree
-kernel ${live}/vmlinuz boot=live components ip=dhcp BOOTIF=01-${netX/mac:hexhyp} fetch=${live}/filesystem.squashfs hooks=http://{{ provisioning_address }}/discovery/hook noeject initrd=initrd.img || goto failed
+kernel ${live}/vmlinuz boot=live components BOOTIF=01-${netX/mac:hexhyp} fetch=${live}/filesystem.squashfs hooks=http://{{ provisioning_address }}/discovery/hook noeject initrd=initrd.img || goto failed
 initrd ${live}/initrd.img || goto failed
 boot || goto failed
 
