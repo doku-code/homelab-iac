@@ -99,17 +99,17 @@ deployment_profiles:
     lvm: {swapsize: 4}
     reboot_mode: power-off
     first_boot_ordering: fully-up
-  # ZFS for the P340 is provisional: the operator confirms it with the first P340's plan. No VM run installs it yet (the
-  # validation profile is ext4, and the post-installation read expects an LVM volume group): a ZFS validation run is a
-  # prerequisite of the first P340 installation (phase B).
+  # The P340 (operator, 2027-01-01, #1099 comment 5545): one NVMe for Proxmox, LVM on ext4, never a mirror. A second
+  # NVMe is optional, holds guests, and is never touched by the installation. Same storage as the validation profile
+  # (tests/proxmox-install.py), so the VM run proves it.
   cluster-member:
-    description: the three P340, future members of doku-lab; one disk, ZFS without redundancy (snapshots, replication)
+    description: the three P340, future members of doku-lab; one disk, LVM on ext4; a second disk stays untouched
     role: proxmox cluster node of doku-lab
     cluster: member
     disks: 1
-    filesystem: zfs
+    filesystem: ext4
     min_size_bytes: 32000000000
-    zfs: {raid: raid0, ashift: 12, compress: lz4}
+    lvm: {swapsize: 4}
     reboot_mode: power-off
     first_boot_ordering: fully-up
   # The validate run's profile: equal to rack-utility on every key but description and role (tests/proxmox-install.py),
