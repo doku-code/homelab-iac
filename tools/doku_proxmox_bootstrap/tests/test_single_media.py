@@ -97,7 +97,9 @@ class Controls(Stick):
         changed = validation.changed_target(self.bundle(), SEEN, SATA, NOW, STICK)
         (target,) = [d for d in changed.derived["disks"] if d["role"] == "target"]
         self.assertEqual(target["udev"]["ID_SERIAL"], SATA)
-        self.assertIn(f"-> {SATA} (inside the envelope). The plan was recomputed", changed.message)
+        self.assertIn(f"-> {SATA} (inside the envelope).", changed.message)
+        # the plan's change first: the screen keeps two lines of a message, and two long disk names fill them
+        self.assertRegex(changed.message, r"^The plan was recomputed: digest [0-9a-f]{8} -> [0-9a-f]{8}\. Target ")
         with self.assertRaises(Refused):
             validation.changed_target(self.bundle(name="syn-pve-02"), SEEN, "no-such-disk", NOW, STICK)
 

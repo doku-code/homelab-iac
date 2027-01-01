@@ -2755,6 +2755,15 @@ class Live:
         """Whether the screen shows `needle` within `seconds` (the terminal interface)."""
         return self.wait(lambda: needle in self.screen, seconds)
 
+    def settle(self, quiet=1.0, most=15):
+        """Read on until nothing arrives for `quiet` seconds: what shows() waited for may be the start of a line still on
+        its way over the serial port (the fourth single-media run read a message before its end)."""
+        ends = self.run.d.clock() + most
+        while self.run.d.clock() < ends:
+            before = len(self.console.raw)
+            if not self.pump(quiet) or len(self.console.raw) == before:
+                return
+
     def key(self, data, name):
         self.console.key(data)
         self.keys.append(name)
@@ -2919,6 +2928,7 @@ class SingleMedia(StorageProtection):
 
     def shot(self, live, name):
         """The screen as the console shows it now, kept as text (the interface's screenshots)."""
+        live.settle()
         file = f"screen-{len(self.result['screens']) + 1:02d}-{name}.txt"
         text = live.screen.text()
         write_private(self.work / file, without_secrets(text, self.password) + "\n")

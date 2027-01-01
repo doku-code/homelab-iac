@@ -382,8 +382,8 @@ def select_target(session, value, now):
     old = session.plan["digest"][:8] if session.plan else "-"
     result = changed(session, envelope.with_target(derived, candidate), now, "")
     new = result.plan["digest"][:8] if result.plan else "-"
-    return dataclasses.replace(result, message=f"Target {before} -> {value} (inside the envelope). The plan was "
-                                               f"recomputed: digest {old} -> {new}. " + result.message)
+    return dataclasses.replace(result, message=f"The plan was recomputed: digest {old} -> {new}. Target "
+                                               f"{before} -> {value} (inside the envelope). " + result.message)
 
 
 def target_value(document):

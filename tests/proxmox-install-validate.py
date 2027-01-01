@@ -16,6 +16,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import types
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -3769,6 +3770,37 @@ def test_the_single_media_runs():
             assert "| 12 | `expired." in report and "Status: ok" in report, report[:2000]
 
 
+def test_a_screen_is_read_once_it_settled():
+    """The fourth single-media run: the awaited words of a message had come, the rest of its line was still on its way,
+    and the kept screen had no new digest. shot() reads until the console is quiet, and a console that never is ends."""
+    class Clock:
+        now = 0.0
+
+        def clock(self):
+            return self.now
+    pieces = [b"The plan was recomputed: digest 11111111 ", b"-> 22222222. ", b"Target a -> b"]
+    live = object.__new__(pv.Live)
+    live.console, live.screen = pv.live_route.Console(None, None), pv.terminal.Screen(24, 80)
+    live.run = types.SimpleNamespace(d=Clock())
+
+    def pump(seconds):
+        live.run.d.now += seconds
+        chunk = pieces.pop(0) if pieces else b""
+        live.console.raw += chunk
+        live.screen.feed(chunk)
+        return True
+    live.pump = pump
+    assert live.shows("The plan was recomputed") and "22222222" not in live.screen
+    with tempfile.TemporaryDirectory() as directory:
+        run = types.SimpleNamespace(result={"screens": []}, work=Path(directory), password="synthetic-password")
+        text = pv.SingleMedia.shot(run, live, "4-target")
+    assert "digest 11111111 -> 22222222. Target a -> b" in text, text
+    pieces.extend([b"."] * 1000)
+    started = live.run.d.now
+    live.settle()
+    assert live.run.d.now - started <= 16, "a console that never falls quiet does not hold the run"
+
+
 def test_a_control_waits_for_its_own_line():
     """The third single-media run: control() waited on "bundle \\S+: ", which the refusal's own crypt line satisfied,
     so it never waited for the offer (and in the second run its q went to the pause). Each case's line matches what the
@@ -4083,7 +4115,8 @@ def main():
                  test_blank_probe, test_metadata_beside_the_enumeration, test_zfs_for_every_kernel, test_the_storage_protection_runs, test_storage_protection_entry_and_target,
                  test_secret_lines, test_stage_detail, test_single_stick_entry_and_target,
                  test_ppm_to_png, test_media_host_scripts, test_single_media_entry_and_target,
-                 test_the_single_media_runs, test_a_control_waits_for_its_own_line, test_single_media_failures,
+                 test_the_single_media_runs, test_a_screen_is_read_once_it_settled,
+                 test_a_control_waits_for_its_own_line, test_single_media_failures,
                  test_a_control_that_never_powers_off):
         test()
         print(f"ok {test.__name__}")
