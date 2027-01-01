@@ -2360,6 +2360,7 @@ class ProtectWorld(World):
         self.installer_writes, self.renames, self.collide, self.not_refused = set(), False, True, False
         self.dirty = set()  # disks whose first bytes are not zeros though no signature shows
         self.stripe, self.hidden, self.refusal_writes, self.order_ignored = False, set(), False, False
+        self.refusal_touches, self.refusal_renames = set(), False  # what changes on the disks while a stage refuses
 
     def tick(self):
         if self.stops_at is not None and self.clock() >= self.stops_at:
@@ -2571,6 +2572,10 @@ class FakeProtectTools(FakeStickTools):
         self.world.stage_calls.append((args[0], password))
         if self.world.refusal_writes:  # a stage that wrote something before refusing
             (Path(args[args.index("--input") + 1]).parent / "plan.json").write_text("{}\n")
+        for slot in self.world.refusal_touches:  # the disks changed while it refused (as if it had reached them)
+            self.world.version[slot] += 1
+        if self.world.refusal_renames:
+            self.world.disks.update({slot: "renamed-" + kind for slot, kind in self.world.disks.items() if kind in ("rpool", "pve")})
         if self.world.not_refused:
             return 0, ""
         err = io.StringIO()
@@ -2705,11 +2710,20 @@ def test_the_storage_protection_runs():
         code, result = protection(w, "refusals")
         assert code == 0 and result["status"] == "ok" and not failed_checks(result), (failed_checks(result), result.get("error"))
         assert w.events[0][-1] == "storage-protection"
+        refused = "refused at the input stage; every disk as it was"
         assert {c: e["outcome"] for c, e in result["cases"].items()} == {
-            "rpool": "refused at the input stage", "other-pool": "refused at the input stage",
-            "pve-beside-ext4": "refused at the input stage"}, result["cases"]
+            "rpool": refused, "other-pool": refused, "pve-beside-ext4": refused}, result["cases"]
         assert [c for c, _ in w.stage_calls] == ["check-input"] * 3, "no stick, no release: nothing made"
-        assert not [s for s in w.scripts if s[0] in ("put-stick", "boot-stick", "make-nvme", "sha256")], w.scripts
+        assert not [s for s in w.scripts if s[0] in ("put-stick", "boot-stick", "make-nvme")], w.scripts
+        # A negative test shows the protected disks unchanged (the operator; comment 5378, finding 1): every disk's
+        # digest with the VM stopped before and after the refusal, the listing after, the kept pool or group.
+        assert [s[2] for s in w.scripts if s[0] == "sha256"] == ["scsi0", "scsi1", "scsi2", "scsi3", "scsi4"] * 6
+        for case, kept in (("rpool", "kept_pool"), ("other-pool", "kept_pool"), ("pve-beside-ext4", "kept_group")):
+            for name in [f"{case}.{slot}.unchanged" for slot in ("scsi0", "scsi1", "scsi2", "scsi3", "scsi4")] + [
+                    f"{case}.{slot}.metadata" for slot in ("scsi1", "scsi2", "scsi3", "scsi4")] + [f"{case}.{kept}"]:
+                assert result["checks"][name]["ok"], name
+        assert [s[0] for s in w.scripts if s[0] in ("sha256", "boot-disk")][5:7] == ["sha256", "sha256"]
+        assert sum(1 for s in w.scripts if s[0] == "boot-disk") == 3, "Debian again after each refusal, for its listing"
         assert [c[1] for c in w.guest_calls if c[0] in (validation.FOREIGN, pv.live_route.OLD_DISK, validation.WIPE)] == [
             ("rpool", "scsi3"), ("scsi3",), ("dokuforeign", "scsi3"), ("scsi3",),
             (f"/dev/disk/by-id/scsi-{pv.serial_of('scsi3')}", 4 * 1024 ** 3)]
@@ -2718,8 +2732,19 @@ def test_the_storage_protection_runs():
         assert "an excluded disk holds zfs_member" in (out / "refusal-rpool.txt").read_text()
         assert "an excluded disk holds lvm2_member" in (out / "refusal-pve-beside-ext4.txt").read_text()
         report = (out / "report.md").read_text()
-        assert "| rpool | validation-mirror-zfs | scsi1, scsi2 | scsi3 rpool | refused at the input stage |" in report, report
+        assert f"| rpool | validation-mirror-zfs | scsi1, scsi2 | scsi3 rpool | {refused} |" in report, report
         assert "ZFS 2.3.2-1 built by DKMS in 310 s" in report
+        kept = {p.name for p in out.rglob("*") if p.is_file()}
+        assert {f"listing-{c}-{when}.txt" for c in ("rpool", "other-pool", "pve-beside-ext4") for when in ("before", "after")} <= kept
+
+    # A refusal during which a disk changed: the kept disk's digest, or the kept pool's name, shows it.
+    for touched, renames, failing in (({"scsi3"}, False, ["rpool.scsi3.unchanged"]), ({"scsi0"}, False, ["rpool.scsi0.unchanged"]),
+                                      (set(), True, ["rpool.kept_pool"])):
+        with install_world(ProtectWorld) as w:
+            w.refusal_touches, w.refusal_renames = touched, renames
+            code, result = protection(w, "refusals")
+            assert code == dv.EXIT_VERIFY and set(failing) <= set(failed_checks(result)), (touched, failed_checks(result))
+            assert result["cases"]["rpool"]["outcome"] == "failed"
 
     # The collector does not see the foreign pool: the case fails though the stage refuses for another reason.
     with install_world(ProtectWorld) as w:
@@ -2776,8 +2801,11 @@ def test_the_storage_protection_runs():
         assert code == 0 and not failed_checks(result), (failed_checks(result), result.get("error"))
         assert {c: e["outcome"] for c, e in result["cases"].items()} == {
             "nvme": "installed; every other disk as it was", "order": "installed; every other disk as it was",
-            "ambiguous": "refused at the input stage"}, result["cases"]
-        assert [s[3] for s in w.scripts if s[0] == "boot-nvme"] == ["debian", "debian", "reversed", "debian", "twin"]
+            "ambiguous": "refused at the input stage; every disk as it was"}, result["cases"]
+        assert [s[3] for s in w.scripts if s[0] == "boot-nvme"] == ["debian", "debian", "reversed", "debian", "twin", "twin"]
+        for slot in ("scsi0", "scsi1", "scsi2", "scsi3", "scsi4", "nvme1", "nvme2"):
+            assert result["checks"][f"ambiguous.{slot}.unchanged"]["ok"], slot
+        assert result["cases"]["ambiguous"]["read"]["nvme1"] == "first 64 MiB"
         assert [s[0] for s in w.scripts if s[0] in ("make-nvme", "free-nvme")] == [
             "make-nvme", "free-nvme", "make-nvme", "free-nvme", "make-nvme", "free-nvme"], "made fresh per case, removed at the end"
         assert result["checks"]["order.names_differ"]["ok"] and "nvme1n1" in result["checks"]["order.names_differ"]["detail"]

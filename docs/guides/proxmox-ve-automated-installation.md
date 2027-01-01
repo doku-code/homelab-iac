@@ -447,8 +447,10 @@ VM" with what was seen). From the VM's Debian system the run installs lvm2 and, 
 built by DKMS from contrib of the VM's own release (its time in the report), so that Debian's own boots activate no
 volume group and import no pool; it makes the foreign metadata, observes, and lists every disk's partition table,
 signatures (`blkid -p`), importable pools (listed, never imported) and volume groups (read-only) before and after each
-case. An installed case compares every disk that is no target (the Debian disk and the 4 GiB ones whole, a larger one
-by its first 64 MiB) and its listing, and checks the mirror (one `rpool`, a mirror on exactly the two targets), the
+case. A refused case shows both that the refusing stage ran and that the protected disks are unchanged: every disk's
+SHA-256 with the VM stopped before and after the refusal, every disk's listing and the kept pool or volume group
+compared after it (the operator's requirement of negative tests). An installed case compares every disk that is no
+target (the Debian disk and the 4 GiB ones whole, a larger one by its first 64 MiB) and its listing, and checks the mirror (one `rpool`, a mirror on exactly the two targets), the
 kept pool or volume group (same name, same disk); the report gives the kept disk's listing in full for
 `rpool-beside-ext4` and `pve-beside-zfs`. Not run yet: the host scripts and this run get a security review first.
 

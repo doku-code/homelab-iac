@@ -1986,11 +1986,11 @@ MIRROR, NVME, EXT4 = validation.MIRROR_PROFILE, validation.NVME_PROFILE, VALIDAT
 # or installed with every other disk as it was. `full`: the kept disk's listing in full in the report (decision 5).
 PROTECT_CASES = {
     "rpool": {"profile": MIRROR, "targets": ("scsi1", "scsi2"), "foreign": {"scsi3": "rpool"},
-              "refused": "an excluded disk holds zfs_member"},
+              "refused": "an excluded disk holds zfs_member", "pool": ("rpool", "scsi3")},
     "other-pool": {"profile": MIRROR, "targets": ("scsi1", "scsi2"), "foreign": {"scsi3": "dokuforeign"},
-                   "refused": "an excluded disk holds zfs_member"},
+                   "refused": "an excluded disk holds zfs_member", "pool": ("dokuforeign", "scsi3")},
     "pve-beside-ext4": {"profile": EXT4, "targets": ("scsi1",), "foreign": {"scsi3": "pve"},
-                        "refused": "an excluded disk holds lvm2_member"},
+                        "refused": "an excluded disk holds lvm2_member", "group": ("pve", "scsi3")},
     "mirror": {"profile": MIRROR, "targets": ("scsi1", "scsi2"), "foreign": {"scsi3": "ext4"}},
     "rpool-beside-ext4": {"profile": EXT4, "targets": ("scsi1",), "foreign": {"scsi3": "rpool", "scsi4": "ext4"},
                           "full": "scsi3", "pool": ("rpool", "scsi3")},
@@ -2051,7 +2051,7 @@ class StorageProtection(SingleStick):
             if case in result["not_provable"]:
                 entry["outcome"] = f"not provable on this VM: {result['not_provable'][case]}"
                 continue
-            entry["outcome"] = (("refused at the input stage" if "refused" in PROTECT_CASES[case] else
+            entry["outcome"] = (("refused at the input stage; every disk as it was" if "refused" in PROTECT_CASES[case] else
                                  "installed; every other disk as it was") if ok else
                                 "not shown" if not checks else "failed")
 
@@ -2107,13 +2107,15 @@ class StorageProtection(SingleStick):
         self.host.script("boot-nvme", vmid, up["lease"], mode)
         self.debian_up("the Debian system with its NVMe disks")
 
-    def debian_again(self, vmid, up):
+    def debian_again(self, vmid, up, mode="debian", what="the Debian system after the installation"):
         self.own(self.name, up)
         if self.nvme:
-            self.host.script("boot-nvme", vmid, up["lease"], "debian")
+            self.host.script("unstick", vmid, up["lease"])  # a power-off from Debian leaves the NVMe args
+            self.own(self.name, up)
+            self.host.script("boot-nvme", vmid, up["lease"], mode)
         else:
             self.host.script("boot-disk", vmid, up["lease"], OS_SLOT)
-        self.debian_up("the Debian system after the installation")
+        self.debian_up(what)
 
     # The disks, read through the host with the VM stopped.
     def slot_digests(self, vmid, targets):
@@ -2175,12 +2177,7 @@ class StorageProtection(SingleStick):
             self.verdict(result, f"{case}.shared_seen", shared)
         stage_dir, path, settings = self.case_input(case, seen)
         if "refused" in spec:
-            code, text = self.tools.refusal(["check-input", "--settings", settings, "--input", path], self.password)
-            write_private(self.work / f"refusal-{case}.txt", text + "\n")
-            self.verdict(result, f"{case}.refused", validation.refusal_check(code, text, spec["refused"]))
-            made = sorted(p.name for p in stage_dir.iterdir() if p.name != "deployment-input.json")
-            self.verdict(result, f"{case}.nothing_made", validation.check(not made, "nothing made after the input" if
-                                                                          not made else f"made: {made}"))
+            self.refused_case(case, spec, vmid, up, result, before, stage_dir, path, settings)
             entry["complete"] = True
             return
         self.tools.stage(["check-input", "--settings", settings, "--input", path], self.password)
@@ -2209,16 +2206,46 @@ class StorageProtection(SingleStick):
                 self.verdict(result, f"{case}.{slot}.metadata", validation.metadata_check(before, later, slot))
         if spec["profile"] == MIRROR:
             self.verdict(result, f"{case}.mirror", validation.mirror_check(later, spec["targets"]))
-        if "pool" in spec:
-            self.verdict(result, f"{case}.kept_pool", validation.kept_pool_check(before, later, *spec["pool"]))
-        if "group" in spec:
-            self.verdict(result, f"{case}.kept_group", validation.kept_group_check(before, later, *spec["group"]))
+        self.kept_checks(case, spec, before, later, result)
         if spec.get("reversed"):
             other = self.names.get("nvme")
             self.verdict(result, f"{case}.names_differ", validation.check(
                 other is not None and other != self.names[case],
                 f"the target was {self.names[case]} in this observation, {other} in the nvme case's"))
         entry["complete"] = True
+
+    def kept_checks(self, case, spec, before, later, result):
+        if "pool" in spec:
+            self.verdict(result, f"{case}.kept_pool", validation.kept_pool_check(before, later, *spec["pool"]))
+        if "group" in spec:
+            self.verdict(result, f"{case}.kept_group", validation.kept_group_check(before, later, *spec["group"]))
+
+    def refused_case(self, case, spec, vmid, up, result, before, stage_dir, path, settings):
+        """A negative test shows both that the refusing stage ran and that the protected disks are unchanged (the
+        operator; the review of comment 5378, finding 1): every disk's SHA-256 with the VM stopped before and after the
+        refusal, then Debian again, in the case's own order, for the listing after, every disk's metadata and the kept
+        pool or volume group compared with the listing before."""
+        entry = result["cases"][case]
+        self.power_off(self.ip)
+        self.wait_stopped(vmid, STOP_WAIT, "the Debian system's power-off")
+        digests = self.slot_digests(vmid, ())
+        entry["read"] = dict(self.read)
+        code, text = self.tools.refusal(["check-input", "--settings", settings, "--input", path], self.password)
+        write_private(self.work / f"refusal-{case}.txt", text + "\n")
+        self.verdict(result, f"{case}.refused", validation.refusal_check(code, text, spec["refused"]))
+        made = sorted(p.name for p in stage_dir.iterdir() if p.name != "deployment-input.json")
+        self.verdict(result, f"{case}.nothing_made", validation.check(not made, "nothing made after the input" if
+                                                                      not made else f"made: {made}"))
+        after = self.slot_digests(vmid, ())
+        for slot in [OS_SLOT, *self.slots]:
+            self.verdict(result, f"{case}.{slot}.unchanged",
+                         validation.unchanged_check(digests[slot], after[slot], f"{slot} ({self.read[slot]})"))
+        mode = "reversed" if spec.get("reversed") else "twin" if spec.get("twin") else "debian"
+        self.debian_again(vmid, up, mode, "the Debian system after the refusal")
+        later = self.listing(case, "after")
+        for slot in self.slots:
+            self.verdict(result, f"{case}.{slot}.metadata", validation.metadata_check(before, later, slot))
+        self.kept_checks(case, spec, before, later, result)
 
     def install_case(self, case, vmid, up, result, settings):
         """The case's stick (its plan authorized by the run), the installation from it with the NVMe disks attached
