@@ -418,6 +418,27 @@ line naming a password or holding a crypt hash, as those lines do. The run is th
 after a security review of its host scripts. Not proven by it: Secure Boot and a TPM, power cuts around the flag, the
 RAM minimum, removing the stick early, a real machine (the assessment's experiments 3 to 9).
 
+## The console on the machine (#1235, to be proven on a VM)
+
+`... tui --settings S --observation O --input I --envelope E --answer A --stick ID --out D` is the provisioning
+stick's console (`tui/`; its boot wiring onto the stick is the proof of concept's, open): seven screens, keys 1 to 7,
+keyboard only and without colour, at least 80x24 (below it says so), usable over a remote KVM or a serial console. It
+shows the machine as observed (memory modules per slot, the management engine's state where seen, each disk's
+existing filesystems on the details view), the approved intent (the `[controller]` fields: a change there is a
+request written into the session report, and offline the screen says plainly that this installation needs a new
+bundle), and the local choices the envelope opens: the target among its candidate disks, a candidate kept out, the
+management card among those allowed (NetBox records which card holds the address: the installation result carries it
+and the reconciliation shows it as a line to review). Each change recomputes the plan and its digest and voids an
+earlier confirmation; typing the host name confirms that one digest; the handoff reads the hardware again (the
+collector with `--collect`) and refuses when anything differs, the envelope has expired or the plan no longer holds.
+The console creates, widens or extends no envelope: only the envelope stage does, from the operator's decision.
+
+Offline, the envelope's expiry is only as good as the machine's clock: the approval screen shows the envelope's
+creation and expiry and the clock's reading, and a clock before the creation or after the expiry refuses. Connected,
+the controller's clock decides (ADR-035, proposed). The screens may show the machine's own serials and hardware
+addresses (it is its own console); captures, fixtures and documents stay synthetic. No secret value is shown, nor
+its length or a part.
+
 ## The ISO: validity and disposal
 
 The ISO holds the password's hash and the public keys: it is sensitive. It stays in the device's directory or on the
@@ -432,7 +453,8 @@ digest binds the identities), so it can be quoted on the work package as evidenc
 `make proxmox-install-check` (offline, in CI): the package's own tests (synthetic inputs only: the collector on a
 synthetic `/sys`, `/proc` and udev tree with fake tools, the observation's refusals and its derivation into an input
 the generator accepts, the input's refusals, the answer
-file's exact structure, the digest's sensitivity, the iso stage on a fake container engine) and the site's
+file's exact structure, the digest's sensitivity, the iso stage on a fake container engine, the console's rules
+without a terminal, its screens as text at 80x24 and 132x43 and its loop on a pseudo-terminal) and the site's
 (`tests/proxmox-install.py`: settings and pins, the seam, the recipe shared with the PBS installer, the wrapper, the Make
 targets; `tests/proxmox-install-validate.py`: the three VM runs against fakes of the workflow, the host, the VM and, for the
 installation run, the package's own stages on its fake engine; the host scripts against fake `qm`, `pvesm` and `pvesh`).

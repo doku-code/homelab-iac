@@ -9,6 +9,8 @@
                                                --authorized-digest D [--serial-console]
   python -m doku_proxmox_bootstrap envelope    --settings S --input I --workdir W --authorized-digest D --decision REF
                                                --valid-hours H [--candidate ID=FP,FP ...] [--card MAC ...]
+  python -m doku_proxmox_bootstrap tui         --settings S --observation O [--input I --envelope E --answer A]
+                                               [--stick ID] [--collect] --out D
 
 check-observation checks a doku.hardware-observation/1 (the collector's output) and prints what the operator chooses
 the target disk from. check-input reads nothing secret. plan and iso need the root password in the environment variable the input's secret
@@ -22,6 +24,11 @@ stick: it writes W/envelope.json, the doku.authorization-envelope/1 of the opera
 (envelope.py): the input's target the first candidate, --candidate adds a disk of the input with every fingerprint it
 holds approved for destruction (ID=, with nothing after it, for an empty disk), --card another card of the input; valid
 H hours from now, never beyond the input's plan. It holds serials and disk identities: keep W private.
+tui is the console on the machine itself (tui/): the observation O, the input I and its envelope E, the crypt of the
+root password read from the input's answer file A (never shown), the stick's udev identity ID; it opens nothing,
+creates no envelope and asks for no secret. r and the handoff read the hardware again: with --collect by running the
+collector, otherwise by reading O again (run the collector first). w writes D/session-report.txt; the confirmed
+handoff writes the derived input, its answer, its plan and the report into D/handoff (0700, files 0600).
 Exit codes: 0 done, 1 refused, 2 usage.
 """
 import argparse
@@ -36,7 +43,7 @@ from pathlib import Path
 
 import yaml
 
-from . import Refused, answer, deployment_input, envelope, hardware, iso, observation, plan, stick
+from . import Refused, answer, collector, deployment_input, envelope, hardware, iso, observation, plan, stick
 
 FIRST_BOOT = Path(__file__).resolve().parent / "first-boot.sh"
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -262,6 +269,51 @@ def command_envelope(args):
           f"{made['expires']} (decision {made['decision']['reference']}); private: serials and disk identities")
 
 
+CRYPT = re.compile(r'^root-password-hashed = "([^"\n]*)"$', re.M)
+
+
+def crypt_of(path):
+    """The root password's crypt from an answer file (the plan's, on the stick): readiness only, never shown."""
+    if path is None:
+        return None
+    found = CRYPT.findall(Path(path).read_text())
+    if len(found) != 1 or not answer.HASH.fullmatch(found[0]):
+        raise Refused(f"{path}: not an answer file with one root-password-hashed crypt")
+    return found[0]
+
+
+def observer(args, run=subprocess.run):
+    """How the console reads the hardware again: the collector (--collect, as root on the machine) or the file."""
+    def collect():
+        result = run([sys.executable, "-I", "-B", collector.__file__], stdin=subprocess.DEVNULL, capture_output=True,
+                     timeout=collector.DEADLINE + 60)
+        if result.returncode != 0:
+            raise Refused(f"the collector failed (exit {result.returncode})")
+        return observation.check(json.loads(result.stdout))
+
+    def reread():
+        return observation.check(deployment_input.load(args.observation))
+    return collect if args.collect else reread
+
+
+def command_tui(args, run=subprocess.run, loop=None):
+    from .tui import app, model
+    settings = load_settings(args.settings)
+    base = deployment_input.load(args.input) if args.input else None
+    found = deployment_input.load(args.envelope) if args.envelope else None
+    if found is not None and base is None:
+        raise Refused("--envelope: it authorizes choices on an input: give --input too")
+    out = private_dir(args.out)
+    context = model.Context(settings=settings, first_boot=FIRST_BOOT.read_bytes(), base=base, envelope=found,
+                            password_hash=crypt_of(args.answer), stick=args.stick)
+    session = model.start(context, observation.check(deployment_input.load(args.observation)), plan.utcnow())
+    environment = app.Environment(clock=plan.utcnow, observe=observer(args, run),
+                                  deliver=model.FileHandoff(out / "handoff"), report_path=out / "session-report.txt")
+    last = (loop or app.main)(session, environment)
+    print(f"plan {last.plan['digest'] if last.plan else 'none'}, confirmed {last.confirmed or 'no'}; "
+          f"{len(last.requests)} request(s) for the controller")
+
+
 def parser():
     p = argparse.ArgumentParser(prog="doku_proxmox_bootstrap", description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="command", required=True)
@@ -292,6 +344,15 @@ def parser():
     s.add_argument("--workdir", required=True, type=Path)
     s.add_argument("--source-iso", required=True, type=Path)
     s.add_argument("--engine", help="the container engine (default: docker, else podman)")
+    s = sub.add_parser("tui")
+    s.add_argument("--settings", required=True, type=Path)
+    s.add_argument("--observation", required=True, type=Path)
+    s.add_argument("--input", type=Path, help="the deployment input (without it: review only)")
+    s.add_argument("--envelope", type=Path, help="the doku.authorization-envelope/1 of the input")
+    s.add_argument("--answer", type=Path, help="the input's answer file: the crypt it holds (never shown)")
+    s.add_argument("--stick", help="a udev identity of the provisioning stick (ID_SERIAL and the like)")
+    s.add_argument("--collect", action="store_true", help="read the hardware again with the collector")
+    s.add_argument("--out", required=True, type=Path, help="the private directory of the report and the handoff")
     return p
 
 
@@ -310,6 +371,8 @@ def main(argv=None, run=subprocess.run):
             command_release(args, run)
         elif args.command == "envelope":
             command_envelope(args)
+        elif args.command == "tui":
+            command_tui(args, run)
         else:
             command_stick(args, run)
     except Refused as refusal:

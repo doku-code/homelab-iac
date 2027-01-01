@@ -34,6 +34,15 @@ Stages, each a separate command (`python -m doku_proxmox_bootstrap <stage> --set
   `--card MAC`, valid H hours and never beyond the plan. The console reads it (`envelope.read`) and checks what it
   derives (`envelope.derived_refusals`: only the target among the candidates, a candidate kept out, the card); it never
   makes one. Private: it holds serials and disk identities.
+- `tui --settings S --observation O [--input I --envelope E --answer A] [--stick ID] [--collect] --out D`: the
+  console on the machine itself (`tui/`, curses, standard library): seven screens (hardware, identity, network, storage,
+  credentials, plan, approve), keyboard only, no colour, 80x24 at least. `tui/model.py` holds the rules and is tested
+  without a terminal: a local change inside the envelope recomputes the plan and its digest and voids the
+  confirmation, the stick is never a target, the typed host name confirms one plan digest, and the handoff reads the
+  hardware again and refuses when it differs. `tui/screens.py` draws (pure, as text); `tui/app.py` maps the keys and
+  runs the loop. It never shows a secret value (the crypt is read from the answer file A for readiness only), never
+  creates or widens an envelope, and writes only the session report and the handoff's files under D (private). A
+  change outside the envelope is a request for the controller, written into the report.
 
 - the installation result: `installation_result.verification` makes the post-installation checks from what the
   installed system shows over SSH (`VERIFY_COMMANDS`, the two scans, the pinned host key), `installation_result.build`

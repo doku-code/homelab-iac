@@ -10366,6 +10366,7 @@
         "Credentials",
         "First boot",
         "The single stick (#1236, to be proven on a VM)",
+        "The console on the machine (#1235, to be proven on a VM)",
         "The ISO: validity and disposal",
         "Tests",
         "Operator procedures"
