@@ -633,7 +633,9 @@ def registry_and_repositories():
         (Path(directory) / export.REGISTRY).parent.mkdir(parents=True)
         (Path(directory) / export.REGISTRY).write_text(table)
         assert export.read_registry(directory) == ([("o/a", "v1.0.0", "0123456789abcdef0123456789abcdef01234567")], [("o/b", "not public"), ("o/c", "not public"), ("o/d", "no release tag")])
-        for unpinned in ("v1.0.0", "v1.0.0 (commit 0123456789ab)"):  # no commit, or an abbreviated one
+        # no commit, an abbreviated one, or an abbreviated one followed by an older release's full commit
+        for unpinned in ("v1.0.0", "v1.0.0 (commit 0123456789ab)",
+                         "v1.0.0 (commit 0123456789ab); v0.9.0 (commit 0123456789abcdef0123456789abcdef01234567)"):
             (Path(directory) / export.REGISTRY).write_text(table.replace("v1.0.0 (commit 0123456789abcdef0123456789abcdef01234567) | c | public, active",
                                                                          f"{unpinned} | c | public"))
             try:
