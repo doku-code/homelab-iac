@@ -15,15 +15,19 @@ At every boot, in this order:
    other disk carrying one of those labels or the same file-system or partition UUIDs (a copy of a stick image on an
    internal disk or a second stick). All read from one listing before any mount; no other disk is mounted. PROVBOOT and
    PROXMOX-AIS (FAT) and PROVDATA (ext4) are mounted nosuid,nodev,noexec under /run/doku.
-2. Housekeeping: an answer file on PROXMOX-AIS is removed, and a one-time flag found still set is cleared. At a live
-   boot neither is in force (the menu clears the flag before it starts the installer), so a second boot after a
-   finished or an interrupted installation never installs again without a new confirmation.
+2. Housekeeping: an answer file on PROXMOX-AIS is removed first, then a one-time flag found still set is cleared and a
+   grubenv that cannot be read (cut short, missing) rewritten as cleared. At a live boot neither is in force (the menu
+   clears the flag before it starts the installer), so a second boot after a finished or an interrupted installation
+   never installs again without a new confirmation.
 3. The boot step, when PROVDATA/session/handoff exists (what the console handed off before the restart): everything is
-   read again in this fresh boot (boot_step). Refused: the reasons on the console, the handoff moved aside as refused.
-   Permitted: the answer file freshly rendered onto PROXMOX-AIS, the handoff moved aside as used, the flag set last,
-   each read back, and a restart into the installer entry. Either way the machine's crypt is removed from its bundle
-   and the handoff's answer file deleted: the stick keeps no used machine's credential material (the answer file on
-   PROXMOX-AIS until the next live boot's housekeeping aside, which the installer needs).
+   read again in this fresh boot (boot_step), the confirmation at most 15 minutes old. Refused, for any failure of the
+   checks: the crypts removed, the handoff moved aside as refused with its reasons (refusal.txt), the reasons on the
+   console until a key is pressed. Permitted: the answer file freshly rendered onto PROXMOX-AIS, the handoff moved
+   aside as used, the flag set last, each read back, and a restart into the installer entry; a failure after the first
+   write clears the flag and removes the answer file again (disarm) and says what could not be undone. Either way the
+   machine's crypt is removed from its bundle and the handoff's answer file deleted: the stick keeps no used machine's
+   credential material (the answer file on PROXMOX-AIS until the next live boot's housekeeping aside, which the
+   installer needs).
 4. Discovery: the collector, its observation kept under PROVDATA/observations, the stick's own signatures printed (the
    measurement of #1235 finding 6: does writing the stick change its fingerprints?).
 5. The console (tui/): with the bundle PROVDATA/bundle/<host name>/ whose input names the observed machine, exactly

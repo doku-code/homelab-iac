@@ -464,6 +464,34 @@ target (the Debian disk and the 4 GiB ones whole, a larger one by its first 64 M
 kept pool or volume group (same name, same disk); the report gives the kept disk's listing in full for
 `rpool-beside-ext4` and `pve-beside-zfs`. Not run yet: the host scripts and this run get a security review first.
 
+### The single-media flow (#1236 increment 3, built, not run yet)
+
+`... media-stick --settings S --workdir W --release R/release --live-iso L [--bundle W/bundle/<host>]...` writes a
+stick with no answer, no flag and no plan: its live entry starts the flow on the console (`media.py`), and each bundle
+(the `bundle` stage's directory: the input, the envelope, the settings and the root password's crypt, never the password)
+lies on `PROVDATA`. Without a bundle it is the universal stick: it discovers and reports, nothing can be installed. At
+each boot the flow identifies its own stick, clears what a live boot must not find in force (an answer file first, then
+the flag), runs the boot step when a handoff waits, then discovery and the console; a confirmed handoff restarts the
+machine into the boot step, which reads everything again and either arms the installer once or refuses.
+
+- The live entry passes `live-media=removable-usb`: live-boot looks for its image on removable USB disks only, and
+  mounts no other disk, not even read-only (which would replay an unclean ext4 journal). Its cost: a provisioning medium
+  that does not present itself as removable USB (an SSD in a USB enclosure) does not start the live system. The flow
+  refuses before any mount of its own when its disk is not removable USB, when the partition it started from is not the
+  one GRUB passed (`doku.partuuid=`), or when another disk carries one of the stick's labels or identities.
+- The launcher checks itself and the package against `SHA256SUMS`. That protects against an incomplete or corrupted
+  copy, not against someone who can write the stick. Physical custody of the stick is the operator's.
+- A stick is sensitive from the confirmation until its next live boot (the answer with its crypt is on it). Removing the
+  crypt is an unlink: the password's strength is what protects it afterwards.
+- The boot step refuses a confirmation more than 15 minutes old or from the future, and the envelope keeps its own
+  window. Both times are measured by the machine's clock. An RTC kept in local time shifts the windows by its offset,
+  and the confirmation's refusal shows both times. It compares the two boots without the kernel's device names, which
+  follow the enumeration, and inside one boot exactly.
+- After `h` the console says that `q` restarts the machine into the installation and that `x` cancels the handoff. Any
+  other end of the console (an error, Ctrl-C, the terminal gone) clears the handoff and says so. A refusal's reasons
+  stay on the screen until a key is pressed, and beside the refused handoff (`PROVDATA/refused/<time>-<digest>/refusal.txt`).
+- No network is brought up. How the console reads a card's link with the interfaces down is open (#1236).
+
 ## The console on the machine (#1235, to be proven on a VM)
 
 `... tui --settings S --observation O --input I --envelope E --answer A --stick ID --out D` is the provisioning
