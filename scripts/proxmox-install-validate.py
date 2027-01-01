@@ -227,14 +227,15 @@ stick_args() { printf '%s' "STICK_ARGS"; }
 # The NVMe disks of the storage-protection machine (#1236 increment 2; the lead's decision 2, comment 5322): Proxmox has
 # no NVMe bus for a VM disk, so two fixed QEMU `args` templates, one per slot, under the stick's rules. Each image is a
 # sparse raw file on `local`, root's only, named for the VM id and the slot; the scripts derive its path and check it
-# by pattern; the serials are synthetic and fixed. Slot 1 is the NVMe case's target (16 GiB, for the NVMe cases'
-# own profile, validation.NVME_PROFILE: both images and the margin fit the validation host's `local`), slot 2 a disk
-# to leave alone. The "order" case gives slot 2's device first, so that the kernel
+# by pattern; the serials are synthetic and fixed. Slot 1 is the NVMe case's target (15 GiB, 16.1 GB: at or above
+# the NVMe cases' own profile's 16 GB minimum, validation.NVME_PROFILE), slot 2 a disk to leave alone (2 GiB: an ext4
+# file system and its marker), so that both images, a stick and the margin fit the validation host's `local` (26.0 GiB
+# free, #1236 comment 5410). The "order" case gives slot 2's device first, so that the kernel
 # enumerates the two the other way round (the lead, 2027-01-01: a fifth fixed combination, no reordering of disks). Only
 # a VM with the storage-protection machine's disks (scsi4) gets them; the free space is checked for the images' whole
 # size, and put-stick counts their unwritten part as taken, so they cannot fill `local` however much of them is written.
 NVME_MACHINE = "storage-protection"
-NVME_SLOTS = {1: 16 * 1024 ** 3, 2: 4 * 1024 ** 3}  # bytes (slot 1: validation.NVME_PROFILE's target)
+NVME_SLOTS = {1: 15 * 1024 ** 3, 2: 2 * 1024 ** 3}  # bytes (slot 1: validation.NVME_PROFILE's target)
 NVME_ARGS = "-drive file={path},if=none,id=dokunvme{slot},format=raw -device nvme,serial=DOKUSYN-NVME-{slot},drive=dokunvme{slot}"
 # The "ambiguous" case (the lead, 2027-01-01): slot 2 reports the short serial QEMU gives the SCSI disk scsi2, the key a
 # mirror's second target is named by, so that one filter value matches two observed disks of different buses.
@@ -2072,6 +2073,7 @@ class StorageProtection(SingleStick):
                        (PROTECT_CASES[c]["profile"] == MIRROR and "refused" not in PROTECT_CASES[c]) for c in self.cases)
         self.slots = [s for s in PROTECT_BYTES if self.nvme or not s.startswith("nvme")]
         self.nvme_made, self.nvme_state, self.stick_state = False, None, None
+        self.zfs_built = False  # the tools built ZFS: from then on each boot of the Debian system must load it
         self.protection_path = None
         self.names = {}  # case -> the kernel name of its first target in its observation
 
@@ -2096,6 +2098,19 @@ class StorageProtection(SingleStick):
     def debian_up(self, what):
         self.retried(lambda: self.guest.root(self.ip, "hostname; systemctl is-system-running --wait || true", timeout=600),
                      what)
+        if self.zfs and self.zfs_built:
+            self.zfs_ready(what)
+
+    def zfs_ready(self, what):
+        """ZFS loaded in the kernel that runs, after each boot once it is built (comment 5409), or the run refused
+        before any listing or case reads a pool, with the kernel and DKMS's state."""
+        code, out, err = self.guest.root(self.ip, validation.ZFS_READY, timeout=300)
+        lines = out.strip().splitlines()
+        kernel = next((line.split(" ", 1)[1] for line in lines if line.startswith("kernel ")), "not read")
+        self.result.setdefault("boots", []).append({"what": what, "kernel": kernel, "zfs": lines[-1:] == ["zfs ready"]})
+        if code != 0 or lines[-1:] != ["zfs ready"]:
+            raise Failure(dv.EXIT_ERROR, f"ZFS cannot be loaded in {what} (kernel {kernel}, exit {code}): "
+                                         f"{observed.printable(out.strip()[-400:])}; no case runs on it")
 
     def root_ok(self, what, ready, script, *args, timeout=900):
         code, out, err = self.guest.root(self.ip, script, *args, timeout=timeout)
@@ -2107,9 +2122,13 @@ class StorageProtection(SingleStick):
         out = self.root_ok("the tools were not installed", "tools ready", validation.PROTECT_TOOLS,
                            "yes" if self.zfs else "no", timeout=3600)
         seconds = dict(line.split()[:2] for line in out.splitlines() if line.startswith(("seconds_", "zfs ")))
+        kernels = dict(line.split()[1::2] for line in out.splitlines() if re.fullmatch(r"kernel \S+ zfs \S+", line))
         result["tools"] = {"zfs": self.zfs, "seconds_base": int(seconds.get("seconds_base", -1)),
                            "seconds_zfs": int(seconds["seconds_zfs"]) if "seconds_zfs" in seconds else None,
-                           "zfs_version": seconds.get("zfs")}
+                           "zfs_version": seconds.get("zfs"), "zfs_kernels": kernels if self.zfs else None}
+        if self.zfs and not kernels:
+            raise Failure(dv.EXIT_ERROR, "the tools named no kernel with a ZFS module")
+        self.zfs_built = self.zfs
 
     def foreign(self, slot, kind):
         if kind == "pve":
@@ -2438,7 +2457,10 @@ class StorageProtection(SingleStick):
         tools = result.get("tools") or {}
         if tools:
             lines.append(f"- tools: lvm2 in {tools.get('seconds_base')} s" + (
-                f"; ZFS {tools.get('zfs_version')} built by DKMS in {tools.get('seconds_zfs')} s" if tools.get("zfs") else ""))
+                f"; ZFS {tools.get('zfs_version')} built by DKMS in {tools.get('seconds_zfs')} s for the kernels "
+                f"{', '.join(tools.get('zfs_kernels') or {}) or 'none'}" if tools.get("zfs") else ""))
+        for boot in result.get("boots", []):
+            lines.append(f"- {boot['what']}: kernel {boot['kernel']}, ZFS {'loaded' if boot['zfs'] else 'NOT loaded'}")
         lines += ["", "| case | profile | targets | foreign metadata | outcome |", "|---|---|---|---|---|"]
         for case in self.cases:
             entry = result["cases"].get(case, {})

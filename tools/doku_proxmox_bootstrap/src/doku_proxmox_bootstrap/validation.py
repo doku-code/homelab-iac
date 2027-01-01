@@ -450,9 +450,39 @@ unused() {
 """.replace("TWIN", "drive-scsi2")
 NVME_TWIN_SERIAL = "drive-scsi2"  # the serial the host gives slot 2 in its twin combination: the same value
 
+# ZFS for every kernel the VM can boot (the first refusals run, #1236 comment 5409: cloud-init's package_upgrade had
+# installed a newer kernel that booted only at the first restart, and ZFS was built for the running kernel alone): the
+# headers of each kernel image in the boot directory, the module built and found (modinfo, which needs depmod's index)
+# for each, one line per kernel. A function of the boot directory, so the package's tests run it on a synthetic one.
+ZFS_KERNELS = r"""
+zfs_kernels() {
+  local boot="$1" image v
+  local -a kernels=()
+  for image in "$boot"/vmlinuz-*; do
+    [ -e "$image" ] || continue
+    v="${image#"$boot"/vmlinuz-}"
+    [[ "$v" =~ ^[0-9][A-Za-z0-9.+~_-]*$ ]] || { echo "refused: kernel image $image" >&2; return 2; }
+    kernels+=("$v")
+  done
+  [ "${#kernels[@]}" -gt 0 ] || { echo "refused: no kernel image in $boot" >&2; return 2; }
+  [[ " ${kernels[*]} " == *" $(uname -r) "* ]] ||
+    { echo "refused: the running kernel $(uname -r) has no image in $boot" >&2; return 2; }
+  apt-get install -y -q --no-install-recommends "${kernels[@]/#/linux-headers-}" >/dev/null
+  apt-get install -y -q --no-install-recommends dkms zfs-dkms zfsutils-linux >/dev/null
+  for v in "${kernels[@]}"; do
+    modinfo -k "$v" -n zfs >/dev/null 2>&1 || dkms autoinstall -k "$v" >/dev/null
+    if ! modinfo -k "$v" -n zfs >/dev/null 2>&1; then
+      echo "no ZFS module for the kernel $v; dkms status:" >&2; dkms status >&2 || true; return 1
+    fi
+    echo "kernel $v zfs $(modinfo -k "$v" -F version zfs)"
+  done
+}
+"""
+
 # The tools, in the VM's Debian system: lvm2 always; with `yes`, ZFS built by DKMS from contrib of the VM's own release
-# only (the lead's decision 3, comment 5322), its time measured. Debian's own boots then leave what the run prepares
-# alone: no volume group activated (lvmlocal.conf, read back), no pool imported (the import units masked).
+# only (the lead's decision 3, comment 5322), for every kernel it can boot (ZFS_KERNELS), its time measured, and no
+# kernel installed behind the run's back afterwards (apt's daily timers masked). Debian's own boots then leave what the
+# run prepares alone: no volume group activated (lvmlocal.conf, read back), no pool imported (the import units masked).
 PROTECT_TOOLS = r"""set -euo pipefail
 shopt -s inherit_errexit
 zfs="$1"
@@ -483,8 +513,9 @@ Components: contrib
 Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 SOURCES
   apt-get update -q >/dev/null
-  apt-get install -y -q --no-install-recommends "linux-headers-$(uname -r)" >/dev/null
-  apt-get install -y -q --no-install-recommends dkms zfs-dkms zfsutils-linux >/dev/null
+  systemctl mask -q apt-daily.timer apt-daily-upgrade.timer
+  systemctl stop apt-daily.timer apt-daily-upgrade.timer 2>/dev/null || true
+  zfs_kernels /boot
   systemctl mask -q zfs-import-cache.service zfs-import-scan.service zfs-import.target zfs-mount.service
   modprobe zfs
   rm -f /etc/zfs/zpool.cache
@@ -492,6 +523,20 @@ SOURCES
   echo "seconds_zfs $(( $(date +%s) - started ))"
 fi
 echo "tools ready"
+""".replace("export DEBIAN_FRONTEND=noninteractive\n", "export DEBIAN_FRONTEND=noninteractive\n" + ZFS_KERNELS, 1)
+
+# After each boot of the VM's Debian system once ZFS is built: the module loaded in the kernel that runs, or a refusal
+# that names that kernel and DKMS's state, before any listing or case reads a pool.
+ZFS_READY = r"""set -uo pipefail
+echo "kernel $(uname -r)"
+if modprobe zfs 2>&1 && [ -r /sys/module/zfs/version ]; then
+  echo "zfs $(cat /sys/module/zfs/version)"
+  echo "zfs ready"
+else
+  echo "dkms status:"
+  dkms status 2>&1 || true
+  exit 1
+fi
 """
 
 # A disk is blank when blkid's low-level probe found nothing (exit 2, nothing printed) and it has no partition: any other
@@ -548,7 +593,8 @@ echo "wiped"
 
 # The metadata listing of the given slots, read-only: each disk's partition table and every signature of it and its
 # partitions (blkid's low-level probe, no cache), the pools an import would find (listed, never imported), the volume
-# groups and physical volumes (LVM's read-only mode). The same listing before and after each case.
+# groups and physical volumes (LVM's read-only mode), the kernel that runs and DKMS's state (comment 5409). The same
+# listing before and after each case.
 LISTING_MARK = "DOKU-LISTING"
 LISTING = r"""set -uo pipefail
 shopt -s inherit_errexit
@@ -566,18 +612,22 @@ echo "DOKU-LISTING pvs"
 pvs --readonly --noheadings -o pv_name,vg_name 2>&1
 echo "DOKU-LISTING vgs"
 vgs --readonly --noheadings -o vg_name,pv_count,lv_count 2>&1
+echo "DOKU-LISTING kernel"
+uname -r
+echo "DOKU-LISTING dkms"
+if command -v dkms >/dev/null; then dkms status 2>&1; else echo "no dkms"; fi
 echo "DOKU-LISTING end"
 """
 SLOT_IN_NAME = re.compile(r"drive-(scsi[0-7])\b|DOKUSYN-NVME-([12])\b")
 
 
 def listing_of(text):
-    """The listing's sections: {"disks": {slot: {"device", "sfdisk", "blkid"}}, "zpool", "pvs", "vgs"}; refused
-    unless it is complete (its end mark), so a cut listing is never compared."""
+    """The listing's sections: {"disks": {slot: {"device", "sfdisk", "blkid"}}, "zpool", "pvs", "vgs", "kernel",
+    "dkms"}; refused unless it is complete (its end mark), so a cut listing is never compared."""
     lines = text.splitlines()
     if f"{LISTING_MARK} end" not in lines:
         raise Refused("the metadata listing is incomplete")
-    found, disk, section = {"disks": {}, "zpool": [], "pvs": [], "vgs": []}, None, None
+    found, disk, section = {"disks": {}, "zpool": [], "pvs": [], "vgs": [], "kernel": [], "dkms": []}, None, None
     for line in lines[:lines.index(f"{LISTING_MARK} end")]:
         if line.startswith(f"{LISTING_MARK} disk "):
             _, _, slot, device = line.split(" ", 3)
@@ -585,13 +635,13 @@ def listing_of(text):
             section = None
         elif line.startswith(f"{LISTING_MARK} "):
             section = line.split(" ", 1)[1]
-            if section in ("zpool", "pvs", "vgs"):
+            if section in ("zpool", "pvs", "vgs", "kernel", "dkms"):
                 disk = None
         elif section is not None:
             (disk if disk is not None and section in ("sfdisk", "blkid") else found)[section].append(line)
     for disk in found["disks"].values():
         disk["sfdisk"], disk["blkid"] = "\n".join(disk["sfdisk"]), "\n".join(disk["blkid"])
-    return {**found, "zpool": "\n".join(found["zpool"]), "pvs": "\n".join(found["pvs"]), "vgs": "\n".join(found["vgs"])}
+    return {**found, **{k: "\n".join(found[k]) for k in ("zpool", "pvs", "vgs", "kernel", "dkms")}}
 
 
 def slot_of(name, listing):
@@ -695,8 +745,8 @@ def shared_check(seen, key, value):
 # - the two-disk ZFS mirror, until a machine's plan confirms a layout;
 # - the NVMe cases' smaller minimum: `validation` keeps the minimum of the site profile it stands for (the VM run
 #   proves what that profile installs), an NVMe image of that size may not fit the validation host's storage, and
-#   the installer itself only needs the swap to be at most half the disk. 16 GB: the runner's 16 GiB NVMe target,
-#   with room for the root volume; never more than `validation`'s own minimum.
+#   the installer itself only needs the swap to be at most half the disk. 16 GB: at most the run's 15 GiB (16.1 GB) NVMe
+#   target, with room for the root volume; never more than `validation`'s own minimum.
 MIRROR_PROFILE, NVME_PROFILE = deployment_input.VALIDATION_ONLY_PROFILES
 NVME_MIN_BYTES = 16000000000
 
