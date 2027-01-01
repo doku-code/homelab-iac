@@ -1,7 +1,7 @@
 ---
 id: GUIDE-provisioning-data-contracts
 title: Provisioning data contracts
-summary: "The provisioning documents (observation, host intent, input, plan, envelope, installation result): ids, producers, consumers, schemas, compatibility policy, how to change one."
+summary: "The provisioning documents (observation, host intent, input, plan, envelope, installation result, first-boot report): ids, producers, consumers, schemas, compatibility policy, how to change one."
 type: guide
 status: current
 importance: 3
@@ -28,6 +28,7 @@ schema files, their fixtures and the tests below are the contract.
 | `doku.deployment-plan/1` (`doku.installation-plan/1` until #1152) | DeploymentPlan: what the operator authorizes, and its digest | the generator (`plan.build`) | `…/schemas/deployment-plan-1.schema.json` | `…/tests/fixtures/deployment-plan.json` (the generator's output for the input fixture) | the iso stage (`plan.verify`), the operator's authorization |
 | `doku.authorization-envelope/1` | AuthorizationEnvelope: what the operator's decision for one machine allows to be installed on it, and the choices it leaves to the machine's console | controller-side code only: the `envelope` stage (`envelope.build`), behind the stick stage's gate (the authorized digest of the base input's plan) | `…/schemas/authorization-envelope-1.schema.json` | `…/tests/fixtures/authorization-envelope.json` (the producer's output for the input fixture) | the provisioning terminal interface (`envelope.read`, `envelope.derived_refusals`; #1235) |
 | `doku.installation-result/1` | InstallationResult: the first-boot report and the post-installation checks, bound to the plan and the device | first boot and the verification (`installation_result.verification`, `installation_result.build`) | `…/schemas/installation-result-1.schema.json` | `…/tests/fixtures/installation-result.json` (the producer's output for the synthetic plan and `installed-system.json`) | doku-netbox (post-installation reconciliation), the installation run's `report.md` (`installation_result.summary`, which reads the written file through `read`) |
+| `doku.first-boot-report/1` | FirstBootReport: the installed system's own first-boot report, as first boot wrote it onto the provisioning stick (#1236) | `first-boot.sh`, its step 4 (`results/<host>-<time>.json` on the stick's PROVDATA) | `…/schemas/first-boot-report-1.schema.json` | `…/tests/fixtures/first-boot-report.json` (what the script writes from `installed-system.json`'s report) | the stick's live system (`media.read_results` through `installation_result.read_report_file`, bounded: each report named on the console, never trusted); the single-media VM run (`installation_result.read_report`, compared by `installation_result.claim_check` in the verification as `claimed`). No controller stage reads it yet |
 
 Internal, not contracts: `doku.installation-manifest/1` (the iso stage's record of what it built, read back only by the
 same run) and `doku.installation-validation/1` (the validation run's `result.json`, read by a person). Neither crosses
@@ -43,6 +44,8 @@ installer wrote; `installed.*`, the installed system, `installed.identity` among
 the firmware's UUID and serial are the plan's; `excluded.*`, the kept disk at the end), none of the harness's own. Which
 NetBox field each one may change is doku-netbox's decision (#1153).
 
+**`doku.first-boot-report/1` is a claim, not a proof** (the lead's comment 5493): anyone holding the stick can write one, so the controller never marks a host installed or operational from it alone; the verification over SSH with the pinned key stays the proof, and the report's host-key fingerprints are compared with the key SSH presents (`claim_check`), never used to skip a check. The result is built from what SSH read only (`build` refuses the stick's report); with the stick's report, the verification has one more check, `stick.report_agrees`, failed with both values on any difference (#1236, comment 5510). Each entry is at most 65536 characters, the file read at most `REPORT_FILE_MAX` bytes. It holds the six files of the report as text (status, done, cluster, host-keys, hostname, pveversion), each empty when missing, and nothing else: no secret, no serial.
+
 What `doku.authorization-envelope/1` binds and opens (#1235, the lead's comment 5292). It binds one base deployment
 input by its SHA-256, the digest of that input's plan the operator authorized (`base_plan`: the console makes that plan
 again and refuses when its digest differs, so a changed profile, pin or first-boot script is never accepted under the
@@ -55,7 +58,14 @@ envelope), a candidate kept out, and the management card among those allowed. An
 `derived_refusals` and named as a change for the controller, which makes a new envelope; the derived input then goes
 through `deployment_input.check` and `plan.build` unchanged, so every refusal of those still applies. The producer
 refuses a candidate that is removable or of unknown removability, on USB, holds a signature it does not approve, or
-that the input's own checks would refuse as the target. **An envelope that opens more than the authorized plan** (a
+that the input's own checks would refuse as the target. **A profile of more than one disk** (a mirror; the lead's
+decision, #1236 comment 5526): the envelope authorizes exactly the base plan's target set, checked once as a set, and
+the producer refuses any extra candidate; on the console a target may be kept out and the keeping undone, but no
+member is exchanged (a mirror's targets are changed on the controller, with a new plan and a new authorization). This
+is purely additive: the schema and its version are unchanged, every envelope that could be made before (one-disk
+profiles only: a two-disk input was refused, each candidate checked as the one target) is made and read exactly as
+before, and an envelope never serves an input or a plan of another profile (it binds both by digest).
+**An envelope that opens more than the authorized plan** (a
 candidate the plan keeps, a card other than its management card) is made in two steps (review 1, finding 5): the first
 prints one `MAY BE ERASED` line per such candidate (size, model, stable identity) and one per extra card, then the
 envelope's digest, and writes nothing usable (`envelope-pending.json` is not an envelope); the second writes
@@ -129,7 +139,9 @@ with the doku-netbox pin).
   binds, each refusal, a candidate the input's checks would refuse), its stage (behind the gate, written at mode 0600),
   its reader (an altered or widened envelope, another input or device, the clock before the creation and after the
   expiry, another major) and the derived-input check (the three opened choices accepted and still checked; each other
-  difference named as a change for the controller; approvals only from the envelope).
+  difference named as a change for the controller; approvals only from the envelope); the mirror (the target set,
+  an extra candidate refused, the set checked once, a one-disk envelope and a two-disk plan or input never mixed, in
+  both directions). `test_tui_model.py`'s Mirror: no member exchanged on the console, keep-out and undo.
 - `tests/proxmox-install-validate.py`: the installation run writes its `doku.installation-result/1` after its last
   check, from the producer, with every installation check: `passed`, or `failed` with the failing check (the installer
   writing the kept or the Debian disk, the kept disk changed at the end, another machine's UUID, a report naming another

@@ -6,7 +6,9 @@ machine: it binds one base deployment input by its SHA-256 and the plan authoriz
 recomputes that plan and compares, #1235 review 1, finding 4), and opens exactly three choices,
 
 - which candidate disk is the target, that candidate's fingerprints approved for destruction copied from the envelope,
-  never typed;
+  never typed (a profile of one disk; for a profile of more than one, a mirror, the envelope authorizes exactly the
+  base plan's target set, checked once as a set, and no member is exchanged on the console: the lead's decision, #1236
+  comment 5526);
 - a candidate kept out of the installation;
 - the card that carries the management address, among management_macs.
 
@@ -36,6 +38,8 @@ from .plan import STAMP, expiry as plan_expiry
 SCHEMA = "doku.authorization-envelope/1"
 DECISION = re.compile(r"[A-Za-z0-9#:._/ -]{1,120}")
 # The fields of a deployment input the envelope opens; everything else must equal the base input's.
+MIRROR_FIXED = ("a mirror's targets are changed on the controller, with a new plan and a new authorization, never "
+                "exchanged here")
 OPENED = "disks[].role, disks[].approved_for_destruction, network.interfaces[].management"
 
 
@@ -119,7 +123,8 @@ def build(document, profiles, settings, *, decision, created, expires, base_plan
     signature not approved or an approval of a signature it does not hold, or that the deployment input's own checks
     would refuse as the target; a card the base input does not list; a decision without a reference; an expiry not after
     the creation, or later than the base input's plan would expire; a base_plan (the authorized, verified plan) that is
-    not the base input's. Controller-side code only."""
+    not the base input's. For a profile of more than one disk (a mirror) the candidates are exactly the base input's
+    targets, checked once as a set: an extra candidate is refused (#1236 comment 5526). Controller-side code only."""
     if not isinstance(decision, str) or not DECISION.fullmatch(decision):
         raise Refused("the decision: where the operator's decision is recorded (a work package and its comment)")
     if base_plan["digests"]["input"] != input_digest(document):
@@ -127,6 +132,9 @@ def build(document, profiles, settings, *, decision, created, expires, base_plan
     profile = profiles[document["profile"]]
     entries = [{**identity(d), "approved_for_destruction": sorted(d["approved_for_destruction"])}
                for d in document["disks"] if d["role"] == "target"]
+    if profile["disks"] > 1 and candidates:
+        raise Refused(f"profile {document['profile']} installs on {profile['disks']} disks: the envelope authorizes "
+                      f"exactly the base plan's targets; {MIRROR_FIXED}")
     for extra in candidates:
         found = [d for d in document["disks"] if extra["id"] in d["udev"].values()]
         if len(found) != 1:
@@ -145,11 +153,14 @@ def build(document, profiles, settings, *, decision, created, expires, base_plan
         if any((e["property"], e["value"]) == (entry["property"], entry["value"]) for e in entries):
             raise Refused(f"candidate {extra['id']}: already a candidate")
         entries.append(entry)
-    for entry in entries:
+    for entry in entries if profile["disks"] == 1 else ():
         refused = meaning(with_target(document, entry), profile)
         if refused:
             raise Refused(f"candidate {entry['value']}: as the target, the input would be refused:\n  "
                           + "\n  ".join(refused))
+    refused = meaning(document, profile) if profile["disks"] > 1 else []
+    if refused:  # the set, once
+        raise Refused("the base input's targets, as a set, would be refused:\n  " + "\n  ".join(refused))
     (base_card,) = [c["mac"] for c in document["network"]["interfaces"] if c["management"]]
     macs = [base_card]
     known = {c["mac"] for c in document["network"]["interfaces"]}

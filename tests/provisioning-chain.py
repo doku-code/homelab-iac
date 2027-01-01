@@ -162,7 +162,7 @@ def main():
     # 4. The installed system's verification and the installation result, bound to the plan and the device.
     observed = installed(document, seen)
     checks = installation_result.verification(document, observed, HOST_KEY)
-    result = installation_result.build(saved, document, installation_result.report_of(observed), checks,
+    result = installation_result.build(saved, document, observed, checks,
                                        verified=NOW + datetime.timedelta(hours=1))
     read = installation_result.read(edge(result, "doku.installation-result/1", "the installation result"))
     assert read["status"] == "passed", [c for c in read["checks"] if not c["ok"]]

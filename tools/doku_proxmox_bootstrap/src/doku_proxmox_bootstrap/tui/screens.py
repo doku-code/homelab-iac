@@ -30,6 +30,12 @@ FOOTERS = {
 P = observation.printable
 
 
+def carrier(link):
+    """A card's link as the screens say it: "not read" when it could not be (the card down, #1236 comment 5510)."""
+    value = (link or {}).get("carrier")
+    return "link up" if value is True else "no carrier" if value is False else "not read"
+
+
 @dataclasses.dataclass(frozen=True)
 class View:
     screen: int = 1
@@ -101,7 +107,7 @@ def hardware(session, view):
         link = c["link"] or {}
         lines.append((" Network    " if index == 0 else "            ")
                      + f"{P(c['name_kernel']):<9}{(str(link.get('speed_mbps')) + ' Mb/s') if link.get('speed_mbps') else '':<10}"
-                     f"{'link up' if link.get('carrier') else 'no carrier':<11}{P(c['mac_permanent'] or c['mac_current'] or '?')}"
+                     f"{carrier(link):<11}{P(c['mac_permanent'] or c['mac_current'] or '?')}"
                      + ("  wireless" if c["wireless"] else ""))
     disks = seen["storage"]
     for index, d in enumerate(disks):
@@ -169,7 +175,7 @@ def network(session, view):
         mac, link = c["mac_permanent"], c["link"] or {}
         use = ("management" if mac in management else "allowed" if mac in allowed else "-") if mac else "no permanent MAC"
         lines.append((" >" if view.cursor == index else "  ")
-                     + f" {P(c['name_kernel']):<9} {'link up' if link.get('carrier') else 'no carrier':<11} "
+                     + f" {P(c['name_kernel']):<9} {carrier(link):<11} "
                        f"{P(mac or c['mac_current'] or '?'):<19} {use}" + ("  wireless" if c["wireless"] else ""))
     if document:
         net, host = document["network"], document["host"]
@@ -315,13 +321,19 @@ def render(session, view, rows, cols):
     """The terminal's lines: exactly `rows` of exactly `cols` characters (padded)."""
     if rows < MIN_ROWS or cols < MIN_COLS:
         message = f"terminal too small (needs {MIN_COLS}x{MIN_ROWS})"
-        return [fit(message, cols)] + [" " * cols for _ in range(rows - 1)]
+        if not (session.confirmed and session.handed_banner):
+            return [fit(message, cols)] + [" " * cols for _ in range(rows - 1)]
+        message += (f": the handoff is in force; q restarts into the installation only at {MIN_COLS}x{MIN_ROWS} or "
+                    "larger; x cancels the handoff")  # #1236 review 3, finding 7: what q and x do here
+        lines = textwrap.wrap(message, cols)[:rows] if cols > 0 else []
+        return [fit(line, cols) for line in lines] + [" " * cols for _ in range(rows - len(lines))]
     document = session.derived
     name = document["target"]["name"] if document else "no input"
     title = f"=== {view.screen} {TITLES[view.screen - 1]} "
     header = (f" doku-proxmox-bootstrap   {name}   {session.context.mode}   plan "
               f"{short(session.plan['digest']) if session.plan else '-'}   {state(session)}")
-    height = rows - 9
+    banner = [f" {session.handed_banner}"] if session.handed_banner else []  # #1236 review 2, finding 4
+    height = rows - 9 - len(banner)
     body = body_lines(session, view, cols)
     top = max(0, min(view.scroll, max(0, len(body) - height)))
     shown = body[top:top + height]
@@ -336,6 +348,6 @@ def render(session, view, rows, cols):
     message = (wrapped([message], cols) + ["", ""])[:2]
     if len(wrapped([message[0] + " " + message[1]], cols)) > 2 or len(wrapped([" " + session.message], cols)) > 2:
         message[1] = message[1][:cols - 4].rstrip() + " ..."
-    lines = [title + "=" * (cols - len(title)), header, "-" * cols, tabs(view.screen, cols), "-" * cols, *shown,
+    lines = [title + "=" * (cols - len(title)), header, "-" * cols, tabs(view.screen, cols), "-" * cols, *banner, *shown,
              "-" * cols, *message, f" {FOOTERS[view.screen]}"]
     return [fit(line, cols) for line in lines]

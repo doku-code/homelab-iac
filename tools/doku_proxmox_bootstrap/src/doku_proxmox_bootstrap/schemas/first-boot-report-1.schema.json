@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://doku.invalid/schemas/doku.first-boot-report/1",
+  "title": "doku.first-boot-report/1",
+  "description": "What the first boot of an installed Proxmox VE wrote onto the provisioning stick (first-boot.sh, results/<host>-<time>.json on the stick's PROVDATA): the six files of its first-boot report, each as text, empty when the file was missing or unreadable. A claim, not a proof: anyone holding the stick can write one. A consumer never marks a host installed or operational from it alone; the verification over SSH with the pinned key stays the proof, and the host-key fingerprints it lists are compared with the key SSH presents, never used to skip a check. Read by doku_proxmox_bootstrap (installation_result.read_report). No secret. Each entry at most 65536 characters (first-boot.sh reads each file up to 64 KiB, an entry it cannot read whole is empty).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "status",
+    "done",
+    "cluster",
+    "host-keys",
+    "hostname",
+    "pveversion"
+  ],
+  "properties": {
+    "schema": {
+      "const": "doku.first-boot-report/1"
+    },
+    "status": {
+      "description": "the report's status file: one \"<fact> <exit status>\" line per fact, in the order they ran",
+      "type": "string",
+      "maxLength": 65536
+    },
+    "done": {
+      "description": "the report's done file: the UTC time the first boot finished",
+      "type": "string",
+      "maxLength": 65536
+    },
+    "cluster": {
+      "description": "the report's cluster file: standalone or member",
+      "type": "string",
+      "maxLength": 65536
+    },
+    "host-keys": {
+      "description": "the report's host-keys file: ssh-keygen -l of each host key (public fingerprints only)",
+      "type": "string",
+      "maxLength": 65536
+    },
+    "hostname": {
+      "description": "the report's hostname file: hostname -f",
+      "type": "string",
+      "maxLength": 65536
+    },
+    "pveversion": {
+      "description": "the report's pveversion file: pveversion -v",
+      "type": "string",
+      "maxLength": 65536
+    }
+  }
+}

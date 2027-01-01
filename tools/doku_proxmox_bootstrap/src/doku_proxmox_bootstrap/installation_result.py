@@ -1,9 +1,10 @@
 """The installation result (doku.installation-result/1): what the first boot recorded and the post-installation
 verification found, bound to the plan that was installed (#1152).
 
-build() is the producer: from the authorized plan, its deployment input, the first-boot report (/root/doku-install-report,
-one text per file name) and the installation's checks, it makes the result and checks it against the schema before
-returning it. A fact the report does not give in its expected form is null, never guessed, and fails the check that
+build() is the producer: from the authorized plan, its deployment input, what the verification read over SSH (the
+first-boot report /root/doku-install-report among it, report_of) and the installation's checks, it makes the result and
+checks it against the schema before returning it. The report the first boot wrote onto the stick (read_report) never
+enters a result: it is compared with what SSH shows (claim_check, a check of the verification), nothing more. A fact the report does not give in its expected form is null, never guessed, and fails the check that
 reads it: a passed result has no null fact. The status is passed only when every check passed. read() is a consumer's
 entry: the schema first (another major refused), then the duties the schema cannot state (CONSUMER_DUTIES).
 """
@@ -110,16 +111,18 @@ def agreeing(found, ok, why):
     return found
 
 
-def verification(document, observed, pinned_key):
+def verification(document, observed, pinned_key, claimed=None):
     """The post-installation checks of REQUIRED_CHECKS from what the installed system showed: `observed` holds the output
     of each VERIFY_COMMANDS entry and of the two scans ("keys", "passwords"); `pinned_key` is the host key pinned
-    before the connection (it must be listed in the first-boot report)."""
+    before the connection (it must be listed in the first-boot report). `claimed`: the report the stick carried
+    (read_report), when there is one: one more check, stick.report_agrees, failed on any difference (#1236 review 2,
+    finding 5)."""
     host = document["host"]
     live_name, told_name = first_line(observed["hostname"]), first_line(observed["report_hostname"])
     live_pve, told_pve = proxmox_ve(observed["pveversion"]), proxmox_ve(observed["report_pveversion"])
     done = first_line(observed["done"])
     listed = {k["fingerprint"] for k in host_keys(observed["host_keys"])}
-    return {
+    checks = {
         "installed.release": agreeing(validation.release_check(observed["pveversion"], document["os"]["release"]),
                                       told_pve is not None and told_pve == live_pve,
                                       f"the first-boot report says proxmox-ve {told_pve or 'nothing usable'}"),
@@ -137,6 +140,9 @@ def verification(document, observed, pinned_key):
         "installed.root_login": validation.root_login_check(observed["sshd"]),
         "installed.secrets": validation.secrets_check(observed["keys"], observed["passwords"]),
     }
+    if claimed is not None:
+        checks["stick.report_agrees"] = claim_check(claimed, observed, pinned_key)
+    return checks
 
 
 def report_of(observed):
@@ -144,6 +150,69 @@ def report_of(observed):
     return {"status": observed["status"], "done": observed["done"], "cluster": observed["cluster"],
             "host-keys": observed["host_keys"], "hostname": observed["report_hostname"],
             "pveversion": observed["report_pveversion"]}
+
+
+FIRST_BOOT_REPORT = "doku.first-boot-report/1"
+REPORT_ENTRIES = ("status", "done", "cluster", "host-keys", "hostname", "pveversion")
+# The largest file first-boot.sh can write: six entries of at most 65536 characters, each escaped at most sixfold
+# (\u00XX for a control character), and the JSON around them.
+REPORT_FILE_MAX = 6 * 65536 * 6 + 4096
+
+
+def read_report_file(path):
+    """A doku.first-boot-report/1 from the stick's results/: a regular file, not a link, at most REPORT_FILE_MAX bytes,
+    read without reading more (review 2, finding 5), then read_report."""
+    import os
+    import stat
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as error:
+        raise Refused(f"{path}: not readable ({error.strerror})") from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise Refused(f"{path}: not a regular file")
+        data = b""
+        while len(data) <= REPORT_FILE_MAX:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            data += chunk
+    except OSError as error:
+        raise Refused(f"{path}: not readable ({error.strerror})") from None
+    finally:
+        os.close(fd)
+    if len(data) > REPORT_FILE_MAX:
+        raise Refused(f"{path}: larger than {REPORT_FILE_MAX} bytes: not a first-boot report")
+    try:
+        document = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise Refused(f"{path}: not JSON") from None
+    return read_report(document)
+
+
+def read_report(document):
+    """A doku.first-boot-report/1, as first boot wrote it onto the provisioning stick (#1236, comment 5493), in the
+    shape build() and report_of() use {file name: text}. A claim, not a proof: anyone holding the stick can write one;
+    nothing is marked installed from it alone (claim_check compares it with what SSH shows)."""
+    contracts.check(document, FIRST_BOOT_REPORT, "the first-boot report from the stick")
+    return {name: document[name] for name in REPORT_ENTRIES}
+
+
+def claim_check(claimed, observed, pinned_key):
+    """stick.report_agrees: the report the stick carries (read_report) is the one the verification read over SSH, entry
+    by entry, and it lists the key SSH presented (pinned before the connection). An additional check beside
+    REQUIRED_CHECKS, never one of them and never a reason to skip one."""
+    seen = report_of(observed)
+    differs = [name for name in REPORT_ENTRIES if claimed.get(name) != seen.get(name)]
+    listed = validation.fingerprint(pinned_key) in {k["fingerprint"] for k in host_keys(claimed.get("host-keys"))}
+
+    def both(name):  # the two values, each its first line, shortened: the detail is one line of at most DETAIL_MAX
+        return (f"{name}: stick {printable(first_line(claimed.get(name)))[:40]!r}, "
+                f"SSH {printable(first_line(seen.get(name)))[:40]!r}")
+    return validation.check(not differs and listed,
+                            ("the stick's report agrees with the installed system's" if not differs else
+                             "the stick's report differs: " + "; ".join(both(name) for name in differs))
+                            + ("; it lists the pinned key" if listed else "; it does NOT list the pinned key"))
 
 
 def detail_text(value):
@@ -162,9 +231,10 @@ def null_facts(result):
     return missing
 
 
-def build(plan, document, report, checks, verified=None):
-    """The result of installing `plan` (made from `document`): `report` the first-boot report {file name: text},
-    `checks` every check of the installation {name: {"ok", "detail"}} (the verification's REQUIRED_CHECKS among them).
+def build(plan, document, observed, checks, verified=None):
+    """The result of installing `plan` (made from `document`): `observed` what the verification read over SSH (the
+    first-boot report taken from it with report_of, never from the stick: #1236 review 2, finding 5), `checks` every
+    check of the installation {name: {"ok", "detail"}} (the verification's REQUIRED_CHECKS among them).
     Refused when the plan is altered, the input is not the plan's, a required check is missing, the first boot finished
     before the plan was made (another plan's installation), or every check passed with a fact left unknown."""
     try:
@@ -178,6 +248,11 @@ def build(plan, document, report, checks, verified=None):
     missing = [name for name in REQUIRED_CHECKS if name not in checks]
     if missing:
         raise Refused(f"the verification is incomplete: no {', '.join(missing)}")
+    wanted = ("status", "done", "cluster", "host_keys", "report_hostname", "report_pveversion")
+    if not isinstance(observed, dict) or any(not isinstance(observed.get(k), str) for k in wanted):
+        raise Refused("the result is built from what the verification read over SSH, never from a report read off the "
+                      "stick")
+    report = report_of(observed)
     bound = plan["bound"]
     hostname, cluster, done = (first_line(report.get(n)) for n in ("hostname", "cluster", "done"))
     listed = [{"name": name, "ok": checks[name]["ok"] is True, "detail": detail_text(checks[name].get("detail"))}

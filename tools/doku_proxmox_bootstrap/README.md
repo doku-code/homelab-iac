@@ -51,10 +51,22 @@ Stages, each a separate command (`python -m doku_proxmox_bootstrap <stage> --set
   reconciliation reads it. `tests/fixtures/installation-result.json` is what the producer makes of the synthetic plan
   and `tests/fixtures/installed-system.json`, kept current by a test.
 
+- the first-boot report from the stick: `first-boot.sh` writes its report onto the one provisioning stick attached as
+  `doku.first-boot-report/1` (`results/<host>-<time>.json`); `installation_result.read_report_file` reads it, bounded,
+  and `installation_result.verification(..., claimed)` compares it with what it reads over SSH (`stick.report_agrees`,
+  `claim_check`): a claim, never a proof; `build` takes what SSH read and refuses the stick's report. `tests/fixtures/first-boot-report.json` is what the script writes from the installed-system fixture.
+
 - `live`: the live-stick discovery route proven on a VM (#1107 step 3): the scripts that prepare an old Proxmox VE
   disk and the collector's stick, the operator's lines at the live console (`OPERATOR`), the serial-console dialogue
   (GRUB's command line, then the shell) over any byte transport, and the verdicts read from its transcript. The site's
   runner drives the VM; `cli.check_live` checks the image pins (`settings.live`, optional for the other stages).
+
+- the single-media run's pieces (#1236): `vt.Screen`, a terminal's screen rebuilt from what a serial console received
+  (ncurses for vt220, the launcher's TERM there: the run's screenshots of the console); in `validation`, the controls'
+  sticks (`offline_handoff`, a handoff confirmed then altered; `expiring_bundle`, one whose envelope expires before the
+  boot; `stick.assemble(..., handoff=)` puts it on PROVDATA, a variant the CLI never builds), the console's change of
+  target made again (`changed_target`), the kept disks (`UNCLEAN_EXT4`, `OLD_STICK`), and the first-boot report made
+  again from its six files (`first_boot_report_bytes`, byte for byte what the script writes).
 
 Contracts: `contracts.CONTRACTS` lists the documents this package is authoritative for, one closed schema each, with a
 fixture each in `tests/fixtures/`; `contracts.check` is what producers and consumers call (another major is refused as

@@ -64,6 +64,29 @@ def resigned(made):
     return made
 
 
+
+MIRROR_SETTINGS = copy.deepcopy(SETTINGS)
+MIRROR_SETTINGS["deployment_profiles"]["mirror-zfs"] = {
+    **copy.deepcopy(PROFILES["single-zfs"]), "disks": 2,
+    "zfs": {**copy.deepcopy(PROFILES["single-zfs"]["zfs"]), "raid": "raid1"}}
+MIRROR_PROFILES = MIRROR_SETTINGS["deployment_profiles"]
+
+
+def mirror_input(approve_sata=True):
+    """The ZFS input as a two-disk mirror: the NVMe and the SATA disk the targets, their signatures approved."""
+    document = copy.deepcopy(zfs_input())
+    document["profile"] = "mirror-zfs"
+    (sata,) = [d for d in document["disks"] if d["udev"]["ID_SERIAL"] == SATA]
+    sata["role"], sata["approved_for_destruction"] = "target", sorted(sata_approvals(document)) if approve_sata else []
+    return document
+
+
+def mirror_envelope(document=None, **extra):
+    document = document or mirror_input()
+    return document, envelope.build(document, MIRROR_PROFILES, MIRROR_SETTINGS,
+                                    base_plan=base_plan(document, MIRROR_SETTINGS), decision=DECISION, created=NOW,
+                                    expires=EXPIRES, **extra)
+
 class Fixture(unittest.TestCase):
     def test_the_committed_fixture_is_what_the_producer_makes(self):
         made = text(fixture_envelope())
@@ -387,6 +410,53 @@ class Stage(unittest.TestCase):
                                     "--decision", DECISION, "--valid-hours", hours)
             self.assertEqual((code, "--valid-hours" in err), (1, True), err)
         self.assertFalse((self.work / "envelope.json").exists())
+
+
+class Mirror(unittest.TestCase):
+    """The lead's decision for a profile of more than one disk (#1236 comment 5526, option A): the envelope authorizes
+    exactly the base plan's target set, checked once as a set; an extra candidate is refused at the producer. Every
+    envelope a one-disk profile gets is the same as before (Binds and Derived above, the fixture unchanged)."""
+
+    def test_the_envelope_is_the_base_plans_target_set(self):
+        document, made = mirror_envelope()
+        targets = [d["udev"]["ID_SERIAL"] for d in document["disks"] if d["role"] == "target"]
+        self.assertEqual(len(targets), 2)
+        self.assertEqual([c["value"] for c in made["candidate_disks"]], targets)
+        self.assertEqual(envelope.opened(made, document), [], "the plan's own authorization covers it")
+        self.assertEqual(envelope.read(made, document, NOW), made)
+        self.assertEqual(envelope.derived_refusals(made, document, document), [])
+        self.assertEqual(made["layouts"], ["mirror-zfs"])
+
+    def test_an_extra_candidate_is_refused_at_the_producer(self):
+        for extra in ({"id": "SYN_Stick_SYN-STICK-0001", "approved": []}, {"id": "no-such-disk", "approved": []}):
+            with self.assertRaises(Refused) as refused:
+                mirror_envelope(candidates=[extra])
+            self.assertIn("installs on 2 disks: the envelope authorizes exactly the base plan's targets", str(refused.exception))
+            self.assertIn(envelope.MIRROR_FIXED, str(refused.exception))
+        with self.assertRaises(Refused):  # a card stays the controller's to add, as for one disk
+            mirror_envelope(cards=["02:00:00:00:00:99"])
+
+    def test_the_set_is_checked_once_as_a_set(self):
+        with self.assertRaises(Refused) as refused:
+            mirror_envelope(mirror_input(approve_sata=False))
+        self.assertIn("the base input's targets, as a set, would be refused", str(refused.exception))
+        self.assertNotIn("as the target", str(refused.exception), "no member is checked as the one target")
+
+    def test_a_one_disk_envelope_and_a_two_disk_plan_never_mix(self):
+        single, one = zfs_input(), zfs_envelope()[1]
+        mirror, two = mirror_envelope()
+        for document, settings, other in ((single, SETTINGS, mirror), (mirror, MIRROR_SETTINGS, single)):
+            with self.assertRaises(Refused) as refused:  # an envelope made with the other profile's plan
+                envelope.build(document, settings["deployment_profiles"], settings, decision=DECISION, created=NOW,
+                               expires=EXPIRES, base_plan=base_plan(other, MIRROR_SETTINGS))
+            self.assertIn("the base plan is not this input's plan", str(refused.exception))
+        for made, document in ((one, mirror), (two, single)):
+            with self.assertRaises(Refused) as refused:  # an envelope read with the other profile's input
+                envelope.read(made, document, NOW)
+            self.assertIn("the envelope is for another deployment input", str(refused.exception))
+        for made, base, derived in ((one, single, mirror), (two, mirror, single)):  # derived into the other profile
+            self.assertEqual(envelope.derived_refusals(made, base, derived)[:1], [
+                "$.profile: differs from the decided input: a change for the controller (a new envelope), not made here"])
 
 
 if __name__ == "__main__":

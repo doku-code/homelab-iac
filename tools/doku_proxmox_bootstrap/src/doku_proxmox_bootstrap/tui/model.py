@@ -68,6 +68,8 @@ class Session:
     plan: Optional[dict] = None
     findings: tuple = ()
     confirmed: Optional[str] = None  # the plan digest the typed host name confirmed
+    confirmed_at: str = ""           # when it was confirmed, by the console's clock (the stick's boot step bounds it)
+    handed_banner: str = ""          # while a handoff is in force: what q and x do now, drawn on every screen
     requests: tuple = ()
     message: str = ""
     history: tuple = ()              # earlier derived inputs, for undo
@@ -156,7 +158,8 @@ def agreement(document, seen, context):
 HARDWARE = ("identity", "storage", "network")
 # Left out of that comparison (#1235 review 2, N4, the lead's decision): what changes by itself and identifies nothing,
 # the negotiated PCIe link speed of a disk or a card (power saving lowers it) and a network card's negotiated speed.
-# Identity, sizes, signatures, which cards exist, their addresses and the management card's link state all stay in it.
+# Identity, sizes, signatures, which cards exist and their addresses stay in it; inside one boot a card's link state too
+# (across boots it is left out, #1236 comment 5510: model.stable).
 NEGOTIATED = {"storage": (("link", "speed_neg"),), "network": (("pci_link", "speed_neg"), ("link", "speed_mbps"))}
 
 
@@ -173,6 +176,34 @@ def comparable(seen, part):
 def hardware_differences(before, after):
     """The parts of two observations that differ (empty: the same machine in the same state)."""
     return [part for part in HARDWARE if comparable(before, part) != comparable(after, part)]
+
+
+def stable(seen, part):
+    """One part as the comparison across two boots reads it (#1236 review 1, finding 5): comparable(), without the
+    kernel's names (a disk's, each signature's /dev name, a card's), which follow the order the kernel enumerated the
+    devices in, and in an order of its own (sorted by content), not the enumeration's. Sizes, identities, signatures
+    and their fingerprints, cards and MACs stay; a card's link (carrier, state, speed) is left out: the console reads it
+    with the card up for a moment, the boot step's collector with it down (#1236 comment 5510)."""
+    value = comparable(seen, part)
+    if not isinstance(value, list):
+        return value
+    for item in value:
+        if isinstance(item, dict):
+            item.pop("name_kernel", None)
+            if part == "network":  # read with the card up in one boot, down in the next (#1236 comment 5510)
+                item.pop("link", None)
+            if isinstance(item.get("signatures"), list):
+                for signature in item["signatures"]:
+                    if isinstance(signature, dict):
+                        signature.pop("device", None)
+                item["signatures"] = sorted(item["signatures"], key=lambda v: json.dumps(v, sort_keys=True))
+    return sorted(value, key=lambda v: json.dumps(v, sort_keys=True))
+
+
+def across_boots_differences(before, after):
+    """The parts that differ between the confirmation's observation and the next boot's (the stick's boot step). The
+    comparison inside one boot (hardware_differences: a re-read, the handoff) stays exact."""
+    return [part for part in HARDWARE if stable(before, part) != stable(after, part)]
 
 
 def credentials_ready(context, document):
@@ -290,6 +321,11 @@ def select_target(session, value, now):
         return refuse(session, f"{value}: not a disk of the input.")
     if is_stick(context, session.seen, disk):
         return refuse(session, "That is the provisioning stick: never a target.")
+    profile = context.settings["deployment_profiles"].get(derived["profile"], {})
+    if profile.get("disks", 1) > 1:  # the set is the envelope's (#1236 comment 5526): k and u only
+        return refuse(session, f"Profile {derived['profile']} installs on {profile['disks']} disks: "
+                               f"{envelope.MIRROR_FIXED[0].upper() + envelope.MIRROR_FIXED[1:]}. k keeps a target out, "
+                               "u undoes it.")
     candidate = envelope.candidate_of(context.envelope, disk)
     if candidate is None:
         return refuse(session, f"{value}: not a candidate of the envelope. A different disk is a change for the "
@@ -392,8 +428,9 @@ def permitted(session, confirmation=True):
     return not reasons, reasons
 
 
-def confirm(session, typed):
-    """The typed host name confirms this plan's digest, and nothing else; any other text confirms nothing."""
+def confirm(session, typed, now=None):
+    """The typed host name confirms this plan's digest, and nothing else; any other text confirms nothing. now: the
+    confirmation's time, which the handoff carries (#1236 review 1, finding 4)."""
     ok, reasons = permitted(session, confirmation=False)
     if not ok:
         return refuse(session, "Nothing can be confirmed: " + "; ".join(reasons[:3]))
@@ -401,17 +438,21 @@ def confirm(session, typed):
         return dataclasses.replace(session, confirmed=None,
                                    message="That is not the host name: nothing is confirmed.")
     return dataclasses.replace(session, confirmed=session.plan["digest"],
+                               confirmed_at=envelope.stamp(now) if now is not None else "",
                                message=f"Confirmed: this machine, the disk marked ERASE and plan "
                                        f"{session.plan['digest'][:12]}.")
 
 
 @dataclasses.dataclass(frozen=True)
 class Approved:
-    """What a handoff receives: the checked derived input, its answer and plan, and the report of the session."""
+    """What a handoff receives: the checked derived input, its answer and plan, the report of the session, and the
+    fresh observation it was checked against (the stick's boot step compares its own fresh one with it, #1236)."""
     document: dict
     answer_text: str
     plan: dict
     report: str
+    observation: Optional[dict] = None
+    confirmed_at: str = ""  # when the plan was confirmed (the handoff's time when the console did not record one)
 
 
 def report(session):
@@ -448,7 +489,8 @@ def handoff(session, fresh, now, deliver: Callable[[Approved], object]):
     plan.verify(session.plan, again.plan, now)
     envelope.read(again.context.envelope, again.context.base, now)
     return deliver(Approved(document=again.derived, answer_text=again.answer_text, plan=again.plan,
-                            report=report(again)))
+                            report=report(again), observation=again.seen,
+                            confirmed_at=session.confirmed_at or envelope.stamp(now)))
 
 
 class FileHandoff:
@@ -459,7 +501,7 @@ class FileHandoff:
     are written into a private temporary sibling, which is renamed to the directory last; clear() removes it and any
     partial sibling, and the console calls it at start and whenever a confirmation is voided."""
     PARTIAL = ".partial-"
-    FILES = ("input.json", "answer.toml", "plan.json", "report.txt")
+    FILES = ("input.json", "answer.toml", "plan.json", "report.txt", "observation.json", "confirmation.json")
 
     def __init__(self, directory):
         self.directory = Path(directory)
@@ -495,7 +537,9 @@ class FileHandoff:
             files = {"input.json": json.dumps(approved.document, indent=2, sort_keys=True) + "\n",
                      "answer.toml": approved.answer_text,
                      "plan.json": json.dumps(approved.plan, indent=2, sort_keys=True) + "\n",
-                     "report.txt": approved.report}
+                     "report.txt": approved.report,
+                     "observation.json": json.dumps(approved.observation, indent=2, sort_keys=True) + "\n",
+                     "confirmation.json": json.dumps({"confirmed_at": approved.confirmed_at}, sort_keys=True) + "\n"}
             for name in self.FILES:
                 write_private(staging / name, files[name].encode())
             staging.rename(self.directory)  # the last step: before it, no handoff directory exists at all

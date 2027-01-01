@@ -9790,7 +9790,7 @@
     {
       "id": "GUIDE-provisioning-data-contracts",
       "title": "Provisioning data contracts",
-      "summary": "The provisioning documents (observation, host intent, input, plan, envelope, installation result): ids, producers, consumers, schemas, compatibility policy, how to change one.",
+      "summary": "The provisioning documents (observation, host intent, input, plan, envelope, installation result, first-boot report): ids, producers, consumers, schemas, compatibility policy, how to change one.",
       "importance": 3,
       "lifecycle": "active",
       "topics": [],
@@ -10424,6 +10424,7 @@
         "Credentials",
         "First boot",
         "The single stick (#1236, to be proven on a VM)",
+        "The single-media flow (#1236 increment 3, built, not run yet)",
         "The console on the machine (#1235, to be proven on a VM)",
         "The ISO: validity and disposal",
         "Tests",

@@ -3,7 +3,7 @@
   "sha256": "ad1ed612f4ccf5d19b07d3f3ce2161ac6eecf5046bb9eba6ff8166d17e92436e"
  },
  "base_plan": {
-  "digest": "f90efa3a519886ea553ba9078a8bd56806c77477c735fa14aa878317f02ef091"
+  "digest": "8d143e41ed01f5ab2b29a81eaf77d4d22fb5251a0671fcda2fbccbbbb612e063"
  },
  "candidate_disks": [
   {
@@ -27,7 +27,7 @@
    "system_uuid": "00000000-0000-4000-8000-000000000001"
   }
  },
- "digest": "6a1277afff8d084bc64ddfffcaed7c6277b147cd3c971545667e1d56977bf3ae",
+ "digest": "8cc9f8901b05fe1f8e914da86f1e4e364f29d126d2133310344b36288e3ed94f",
  "expires": "2027-01-01T12:00:00Z",
  "generator": "0.1.0",
  "layouts": [
