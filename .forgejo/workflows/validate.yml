@@ -228,7 +228,7 @@ jobs:
       - name: Validate OpenTofu root terraform/stacks/kiosk, the kiosk display's host play, hook and Make guards offline (make kiosk-check runs the kiosk VM test)
         run: make kiosk-check
 
-      # Offline only: mocked provider; the role's templates are rendered, its publishing command runs against stubs.
+      # Offline only: mocked provider; the role's templates are rendered, its publishing script runs against a stub.
       - name: Validate OpenTofu root terraform/stacks/provisioning, the network boot role, its menu and Make guards offline
         run: make provisioning-check
 

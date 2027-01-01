@@ -24,7 +24,7 @@ variable "vm" {
   }
   validation {
     condition     = var.vm.vm_id == 357 && var.vm.ipv4 == "192.168.0.57/24"
-    error_message = "Network boot is VM 357 at 192.168.0.57/24: the NFS export (services/truenas/storage.yaml) and the boot menu name that address."
+    error_message = "Network boot is VM 357 at 192.168.0.57/24: the DHCP entry and the boot menu name that address."
   }
   validation {
     condition     = contains(["pve-core", "pve-compute"], var.vm.node)

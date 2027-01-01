@@ -1,6 +1,7 @@
 ---
 # infra-provisioning-01, network boot for the Proxmox hosts (#1107). Run through `make provisioning-configure` from the
-# operator workstation; the inventory comes from the OpenTofu outputs of terraform/stacks/provisioning. No secret.
+# operator workstation; the inventory comes from the OpenTofu outputs of terraform/stacks/provisioning, and the
+# bucket's read-only key from the store path /provisioning.
 - name: Configure the network boot VM
   hosts: provisioning
   become: true
@@ -9,7 +10,7 @@
   vars:
     stage_a_hostname: "{{ inventory_hostname }}"
     headless_baseline_hostname: "{{ stage_a_hostname }}"
-    alloy_agent_systemd_units: [nginx.service, tftpd-hpa.service]
+    alloy_agent_systemd_units: [nginx.service, tftpd-hpa.service, provisioning-catalog.service]
   vars_files:
     - ../vars/internal-resolvers.yml # inputs of doku.infra.internal_resolvers
   roles:

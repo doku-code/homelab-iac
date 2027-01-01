@@ -27,7 +27,7 @@ API reference: [REF-garage-v2-admin-api](../reference/external/garage-v2-admin-a
 |---|---|---|
 | Garage, one node, replication factor 1 | TrueNAS app `garage`, 2 CPUs, 2 GiB | one copy of every object: **not resilient** |
 | Disk (since 2026-12-06) | pool `fast-pool`: one NVMe disk (1 TB, pve-core's former boot disk), a single-disk stripe | **one disk, not redundant**. Moved from `backup-pool` (USB) on 2026-12-06 (the old datasets there deleted on 2026-12-07). Its copy: hourly ZFS snapshots replicated to `backup-pool` (#720, [Backup and recovery](#backup-and-recovery)) |
-| Data | `/mnt/fast-pool/garage/data` (refquota 120 GiB: a quota until #720, TASK-065) | on `fast-pool` |
+| Data | `/mnt/fast-pool/garage/data` (refquota 256 GiB since 2027-01-01, #1107; 120 before) | on `fast-pool` |
 | Metadata (LMDB) | `/mnt/fast-pool/garage/meta` (quota 10 GiB) | fsync on; Garage's own snapshot every hour |
 | Metadata snapshots | `/mnt/fast-pool/garage/metadata-snapshots` (quota 1 GiB, #720; before: the app's volume in `fast-pool/ix-apps`) | Garage keeps the last two; inside the recursive ZFS snapshot of `fast-pool/garage`, so they travel to `backup-pool` with the rest |
 | Configuration file | the app's volume `config` | rewritten from the form at every start |
@@ -329,11 +329,11 @@ In order; each step says what it prints. Steps 1 to 3 assume TASK-065 created th
 ### Quotas
 
 A bucket may carry a quota (`quota.max_size` in `services/garage/buckets.yaml`). `tests/garage.py` holds the sum of
-all quotas to **at most two thirds** of the layout's capacity (120 GiB: at most 80 GiB). Today the sum is exactly 80:
-`doku-pg-backup` 40, `openproject-attachments` 20, `penpot-assets` 20. A further quota, or a larger one, means lowering
+all quotas to **at most two thirds** of the data dataset's refquota (256 GiB since 2027-01-01, #1107: at most 170 GiB).
+Today the sum is 160: `doku-pg-backup` 40, `openproject-attachments` 20, `penpot-assets` 20, `boot-images` 80. A further quota, or a larger one, means lowering
 another first, or a decision to raise the bound.
 
-Why two thirds. The bound was one half when TASK-070 set it (commit `9b29c557c`). It kept room for the buckets without
+Why two thirds (the figures of the time, 120 GiB). The bound was one half when TASK-070 set it (commit `9b29c557c`). It kept room for the buckets without
 a quota (Plane's uploads at the time), not for an operational or recovery reason. #683 raised it so that Penpot's
 assets could get a cap instead of none. The operator approved the change on 2026-12-21 (#683), after the lead checked
 (read-only, the same day):
@@ -449,18 +449,18 @@ state: the metadata database (buckets, keys, object index, the node's identity a
   pools; nothing leaves the house (the backup matrix's *Outside `backup-pool`*). Garage has **no S3 versioning or
   object lock**: an object overwritten or deleted through S3 is gone from Garage at once and lives on only in the
   snapshots, 48 h for the hourly ones and 35 d for the daily ones; one you must keep longer is gone after that.
-- **Room on `fast-pool`**: Garage's three live datasets are capped by `refquota` (120 GiB, 10 GiB, 1 GiB), which
+- **Room on `fast-pool`**: Garage's three live datasets are capped by `refquota` (256 GiB, 10 GiB, 1 GiB), which
   counts only their live data, not by a `quota`, which would count their snapshots. With a quota, the snapshots would
   turn into write errors in production Garage. Those snapshots are 35 days of deleted blocks on `data`, a full copy
   of the metadata database every hour on `metadata-snapshots` (about 83 kept), and everything the replication holds
   while it fails. They take room from `fast-pool` itself instead (`TrueNASPoolFilling`), and `GarageAlmostFull`
   watches the room under each refquota. Applying the file removes the quotas set before #720: raising a ceiling is
   never refused. The safeguard removed, and why (the operator asked for it in writing, #720): the quota of 120 GiB on
-  `data` and 10 GiB on `meta`. What stays is the same figure as refquota, so Garage's own writes are capped exactly as
+  `data` and 10 GiB on `meta`. What stayed is the same figure as refquota, so Garage's own writes are capped exactly as
   before. What is no longer capped per dataset is the room the snapshots take, bounded instead by their retention,
   by `fast-pool`'s capacity and by two alerts (`TrueNASSnapshotSpaceLarge`, `TrueNASPoolFilling`).
-- **Room on `backup-pool`**: the replica's parent `backup-pool/backups/garage` holds 25 GiB (the operator's decision
-  on #743: the repository grew 0.33 GiB a day); `TrueNASQuotaFilling` warns at 80 %. The replica holds what Garage holds (3.6 GiB in
+- **Room on `backup-pool`**: the replica's parent `backup-pool/backups/garage` holds 256 GiB (the operator's decision
+  of 2027-01-01, #1107: the boot images are in the copy; 25 GiB before, #743); `TrueNASQuotaFilling` warns at 80 %. The replica holds what Garage holds (3.6 GiB in
   2026-12) plus what was written and deleted within 35 days. PostgreSQL's repository is most of that: each weekly full
   backup of size F stays pinned 35 days after it expires, about 5 x F, plus the WAL of those days. **Before the
   apply** the lead reads the repository's size (`make postgresql-backup-info`). If 5 x F and the WAL do not fit in
@@ -488,7 +488,7 @@ A backup failure never stops Garage: no limit that counts snapshots or the repli
 
 ### Applying it (the lead)
 
-1. The repository's size first (`make postgresql-backup-info`, "Room on `backup-pool`" above): the 25 GiB must hold
+1. The repository's size first (`make postgresql-backup-info`, "Room on `backup-pool`" above): the replica's quota must hold
    about five full backups and their WAL, or the quota is raised by a decision before the apply. The media's
    consumption too (#743 lowers its quota to 25 GiB; the tool refuses a quota below what is used).
 2. `make truenas-storage-plan` (store path `/truenas`): it shows `fast-pool/garage/metadata-snapshots` and

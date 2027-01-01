@@ -16,10 +16,14 @@ provisioning_tftp_root: /srv/tftp
 provisioning_tftp_ports: "50000:50099"   # the data side of a TFTP transfer, so that the firewall can name it
 provisioning_www_root: /srv/provisioning
 
-# The image catalogue on TrueNAS (services/truenas/storage.yaml), mounted read-only and on demand: the menu does not
-# need it. Only provisioning-publish writes there, through a mount of its own.
-provisioning_nfs_source: 192.168.0.13:/mnt/fast-pool/provisioning
-provisioning_catalog: /mnt/provisioning
+# The image catalogue: Garage's bucket boot-images (services/garage/buckets.yaml), read with a key that can only read it,
+# over the LAN address so that a boot needs neither k3s nor the edge proxies. rclone signs the requests, on loopback;
+# nginx hands out the named files. The menu is on this VM and does not need Garage.
+provisioning_s3_endpoint: http://192.168.0.13:30188
+provisioning_s3_bucket: boot-images
+provisioning_s3_access_key_id: "{{ lookup('ansible.builtin.env', 'BOOT_IMAGES_READ_ACCESS_KEY_ID') }}"
+provisioning_s3_secret_access_key: "{{ lookup('ansible.builtin.env', 'BOOT_IMAGES_READ_SECRET_ACCESS_KEY') }}"
+provisioning_catalog_port: 8081
 
 # What the menu offers: a release published by `make provisioning-publish` (catalogue path proxmox-ve/<release>).
 provisioning_proxmox_release: "9.3-1"

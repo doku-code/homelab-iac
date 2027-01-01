@@ -67,12 +67,17 @@ column follows it, and every new service's backup item does too ([adding a servi
   | PBS's datastore (zvol 500 GiB, with its metadata) | 501.96 | reservation, never reduced |
   | Installation media `backup-pool/media` | 25 | quota (the declared exception) |
   | Penpot's assets copy `backup-pool/backups/penpot-assets` | 10 | quota (25 until 2026-12-26, #792) |
-  | Garage's replica `backup-pool/backups/garage` | 25 | quota |
+  | Garage's replica `backup-pool/backups/garage` | 256 | quota (25 until 2027-01-01, #1107) |
   | Forgejo's copy `backup-pool/backups/forgejo` (#761) | 95 | quota (80 until 2026-12-26, #792) |
   | Configuration and state copy (planned) | 8 | quota, with its implementation |
-  | **Target** | **664.96** | about 74 % of 899 GiB (73.95 % as the decision states it) |
+  | **Target** | **895.96** | past the 75 %: see below |
 
-  The storage file promised 575 GiB after the apply of 2026-12-22 (PBS 500, media 25, Penpot 25, Garage 25); with
+  On 2027-01-01 the operator raised Garage's replica from 25 to 256 GiB so that the network boot images stay in the copy
+  (#1107), past the 75 % for this one line. Every other line still fits under the 75 % counted with the former 25 GiB
+  (`tests/truenas-storage.py`). The file now promises 886 GiB; with the exercises and the planned configuration copy it
+  would pass 899, so that copy needs a new sizing. Real use is what counts: `TrueNASPoolFilling` warns at 80 %.
+
+  Before that: the storage file promised 575 GiB after the apply of 2026-12-22 (PBS 500, media 25, Penpot 25, Garage 25); with
   Forgejo's copy (#761) it promises 655 GiB, unchanged by #792, which moved 15 GiB from Penpot's copy to Forgejo's. The restore exercises add 2 GiB (Garage) and 4 GiB
   (Forgejo) while they run (661 GiB; 670.96 GiB against the target). A quota is a ceiling,
   not consumption; anything beyond this budget needs its own sizing decision. Figures as the pool reports them:
@@ -142,7 +147,7 @@ blocker), **out of scope**. Anything not checked against the repository is marke
 | PBS itself `pbs` | VM on TrueNAS; system disk on `app-pool` (`app-pool/vms/pbs-os` since 2026-12-22, #731; the detached `fast-pool/vms/pbs-os` is rollback material until 2027-01-05 at least), datastore zvol on `backup-pool`; configuration in the bundle's PBS companion | the companion file, Git | — | [PBS guide](../guides/proxmox-backup-server-on-truenas-install-configure-register.md#recovery) | Git, the bundle, the paper master key | blocked on TASK-066 | the datastore itself (ADR-024: a second copy is follow-up) |
 | Runners and remote access `runners` `tailscale` | VMs 302, 303, 305; CTs 306, 307; Git | Git; PBS daily (303 and 305 excluded) | Git | rebuild from their roots and roles | nothing | covered (Git) | no |
 | Rack display kiosk `kiosk` | VM 356 `infra-kiosk-01` on pve-lab (#465); no data of its own: the root, the kiosk role (#466) and the dashboards and playlist (#467) are in Git, its Grafana identity's secret in Phase | Git; no PBS job (listed under `excluded` in `services/pbs/backup-jobs.yaml`: a rebuild is faster than a restore) | Git | rebuild with `make kiosk-plan`/`kiosk-apply` and the role ([kiosk runbook](../guides/kiosk-vm.md)) | Grafana | covered (Git) | no |
-| Network boot `provisioning` | VM 357 `infra-provisioning-01` on pve-core (#1107) and the image catalogue `fast-pool/provisioning`; no data of its own: official downloads, prepared again with the pinned tool | Git; no PBS job (`excluded` in `services/pbs/backup-jobs.yaml`), no copy of the images | Git | rebuild with `make provisioning-plan`/`provisioning-apply`/`provisioning-configure`, then `make provisioning-publish` ([guide](../guides/network-provisioning.md)) | the host's own checks (HostSilent) | covered (Git) | no |
+| Network boot `provisioning` | VM 357 `infra-provisioning-01` on pve-core (#1107) and the image catalogue, Garage's bucket `boot-images`; no data of its own: official downloads, prepared again with the pinned tool | Git; no PBS job (`excluded` in `services/pbs/backup-jobs.yaml`), no copy of the images | Git | rebuild with `make provisioning-plan`/`provisioning-apply`/`provisioning-configure`, then `make provisioning-publish` ([guide](../guides/network-provisioning.md)) | the host's own checks (HostSilent) | covered (Git) | no |
 | Recovery bundle `recovery-bundle` | `.local/recovery/` on agent-compute-01, age-encrypted | the operator's copy outside the homelab (**not made yet**, handoff) | — | open with the age identity | the age identity (operator) | blocked: the operator's copy | yes: it is the independent path for every key |
 | Personal data `personal` (the personal shares, Nextcloud's user files) | on `tank`, the operator's | the operator's own external copies | — | — | — | out of scope: outside the program, managed by the operator, who keeps external copies (operator, 2026-12-30; #1134) | — |
 | Other TrueNAS apps `nextcloud` `plex` | TrueNAS apps and pools | not in TASK-070 | — | — | — | out of scope (operator, 2026-12-05) | — |

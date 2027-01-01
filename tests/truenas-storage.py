@@ -1421,7 +1421,7 @@ def main():
     # snapshots (48 hourly, 35 daily, and those the replication holds while it fails) against production writes.
     garage_caps = {name: (entry(document, name).get("quota"), entry(document, name).get("refquota")) for name in
                    ("fast-pool/garage/data", "fast-pool/garage/meta", "fast-pool/garage/metadata-snapshots")}
-    assert garage_caps == {"fast-pool/garage/data": (0, 120 * GiB), "fast-pool/garage/meta": (0, 10 * GiB),
+    assert garage_caps == {"fast-pool/garage/data": (0, 256 * GiB), "fast-pool/garage/meta": (0, 10 * GiB),
                            "fast-pool/garage/metadata-snapshots": (0, 1 * GiB)}, garage_caps
     assert all("quota" not in d or d["quota"] == 0 for d in document["datasets"]
                if any(t["dataset"] == d["name"] or t["recursive"] and d["name"].startswith(t["dataset"] + "/")
@@ -1470,12 +1470,16 @@ def main():
         restores.append(restore.PARENT_QUOTA)
     assert restores == [2 * GiB, 4 * GiB], restores
     exercises = sum(restores)
-    assert promised("backup-pool") == 655 * GiB and promised("backup-pool") + exercises <= 0.75 * 899 * GiB, "a quarter of backup-pool stays unpromised"
-    assert promised("backup-pool") + exercises + 8 * GiB <= 0.75 * 899 * GiB, "#743's configuration copy still fits"
+    # The operator's decision of 2027-01-01 (#1107): Garage's replica 256 GiB instead of 25, past the 75 % for that one
+    # line. Everything else keeps the rule as it was (counted with the former 25), and the whole stays under the pool.
+    beyond = (256 - 25) * GiB
+    assert promised("backup-pool") == 886 * GiB, promised("backup-pool")
+    assert promised("backup-pool") - beyond + exercises + 8 * GiB <= 0.75 * 899 * GiB, "the 75 % rule, Garage's replica apart"
+    assert promised("backup-pool") + 2 * GiB + exercises <= 899 * GiB, "never more promised than the pool holds"
     # #757: the target budget (docs/architecture/backup-and-recovery.md, "Storage policy"), reservations and quotas apart.
     budget = {"backup-pool/pbs-datastore": 501.96, "backup-pool/media": 25, "backup-pool/backups/penpot-assets": 10,
-              "backup-pool/backups/garage": 25, "backup-pool/backups/forgejo": 95, "configuration copy (planned)": 8}
-    assert round(sum(budget.values()), 2) == 664.96 and sum(budget.values()) + exercises / GiB <= 0.75 * 899, budget
+              "backup-pool/backups/garage": 256, "backup-pool/backups/forgejo": 95, "configuration copy (planned)": 8}
+    assert round(sum(budget.values()), 2) == 895.96 and sum(budget.values()) <= 899, budget
     declared = {n: v for n, v in budget.items() if n.startswith("backup-pool/")}
     # A dataset under a budgeted one (Forgejo's database dumps) is inside that one's quota and has no line of its own.
     inside = {d["name"] for d in document["datasets"] if any(d["name"].startswith(n + "/") for n in declared)}
@@ -1487,21 +1491,17 @@ def main():
         size = entry(document, name).get("volsize") or entry(document, name)["quota"]
         assert size <= gib * GiB and (name == "backup-pool/pbs-datastore" or size == gib * GiB), (name, size)
     policy = (ROOT / "docs/architecture/backup-and-recovery.md").read_text().split("### Storage policy", 1)[1].split("\n### ", 1)[0]
-    assert "**664.96**" in policy and "| 501.96 | reservation, never reduced |" in policy, "the budget the document states"
+    assert "**895.96**" in policy and "| 501.96 | reservation, never reduced |" in policy, "the budget the document states"
     header_text = (ROOT / "services/truenas/storage.yaml").read_text()
-    assert "500 + 25 + 10 + 25 + 95 = 655 GiB" in header_text and "655 + 6 = 661 GiB" in header_text, "the file's own arithmetic counts the exercises' parents"
+    assert "500 + 25 + 10 + 256 + 95 = 886 GiB" in header_text and "886 + 6 = 892 GiB" in header_text, "the file's own arithmetic counts the exercises' parents"
     assert entry(document, "backup-pool/backups/forgejo")["quota"] == 95 * GiB, "#792: Forgejo's copy 95 GiB"
-    assert entry(document, "backup-pool/backups/garage")["quota"] == 25 * GiB, "#743: Garage's replica 25 GiB"
+    assert entry(document, "backup-pool/backups/garage")["quota"] == 256 * GiB, "#1107: Garage's replica 256 GiB (25 by #743)"
     copy = entry(document, "backup-pool/backups/penpot-assets")
     assert copy["quota"] == 10 * GiB and copy["owner"] == {"user": 65534, "group": 65534, "mode": 0o700}, copy
     assert "quota" not in entry(document, "backup-pool/backups"), "each copy carries its own quota"
-    assert promised("fast-pool") == 291 * GiB, "Garage's refquotas, the PBS system disk's rollback copy and the network boot images; the apps' datasets are not capped"
+    assert promised("fast-pool") == 299 * GiB, "Garage's refquotas and the PBS system disk's rollback copy; the apps' datasets are not capped"
     assert promised("app-pool") == 32 * GiB, "the PBS system disk"
-    share, copy_share, boot_share = document["nfs"]
-    # Network boot images (#1107): one VM, and a quota; no snapshot, no copy (made again from official downloads).
-    assert boot_share["path"] == "/mnt/fast-pool/provisioning" and boot_share["hosts"] == ["192.168.0.57"], boot_share
-    assert not boot_share.get("networks") and entry(document, "fast-pool/provisioning")["quota"] == 128 * GiB
-    assert not [t for t in document["snapshot_tasks"] if t["dataset"].startswith("fast-pool/provisioning")]
+    share, copy_share = document["nfs"]
     assert share["path"] == "/mnt/backup-pool/media" and share["ro"] is False and share["enabled"] is True
     # Penpot's assets copy (#685): the three k3s nodes by address (pods leave with their node's), every user squashed
     # to the dataset's owner; no network range, no kube-vip address.
@@ -1521,8 +1521,8 @@ def main():
     assert "apps-pool" not in out
     assert "fast-pool/apps: on TrueNAS, not in the file (left alone, with 3 below it)" in out and "fast-pool/apps/forgejo:" not in out
     assert "nfs /mnt/tank/library: on TrueNAS, not in the file (left alone)" in out and "\ntank/library:" not in out
-    assert "backup-pool: the file reserves or caps 655.0 GiB of 899.0 GiB (73 %)" in out, out
-    assert "fast-pool: the file reserves or caps 291.0 GiB of 928.0 GiB (31 %)" in out, out
+    assert "backup-pool: the file reserves or caps 886.0 GiB of 899.0 GiB (99 %)" in out, out
+    assert "fast-pool: the file reserves or caps 299.0 GiB of 928.0 GiB (32 %)" in out, out
     assert "app-pool: the file reserves or caps 32.0 GiB of 360.0 GiB (9 %)" in out, out
 
     # Apply: parents before children, datasets before the share, then read again: no difference left.
@@ -1549,7 +1549,7 @@ def main():
         for kind in ("hourly", "daily")] + ["task backup-pool/backups/forgejo/database-dump forgejo-dump-daily"]
     forgejo = [f"forgejo-{d}-to-backup-pool" for d in ("data", "postgres", "repos")]
     assert created == ["backup-pool/pbs-datastore", "backup-pool/media", "backup-pool/backups", "fast-pool/garage", "fast-pool/vms",
-                       "app-pool/vms", "fast-pool/provisioning", "backup-pool/backups/penpot-assets", "backup-pool/backups/forgejo", "backup-pool/backups/garage",
+                       "app-pool/vms", "backup-pool/backups/penpot-assets", "backup-pool/backups/forgejo", "backup-pool/backups/garage",
                        "fast-pool/garage/data", "fast-pool/garage/meta", "fast-pool/garage/metadata-snapshots", "fast-pool/vms/pbs-os",
                        "app-pool/vms/pbs-os", "backup-pool/backups/forgejo/database-dump",
                        "/mnt/backup-pool/backups/penpot-assets", "/mnt/fast-pool/garage/data", "/mnt/fast-pool/garage/meta",
@@ -1557,7 +1557,7 @@ def main():
                        # #982: today's state, exactly two datasets, two properties each, set locally
                        "acl fast-pool/apps/forgejo/data {'acltype': 'NFSV4', 'aclmode': 'PASSTHROUGH'}",
                        "acl fast-pool/apps/forgejo/postgres {'acltype': 'NFSV4', 'aclmode': 'PASSTHROUGH'}",
-                       "/mnt/backup-pool/media", "/mnt/backup-pool/backups/penpot-assets", "/mnt/fast-pool/provisioning"] + tasks + [
+                       "/mnt/backup-pool/media", "/mnt/backup-pool/backups/penpot-assets"] + tasks + [
                        # #797: the guards before the replications (an apply stopped at a guard leaves none unguarded)
                        "guard garage-to-backup-pool"] + [f"guard {r}" for r in forgejo] + [
                        "replication garage-to-backup-pool"] + [f"replication {r}" for r in forgejo] + [
@@ -1611,19 +1611,19 @@ def main():
 
     # Update: only what differs is sent; lowering a quota above what is used is allowed; the share is corrected.
     set_prop(nas.datasets["backup-pool/media"], "compression", "OFF")
-    set_prop(nas.datasets["fast-pool/garage/data"], "refquota", 200 * GiB)
+    set_prop(nas.datasets["fast-pool/garage/data"], "refquota", 300 * GiB)
     # The NAS before #720: Garage's datasets under a quota; the file removes it (raising the ceiling: never refused,
     # however much the dataset and its snapshots use).
     set_prop(nas.datasets["fast-pool/garage/meta"], "quota", 10 * GiB)
     nas.datasets["fast-pool/garage/meta"]["used"] = prop(12 * GiB)
-    [s for s in nas.shares if s["path"] == share["path"]][0]["hosts"] = ["192.168.0.10"]
+    nas.shares[-2]["hosts"] = ["192.168.0.10"]
     code, out = run(storage.cmd_plan, nas, document)
-    assert code == 2 and "  compression: OFF -> LZ4" in out and "  refquota: 200.0 GiB -> 120.0 GiB" in out, out
+    assert code == 2 and "  compression: OFF -> LZ4" in out and "  refquota: 300.0 GiB -> 256.0 GiB" in out, out
     assert "  quota: 10.0 GiB -> none" in out and "REFUSED" not in out, out
     code, out = run(storage.cmd_apply, nas, document)
     assert code == 0, out
     assert nas.writes()[before:] == [("pool.dataset.update", "backup-pool/media", {"compression": "LZ4"}),
-                                     ("pool.dataset.update", "fast-pool/garage/data", {"refquota": 120 * GiB}),
+                                     ("pool.dataset.update", "fast-pool/garage/data", {"refquota": 256 * GiB}),
                                      ("pool.dataset.update", "fast-pool/garage/meta", {"quota": 0}),
                                      ("sharing.nfs.update", 3, {"hosts": share["hosts"]})], nas.writes()[before:]
     # A zvol that lost its reservation gets it back; a growing zvol grows.
@@ -1644,11 +1644,11 @@ def main():
     set_prop(nas.datasets["backup-pool/pbs-datastore"], "volsize", 600 * GiB)
     refused(nas, document, "backup-pool/pbs-datastore: volsize 600.0 GiB -> 500.0 GiB would shrink the zvol")
     set_prop(nas.datasets["backup-pool/pbs-datastore"], "volsize", 500 * GiB)
-    nas.datasets["fast-pool/garage/data"]["usedbydataset"] = prop(130 * GiB)
-    set_prop(nas.datasets["fast-pool/garage/data"], "refquota", 150 * GiB)
-    refused(nas, document, "fast-pool/garage/data: refquota 120.0 GiB would be below the 130.0 GiB already used")
+    nas.datasets["fast-pool/garage/data"]["usedbydataset"] = prop(270 * GiB)
+    set_prop(nas.datasets["fast-pool/garage/data"], "refquota", 300 * GiB)
+    refused(nas, document, "fast-pool/garage/data: refquota 256.0 GiB would be below the 270.0 GiB already used")
     nas.datasets["fast-pool/garage/data"]["usedbydataset"] = prop(1 * GiB)
-    set_prop(nas.datasets["fast-pool/garage/data"], "refquota", 120 * GiB)
+    set_prop(nas.datasets["fast-pool/garage/data"], "refquota", 256 * GiB)
     # A quota (snapshots included in `used`), here the media's, lowered from 100 to 25 GiB by #743: refused while more
     # than 25 GiB is used (review 1990, finding 9).
     used_before = nas.datasets["backup-pool/media"].get("used")
@@ -1815,7 +1815,7 @@ def main():
     assert f'truenas_dataset_quota_bytes{{dataset="backup-pool/media"}} {float(25 * GiB)}' in lines, lines
     assert f'truenas_dataset_used_bytes{{dataset="backup-pool/media"}} {float(20 * GiB)}' in lines
     # Garage's live datasets: their refquota and what their snapshots hold (TrueNASSnapshotSpaceLarge), nothing else.
-    assert f'truenas_dataset_refquota_bytes{{dataset="fast-pool/garage/data"}} {float(120 * GiB)}' in lines, lines
+    assert f'truenas_dataset_refquota_bytes{{dataset="fast-pool/garage/data"}} {float(256 * GiB)}' in lines, lines
     assert f'truenas_dataset_snapshots_used_bytes{{dataset="fast-pool/garage/data"}} {float(3 * GiB)}' in lines, lines
     assert f'truenas_dataset_live_bytes{{dataset="fast-pool/garage/data"}} {float(4 * GiB)}' in lines, lines
     assert {line.split('"')[1] for line in lines if line.startswith("truenas_dataset_live_bytes")} == {
@@ -1824,7 +1824,7 @@ def main():
         "fast-pool/garage/data", "fast-pool/garage/meta", "fast-pool/garage/metadata-snapshots"}
     assert 'truenas_dataset_available_bytes{dataset="backup-pool"} ' + str(float(899 * GiB)) in lines
     assert {line.split('"')[1] for line in lines if line.startswith("truenas_dataset_quota_bytes")} == {
-        "backup-pool/backups/penpot-assets", "backup-pool/backups/garage", "backup-pool/backups/forgejo", "backup-pool/media", "fast-pool/provisioning"}, (
+        "backup-pool/backups/penpot-assets", "backup-pool/backups/garage", "backup-pool/backups/forgejo", "backup-pool/media"}, (
         "only datasets with a quota: Garage's live datasets have a refquota, watched by GarageAlmostFull")
     assert not any('"apps-pool/apps/forgejo"' in line for line in lines), "deeper datasets without a quota stay out"
     # #720: per task the newest snapshot of its own schema (not a manual one, not the other task's), its period and

@@ -1262,11 +1262,12 @@ kiosk-display-host:
 
 # ─────────────────────────────────────────────
 # Network boot for the physical Proxmox hosts (#1107; guide docs/guides/network-provisioning.md): infra-provisioning-01 on
-# pve-core, TFTP and HTTP only. Order of a first deployment (the dataset and its export first: truenas-storage-apply):
+# pve-core, TFTP and HTTP only. Order of a first deployment (the bucket and its two keys first: garage-buckets-apply):
 #   make provisioning-plan PROVISIONING_ALLOCATION_REVIEWED=yes PROVISIONING_NEW_STATE=yes MGMT_INPUT_SOURCE=…
 #   make provisioning-apply PROVISIONING_APPLY_APPROVED=yes PROVISIONING_PLAN_SHA256=<printed by the plan> MGMT_INPUT_SOURCE=…
-#   make provisioning-hostkeys; make provisioning-configure PROVISIONING_CONFIGURE_APPROVED=yes
-#   make provisioning-publish PROVISIONING_PUBLISH_APPROVED=yes; make provisioning-status
+#   make provisioning-hostkeys
+#   scripts/secrets.py run /provisioning -- make provisioning-configure PROVISIONING_CONFIGURE_APPROVED=yes
+#   scripts/secrets.py run /provisioning -- make provisioning-publish PROVISIONING_PUBLISH_APPROVED=yes; make provisioning-status
 # ─────────────────────────────────────────────
 PROVISIONING_DIR := terraform/stacks/provisioning
 PROVISIONING_PLAN := provisioning.tfplan
@@ -1311,6 +1312,7 @@ provisioning-hostkeys:
 
 provisioning-configure:
 	@test "$(PROVISIONING_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the network boot VM with PROVISIONING_CONFIGURE_APPROVED=yes" >&2; exit 1)
+	@test -n "$${BOOT_IMAGES_READ_SECRET_ACCESS_KEY:-}" || { echo "Run through scripts/secrets.py run /provisioning -- make provisioning-configure ... (the bucket's read-only key)" >&2; exit 1; }
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/provisioning-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
@@ -1320,11 +1322,11 @@ provisioning-configure:
 # Copies the prepared official release into the catalogue, checked on both sides; a published release is never changed.
 provisioning-publish:
 	@test "$(PROVISIONING_PUBLISH_APPROVED)" = yes || (echo "Approve publishing the boot files to the catalogue with PROVISIONING_PUBLISH_APPROVED=yes" >&2; exit 1)
-	@scripts/provisioning-publish.sh "$(PROVISIONING_RELEASE_DIR)" "debian@$$($(TOFU) -chdir=$(PROVISIONING_DIR) output -json addresses | jq -r '.[]')"
+	@scripts/provisioning-publish.sh "$(PROVISIONING_RELEASE_DIR)"
 
 # Read-only: what a machine would fetch, over TFTP and HTTP, and that the checksums are those of the local release.
 provisioning-status:
-	@$(VENV)/bin/python scripts/provisioning-status.py "$$($(TOFU) -chdir=$(PROVISIONING_DIR) output -json addresses | jq -r '.[]')" "$(PROVISIONING_RELEASE_DIR)"
+	@$(VENV)/bin/python scripts/provisioning-status.py --full "$$($(TOFU) -chdir=$(PROVISIONING_DIR) output -json addresses | jq -r '.[]')" "$(PROVISIONING_RELEASE_DIR)"
 
 # Approval of a runner plan happens here, over SSH, never in a Forgejo job (whose logs are public and whose
 # code any branch can change). Review shows the saved plan from the runner itself; approve writes the

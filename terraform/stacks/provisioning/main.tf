@@ -1,6 +1,6 @@
 # infra-provisioning-01 (#1107, the operator's decision of 2027-01-01): network boot for the physical Proxmox hosts, outside
 # k3s and on pve-core (ansible/roles/provisioning): TFTP and HTTP only, never a DHCP server. The VM holds no data: the
-# boot menu comes from the role, the images from TrueNAS (fast-pool/provisioning, read-only).
+# boot menu comes from the role, the images from Garage (bucket boot-images, read-only).
 provider "proxmox" {
   endpoint = var.proxmox_endpoint
   insecure = false

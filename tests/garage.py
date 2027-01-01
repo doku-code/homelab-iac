@@ -182,8 +182,8 @@ def buckets():
     # keys left the file with Plane (TASK-126); Garage keeps them until the lead deletes them by hand (left alone).
     pg_keys = {"doku-pg-backup", "doku-pg-backup-read"}
     assert set(config["keys"]) == {"garage-selftest-a", "garage-selftest-b", "openproject-attachments", "penpot-assets",
-                                   "penpot-assets-read"} | pg_keys
-    assert set(config["buckets"]) == {"garage-selftest-a", "garage-selftest-b", "openproject-attachments", "penpot-assets", "doku-pg-backup"}
+                                   "penpot-assets-read", "boot-images", "boot-images-read"} | pg_keys
+    assert set(config["buckets"]) == {"garage-selftest-a", "garage-selftest-b", "openproject-attachments", "penpot-assets", "doku-pg-backup", "boot-images"}
     # Penpot's assets (#683): one key of its own, read and write; no CORS rule (the browser never talks to Garage).
     penpot = config["buckets"]["penpot-assets"]
     assert penpot["grants"] == {"penpot-assets": ["read", "write"], "penpot-assets-read": ["read"]} and "cors" not in penpot, \
@@ -196,7 +196,11 @@ def buckets():
     # 20, Penpot 20, PostgreSQL 40: #683 raised the bound from a half), so at least 40 GiB stay for buckets without one.
     assert config["buckets"]["doku-pg-backup"]["grants"] == {"doku-pg-backup": ["read", "write"], "doku-pg-backup-read": ["read"]}
     assert config["buckets"]["doku-pg-backup"]["quota"] == {"max_size": 40 * 1024 ** 3} and "cors" not in config["buckets"]["doku-pg-backup"]
-    assert sum(b.get("quota", {}).get("max_size", 0) for b in config["buckets"].values()) <= config["layout"]["capacity"] * 2 // 3
+    assert sum(b.get("quota", {}).get("max_size", 0) for b in config["buckets"].values()) <= 256 * 1024 ** 3 * 2 // 3, \
+        "two thirds of the data dataset's refquota (256 GiB, the operator's figure of 2027-01-01)"
+    # Network boot (#1107): the workstation's key writes, the VM's only reads; about forty releases.
+    assert config["buckets"]["boot-images"] == {"grants": {"boot-images": ["read", "write"], "boot-images-read": ["read"]},
+                                                "quota": {"max_size": 80 * 1024 ** 3}}
     assert config["buckets"]["penpot-assets"]["quota"] == {"max_size": 20 * 1024 ** 3}, "the lead's starting value (#683)"
     openproject = config["buckets"]["openproject-attachments"]
     assert openproject["grants"] == {"openproject-attachments": ["read", "write"]}, "one key of its own, never owner"
@@ -226,7 +230,8 @@ def buckets():
     assert {n: k["store"] for n, k in config["keys"].items()} == {"garage-selftest-a": "/garage-selftest", "garage-selftest-b": "/garage-selftest",
                                                                  "openproject-attachments": "/openproject", "penpot-assets": "/penpot",
                                                                  "penpot-assets-read": "/penpot",
-                                                                 "doku-pg-backup": "/postgresql", "doku-pg-backup-read": "/postgresql"}, \
+                                                                 "doku-pg-backup": "/postgresql", "doku-pg-backup-read": "/postgresql",
+                                                                 "boot-images": "/provisioning", "boot-images-read": "/provisioning"}, \
         "each key to its consumer's store path"
 
     # From here on a fake admin API on loopback: the committed file is checked above in the gate too.
@@ -248,13 +253,13 @@ def buckets():
     code, out = call(buckets_tool.cmd_plan, env=env)
     assert code == 2, out
     assert f"layout: would assign node {garage.node[:16]} to zone doku-lab with capacity 128.8 GB and apply layout version 1" in out
-    assert out.count("would create") == 12 and out.count("would allow read, write\n") == 5, out
+    assert out.count("would create") == 15 and out.count("would allow read, write\n") == 6, out
     assert 'bucket openproject-attachments: would set the quota to {"maxSize": 21474836480, "maxObjects": null}' in out, out
     assert 'bucket openproject-attachments: would set the CORS rules to [{"AllowedOrigin": ["https://openproject.doku-lab.net"], ' \
            '"AllowedMethod": ["GET", "HEAD"], "MaxAgeSeconds": 3600}]' in out, out
     assert 'bucket doku-pg-backup: would set the quota to {"maxSize": 42949672960, "maxObjects": null}' in out, out
     assert 'bucket penpot-assets: would set the quota to {"maxSize": 21474836480, "maxObjects": null}' in out, out
-    assert out.count("would set") == 4, "only the buckets that declare settings"
+    assert out.count("would set") == 5, "only the buckets that declare settings"
     assert "grant doku-pg-backup-read on doku-pg-backup: would allow read\n" in out and "owner" not in out, out
     assert "grant penpot-assets-read on penpot-assets: would allow read\n" in out, out
     assert "key doku-pg-backup: would create; its secret goes to /postgresql as DOKU_PG_BACKUP_ACCESS_KEY_ID and DOKU_PG_BACKUP_SECRET_ACCESS_KEY" in out, out
@@ -266,7 +271,7 @@ def buckets():
     assert garage.layout["version"] == 1 and garage.layout["roles"][0]["capacity"] == 128849018880 and garage.layout["roles"][0]["zone"] == "doku-lab"
     names = {k["name"]: i for i, k in garage.keys.items()}
     assert set(names) == {"garage-selftest-a", "garage-selftest-b", "openproject-attachments", "penpot-assets", "penpot-assets-read",
-                          "doku-pg-backup", "doku-pg-backup-read"}
+                          "doku-pg-backup", "doku-pg-backup-read", "boot-images", "boot-images-read"}
     assert by_alias_grants(garage, "penpot-assets") == {names["penpot-assets"]: {"read": True, "write": True, "owner": False},
                                                        names["penpot-assets-read"]: {"read": True, "write": False, "owner": False}}
     by_alias = {b["aliases"][0]: b for b in garage.buckets.values()}
@@ -280,8 +285,10 @@ def buckets():
                                                     names["doku-pg-backup-read"]: {"read": True, "write": False, "owner": False}}
     assert by_alias["doku-pg-backup"]["quotas"] == {"maxSize": 42949672960, "maxObjects": None} and not by_alias["doku-pg-backup"].get("corsRules")
     assert by_alias["penpot-assets"]["quotas"] == {"maxSize": 21474836480, "maxObjects": None} and not by_alias["penpot-assets"].get("corsRules")
-    assert {u[0] for u in garage.updates} == {i for i, b in garage.buckets.items() if b["aliases"][0] in ("openproject-attachments", "doku-pg-backup", "penpot-assets")} \
-        and len(garage.updates) == 3, "the three buckets with settings, once each"
+    assert {u[0] for u in garage.updates} == {i for i, b in garage.buckets.items() if b["aliases"][0] in ("openproject-attachments", "doku-pg-backup", "penpot-assets", "boot-images")} \
+        and len(garage.updates) == 4, "the four buckets with settings, once each"
+    assert by_alias["boot-images"]["grants"] == {names["boot-images"]: {"read": True, "write": True, "owner": False},
+                                                 names["boot-images-read"]: {"read": True, "write": False, "owner": False}}
     written = stored.read_text()
     for name, key in names.items():
         prefix = name.upper().replace("-", "_")
@@ -289,6 +296,7 @@ def buckets():
         assert garage.keys[key]["secret"] not in out, "a secret is never printed"
     assert written.count("/garage-selftest\n") == 2 and "/plane\n" not in written and "/garage\n" not in written
     assert written.count("/openproject\n") == 1 and written.count("/postgresql\n") == 2
+    assert written.count("/provisioning\n") == 2, "the two keys of the boot images (#1107)"
     assert not {c for c in garage.calls if re.match(r"(Delete|Deny|Remove|Revert|Purge|UpdateKey$)", c)}, "never deletes or revokes"
 
     # Idempotent; what the file does not name is reported and left alone.

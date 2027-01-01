@@ -41,13 +41,15 @@
 pools: [app-pool, backup-pool, fast-pool]
 
 datasets:
-  # backup-pool (899 GiB usable): 500 + 25 + 10 + 25 + 95 = 655 GiB promised by this file (the operator's modified
+  # backup-pool (899 GiB usable): 500 + 25 + 10 + 256 + 95 = 886 GiB promised by this file (the operator's modified
   # option A on #743, 2026-12-22: PBS's zvol 500, fully reserved; quotas media 25, Penpot's copy 25, Garage's replica 25,
   # Forgejo's copy 80, #761; on 2026-12-26 15 GiB moved from Penpot's copy, now 10, to Forgejo's, now 95: #792), plus the restore exercises' parents, each only while its exercise runs and not declared
-  # here: backup-pool/garage-restore (2 GiB) and backup-pool/forgejo-restore (4 GiB): 655 + 6 = 661 GiB (73.5 %, under
-  # the 75 % ceiling of #726, 674 GiB; 663 GiB on the pool with PBS's zvol metadata, 73.7 %). The configuration copy
-  # (8 GiB) of the operator's target of 2026-12-22 (#757) comes with its implementation: 664.96 GiB with PBS's zvol
-  # metadata, 670.96 GiB while both exercises run (74.6 %). Durable backups land here (storage policy,
+  # here: backup-pool/garage-restore (2 GiB) and backup-pool/forgejo-restore (4 GiB): 886 + 6 = 892 GiB. Garage's
+  # replica went from 25 to 256 GiB on 2027-01-01, the operator's decision (#1107: the boot images stay in the copy), past
+  # the 75 % ceiling of #726 (674 GiB) for this one line; everything else still fits under it with the former 25 GiB.
+  # A quota is a ceiling: what fills the pool is watched by TrueNASPoolFilling (80 %), PBS's 500 GiB stay reserved. The
+  # configuration copy (8 GiB) of the operator's target of 2026-12-22 (#757) needs a new sizing when it is built: with it
+  # and both exercises the promises would pass the pool's 899 GiB. Durable backups land here (storage policy,
   # docs/architecture/backup-and-recovery.md): one dataset per copied service under backup-pool/backups.
   - name: backup-pool/pbs-datastore
     type: volume
@@ -117,11 +119,11 @@ datasets:
   # creates; this parent only holds the quota over the replica and its snapshots, so a receive never rewrites it.
   - name: backup-pool/backups/garage
     type: filesystem
-    quota: 25GiB
+    quota: 256GiB              # the operator's decision of 2027-01-01 (#1107), past the 75 % rule; 25 GiB before
     compression: LZ4
     comments: Garage's replica, written by the replication garage-to-backup-pool (#720)
 
-  # fast-pool (928 GiB usable, one disk): 120 + 10 + 1 + 32 (the PBS system disk's rollback copy, #746) = 163 GiB capped
+  # fast-pool (928 GiB usable, one disk): 256 + 10 + 1 + 32 (the PBS system disk's rollback copy, #746) = 299 GiB capped
   # or reserved here; the apps' datasets outside this file (Forgejo, Plex, Nextcloud, qbit-vpn, ix-apps) have no quota
   # and share the rest.
   # Garage's three datasets are capped by refquota, not quota (#720): a quota counts the dataset's snapshots, so the
@@ -129,7 +131,7 @@ datasets:
   # database on metadata-snapshots), and the snapshots the replication holds while it fails, would turn into write
   # errors in production Garage. A refquota caps only the live data; the snapshots take room from fast-pool itself
   # (TrueNASPoolFilling), and Garage reports the room under its refquota (GarageAlmostFull). The production safeguard
-  # removed, written down as #720's review asks: the quota on data (120 GiB) and meta (10 GiB). Kept: the same figures
+  # removed, written down as #720's review asks: the quota on data (120 GiB then) and meta (10 GiB). Kept: the same figures
   # as refquota, so Garage's own writes are capped exactly as before; what is no longer capped per dataset is the room
   # its snapshots take, which is bounded by their retention (48 h, 35 d), by fast-pool's capacity and watched by
   # TrueNASSnapshotSpaceLarge and TrueNASPoolFilling. A backup failure (the replication failing, its snapshots held)
@@ -142,7 +144,7 @@ datasets:
   - name: fast-pool/garage/data
     type: filesystem
     quota: none                # removes the 120 GiB quota set before #720
-    refquota: 120GiB
+    refquota: 256GiB           # the operator's figure, 2027-01-01 (#1107): one S3 store for the boot images too; 120 before
     recordsize: 1M             # Garage stores objects in blocks of 1 MiB
     compression: LZ4
     comments: Garage data blocks (TASK-068)
@@ -197,16 +199,6 @@ datasets:
     volblocksize: 16K          # a VM's system disk: TrueNAS's default, suited to small random writes
     compression: LZ4
 
-  # Network boot's image catalogue (#1107, the operator's decision of 2027-01-01): the installers infra-provisioning-01
-  # serves. Everything in it is made again from official downloads: no snapshot, no backup copy. 128 GiB is the
-  # operator's figure (2027-01-01): a ceiling with room for many images (a Proxmox VE release is 1.8 GiB), not reserved.
-  - name: fast-pool/provisioning
-    type: filesystem
-    quota: 128GiB
-    recordsize: 1M             # large files, written once and read whole
-    compression: LZ4
-    comments: Network boot images, reproducible (#1107)
-
 nfs:
   # The four Proxmox hosts mount it as an NFS storage (pve-infra's .12 left with it, #1115). Proxmox writes as root, so root stays root (maproot);
   # mapall would squash every user and break the ownership of uploaded images.
@@ -230,16 +222,6 @@ nfs:
     ro: false
     enabled: true
     comment: Copy of Penpot's assets, k3s nodes only (#685)
-
-  # infra-provisioning-01 alone (terraform/stacks/provisioning). It serves from a read-only mount; only its publishing
-  # command mounts the share for writing, as root (ansible/roles/provisioning, provisioning-publish).
-  - path: /mnt/fast-pool/provisioning
-    hosts: [192.168.0.57]
-    maproot_user: root
-    maproot_group: root
-    ro: false
-    enabled: true
-    comment: Network boot images, infra-provisioning-01 only (#1107)
 
 # Datasets this file does not manage, read only so that a snapshot task below may name them: Forgejo's, made by its
 # TrueNAS app (fast-pool/apps, outside this file) and on tank (a pool this file does not name). They must exist;

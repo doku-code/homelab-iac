@@ -20,14 +20,14 @@ installation in it yet.
 
 ```text
 firmware -> DHCP (pfSense: address, next server, file) -> TFTP snponly.efi, autoexec.ipxe
-         -> HTTP boot.ipxe (the menu, on the VM) -> HTTP /catalog (kernel, initrd, image: TrueNAS, read-only)
+         -> HTTP boot.ipxe (the menu, on the VM) -> HTTP /catalog (kernel, initrd, image: Garage, read-only key)
 ```
 
 | Part | Where | Owner |
 |---|---|---|
 | VM `infra-provisioning-01` | pve-core, outside k3s | `terraform/stacks/provisioning` |
 | TFTP, HTTP, menu, firewall | the VM | `ansible/roles/provisioning` |
-| Images | `fast-pool/provisioning`, exported to this VM only | `services/truenas/storage.yaml` |
+| Images | Garage's bucket `boot-images`; the VM's key only reads it | `services/garage/buckets.yaml` |
 | Boot files | the official ISO prepared by Proxmox's own tool (`prepare-iso --pxe`) | the `release` stage of `doku_proxmox_bootstrap` |
 | DHCP | pfSense; this VM never answers DHCP | the operator |
 
@@ -36,12 +36,12 @@ Everything served is public on the LAN over plain HTTP: no answer file, password
 ## Deploy
 
 ```sh
-scripts/secrets.py run /truenas -- make truenas-storage-plan      # only fast-pool/provisioning and its export
-scripts/secrets.py run /truenas -- make truenas-storage-apply TRUENAS_STORAGE_APPROVED=yes
+scripts/secrets.py run /garage -- make garage-buckets-plan       # the bucket boot-images and its two keys
+scripts/secrets.py run /garage -- make garage-buckets-apply GARAGE_APPLY_APPROVED=yes
 make provisioning-plan PROVISIONING_ALLOCATION_REVIEWED=yes PROVISIONING_NEW_STATE=yes MGMT_INPUT_SOURCE=...
 make provisioning-apply PROVISIONING_APPLY_APPROVED=yes PROVISIONING_PLAN_SHA256=... MGMT_INPUT_SOURCE=...
 make provisioning-hostkeys
-make provisioning-configure PROVISIONING_CONFIGURE_APPROVED=yes
+scripts/secrets.py run /provisioning -- make provisioning-configure PROVISIONING_CONFIGURE_APPROVED=yes
 ```
 
 ## Publish a Proxmox VE release
@@ -51,7 +51,7 @@ Prepare it once per release, then copy it. Both sides check the SHA-256; a publi
 ```sh
 PYTHONPATH=tools/doku_proxmox_bootstrap/src .venv/bin/python -m doku_proxmox_bootstrap release \
   --settings services/proxmox-install/settings.yaml --workdir .local/proxmox-install/pxe --source-iso <official ISO>
-make provisioning-publish PROVISIONING_PUBLISH_APPROVED=yes
+scripts/secrets.py run /provisioning -- make provisioning-publish PROVISIONING_PUBLISH_APPROVED=yes
 make provisioning-status
 ```
 
@@ -91,7 +91,7 @@ Changing pfSense is the operator's decision, each time.
 | Down | Effect |
 |---|---|
 | The VM, or TFTP | network boot fails; the firmware goes to its next entry. Installed machines start from their disk |
-| TrueNAS | the menu still shows; loading the installer fails with a message and returns to the menu |
+| TrueNAS or Garage | the menu still shows; loading the installer fails with a message and returns to the menu |
 | A download stops | the same: nothing starts half-loaded |
 | A restart after an installation | the menu waits; it never installs again by itself |
 

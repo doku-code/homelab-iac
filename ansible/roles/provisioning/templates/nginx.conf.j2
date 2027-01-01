@@ -1,5 +1,5 @@
 # Managed by Ansible (role provisioning): public boot files for the LAN. Nothing here may be secret: no answer file,
-# no password, no key. The menu is on this VM's own disk; /catalog is TrueNAS, mounted read-only.
+# no password, no key. The menu is on this VM's own disk; /catalog is Garage's bucket, read-only.
 server {
     listen 80 default_server;
     server_name _;
@@ -15,7 +15,10 @@ server {
     location = /health { default_type text/plain; return 200 "ok\n"; }
     location ~ ^/catalog/proxmox-ve/[0-9.]+-[0-9]+/(vmlinuz|initrd\.img|pve\.iso|SHA256SUMS)$ {
         rewrite ^/catalog(/.*)$ $1 break;
-        root {{ provisioning_catalog }};
+        proxy_pass http://127.0.0.1:{{ provisioning_catalog_port }};
+        proxy_max_temp_file_size 0;   # the image is streamed, never written to this VM's disk
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 60s;
     }
     location / { return 404; }
 }

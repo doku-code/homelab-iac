@@ -1,7 +1,7 @@
 ---
 - name: Install the packages
   ansible.builtin.apt:
-    name: [nginx-light, tftpd-hpa, nfs-common, nftables]
+    name: [nginx-light, tftpd-hpa, rclone, nftables]
     update_cache: true
     cache_valid_time: 3600
 
@@ -31,7 +31,6 @@
   loop:
     - "{{ provisioning_tftp_root }}"
     - "{{ provisioning_www_root }}"
-    - "{{ provisioning_catalog }}"
     - /opt/ipxe
     - "/opt/ipxe/{{ provisioning_ipxe_version }}"
 
@@ -114,34 +113,37 @@
   ansible.builtin.command: /usr/sbin/nginx -t
   changed_when: false
 
-# soft and read-only: a TrueNAS that does not answer gives the client an error after about 30 s, never a hung service,
-# and the boot of this VM does not wait for it (nofail, automount).
-- name: Mount the image catalogue on demand, read-only
-  ansible.posix.mount:
-    src: "{{ provisioning_nfs_source }}"
-    path: "{{ provisioning_catalog }}"
-    fstype: nfs4
-    opts: ro,soft,timeo=100,retrans=2,nosuid,nodev,noexec,nofail,_netdev,noauto,x-systemd.automount,x-systemd.mount-timeout=20
-    state: present
-  register: provisioning_mount
+- name: Require the catalogue's read-only key
+  ansible.builtin.assert:
+    that:
+      - provisioning_s3_access_key_id | length > 0
+      - provisioning_s3_secret_access_key | length > 0
+    fail_msg: "Run through scripts/secrets.py run /provisioning -- make provisioning-configure"
+  no_log: true
 
-- name: Start the automount
-  ansible.builtin.systemd_service:
-    name: "{{ provisioning_catalog | regex_replace('^/', '') | replace('/', '-') }}.automount"
-    state: "{{ 'restarted' if provisioning_mount is changed else 'started' }}"
-    daemon_reload: true
-
-- name: Install the publishing command
+- name: Write the catalogue reader's settings
   ansible.builtin.template:
-    src: provisioning-publish.sh.j2
-    dest: /usr/local/sbin/provisioning-publish
+    src: catalog.env.j2
+    dest: /etc/provisioning-catalog.env
     owner: root
     group: root
-    mode: "0755"
+    mode: "0600"
+  no_log: true
+  notify: Restart the catalogue reader
+
+- name: Write the catalogue reader's service
+  ansible.builtin.template:
+    src: provisioning-catalog.service.j2
+    dest: /etc/systemd/system/provisioning-catalog.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the catalogue reader
 
 - name: Enable the services
   ansible.builtin.systemd_service:
     name: "{{ item }}"
     enabled: true
     state: started
-  loop: [tftpd-hpa, nginx]
+    daemon_reload: true
+  loop: [provisioning-catalog, tftpd-hpa, nginx]
