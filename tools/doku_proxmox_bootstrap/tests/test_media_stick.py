@@ -349,6 +349,7 @@ class Trees(unittest.TestCase):
         (line,) = [l for l in text.splitlines() if l.startswith("  linux (loop)")]
         self.assertIn(" findiso=/live.iso " + " ".join(stick.MEDIA_PARAMETERS) + " console=", line)
         self.assertIn("console=ttyS0,115200", line)
+        self.assertIn("nonetworking", line.split())  # no card up before the launcher (#1236, run 5)
         self.assertIn(f"systemd.run=/run/live/findiso/{stick.MEDIA_DIR}/launch", line)
         plain = text.replace(" " + " ".join(stick.MEDIA_PARAMETERS), "").replace(
             "  probe --part-uuid --set=doku_partuuid ($doku_disk,gpt3)\n", "")
