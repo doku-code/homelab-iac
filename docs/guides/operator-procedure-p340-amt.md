@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-31
-updated: 2026-12-31
+updated: 2027-01-01
 tags: [guide, proxmox, bare-metal, amt, operator-procedure]
 related: [GUIDE-proxmox-ve-automated-installation, GUIDE-operator-procedure-pve-rack, GUIDE-operator-media-preparation-mac]
 ---
@@ -24,6 +24,10 @@ How to read it:
 - **open:** marks a question nobody has answered yet.
 - **AMT**: remote management firmware that answers on the network even when the operating system is down. **ME**: the small processor that runs it. **MEBx**: the ME setup screen, reached with a keyboard at the machine.
 - "The lead" is the coordinating agent session on `agent-compute-01`.
+
+**To install now, use [Install Proxmox by hand from the official stick](operator-manual-proxmox-install.md)** (2027-01-01). Phases A and B below are still the checks to do
+first. Storage (operator, 2027-01-01): one NVMe for Proxmox, ext4, never a mirror; a second NVMe is optional and is fitted
+after the installation. Intel AMT (phases G to J) is not needed to install Proxmox and comes later.
 
 ## Overview
 

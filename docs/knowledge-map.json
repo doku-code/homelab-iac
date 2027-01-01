@@ -4090,7 +4090,7 @@
       "last_verified": null,
       "review_after": null,
       "type": "decision",
-      "status": "proposed",
+      "status": "accepted",
       "path": "docs/decisions/ADR-034-field-level-ownership-of-physical-infrastructure-data.md",
       "tags": [
         "netbox",
@@ -8706,6 +8706,52 @@
       ]
     },
     {
+      "id": "GUIDE-operator-manual-proxmox-install",
+      "title": "Install Proxmox by hand from the official stick: pve-rack and the P340",
+      "summary": "Printable operator procedure: the official Proxmox VE 9.3-1 stick made on a Mac, the values to type for pve-rack and pve-k3s-01 to 03, and the first SSH access.",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/operator-manual-proxmox-install.md",
+      "tags": [
+        "guide",
+        "proxmox",
+        "bare-metal",
+        "operator-procedure"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Install Proxmox by hand from the official stick",
+        "Values to type",
+        "1. Make the stick (Mac, once)",
+        "2. Prepare the machine",
+        "3. Install",
+        "4. Give access (Mac, one minute)",
+        "5. Tell the lead",
+        "If something goes wrong"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-proxmox-ve-automated-installation",
+          "GUIDE-operator-procedure-pve-rack",
+          "GUIDE-operator-procedure-p340-amt",
+          "GUIDE-operator-media-preparation-mac"
+        ]
+      },
+      "backrefs": []
+    },
+    {
       "id": "GUIDE-operator-media-preparation-mac",
       "title": "Discovery and installation USB sticks: preparation on the Mac",
       "summary": "Preparing the discovery sticks and the per-machine installer stick from a Mac: what each stick holds, the commands, what is not ready yet.",
@@ -8761,6 +8807,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-operator-manual-proxmox-install",
+          "field": "related"
+        },
         {
           "from": "GUIDE-operator-procedure-p340-amt",
           "field": "related"
@@ -8848,6 +8898,10 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-operator-manual-proxmox-install",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-operator-media-preparation-mac",
           "field": "related"
         },
@@ -8914,6 +8968,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-operator-manual-proxmox-install",
+          "field": "related"
+        },
         {
           "from": "GUIDE-operator-media-preparation-mac",
           "field": "related"
@@ -10387,6 +10445,10 @@
         },
         {
           "from": "ARCH-connected-provisioning-design",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-operator-manual-proxmox-install",
           "field": "related"
         },
         {
@@ -27888,6 +27950,7 @@
       "GUIDE-openproject-migration",
       "GUIDE-openproject-structure",
       "GUIDE-operating-system-patching",
+      "GUIDE-operator-manual-proxmox-install",
       "GUIDE-operator-media-preparation-mac",
       "GUIDE-operator-procedure-p340-amt",
       "GUIDE-operator-procedure-pve-rack",
@@ -28297,6 +28360,7 @@
       "TASK-093"
     ],
     "bare-metal": [
+      "GUIDE-operator-manual-proxmox-install",
       "GUIDE-operator-media-preparation-mac",
       "GUIDE-operator-procedure-p340-amt",
       "GUIDE-operator-procedure-pve-rack",
@@ -28693,6 +28757,7 @@
       "GUIDE-openproject-migration",
       "GUIDE-openproject-structure",
       "GUIDE-operating-system-patching",
+      "GUIDE-operator-manual-proxmox-install",
       "GUIDE-operator-media-preparation-mac",
       "GUIDE-operator-procedure-p340-amt",
       "GUIDE-operator-procedure-pve-rack",
@@ -29133,6 +29198,7 @@
       "TASK-132"
     ],
     "operator-procedure": [
+      "GUIDE-operator-manual-proxmox-install",
       "GUIDE-operator-media-preparation-mac",
       "GUIDE-operator-procedure-p340-amt",
       "GUIDE-operator-procedure-pve-rack"
@@ -29367,6 +29433,7 @@
       "ARCH-kiosk-display",
       "GUIDE-kiosk-vm",
       "GUIDE-map-infrastructure",
+      "GUIDE-operator-manual-proxmox-install",
       "GUIDE-operator-media-preparation-mac",
       "GUIDE-operator-procedure-p340-amt",
       "GUIDE-operator-procedure-pve-rack",

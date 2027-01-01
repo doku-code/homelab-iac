@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-31
-updated: 2026-12-31
+updated: 2027-01-01
 tags: [guide, proxmox, bare-metal, usb, operator-procedure]
 related: [GUIDE-proxmox-ve-automated-installation, GUIDE-operator-procedure-p340-amt, GUIDE-operator-procedure-pve-rack]
 ---
@@ -14,6 +14,9 @@ related: [GUIDE-proxmox-ve-automated-installation, GUIDE-operator-procedure-p340
 # Discovery and installation USB sticks: preparation on the Mac
 
 Date: 2026-12-31. For the Beelink and the three P340 Tiny machines.
+
+**To install now, use [Install Proxmox by hand from the official stick](operator-manual-proxmox-install.md)** (2027-01-01): one ordinary stick, ready. This document is the
+automated route, for later.
 
 State of this document:
 

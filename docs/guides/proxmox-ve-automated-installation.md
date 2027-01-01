@@ -323,13 +323,12 @@ none for a standalone profile, a cluster's name for a member's.
 | Profile | For | Cluster | Storage |
 |---|---|---|---|
 | `rack-utility` | `pve-rack`: a non-critical rack utility host | standalone, permanently | one disk, LVM on ext4 |
-| `cluster-member` | the three P340, one profile shared | member | one disk, ZFS without redundancy |
+| `cluster-member` | the three P340, one profile shared | member | one disk, LVM on ext4; a second disk stays untouched |
 | `validation` | the disposable validation machines | standalone | one disk, LVM on ext4 |
 
 `validation` equals `rack-utility` on every key but its description and role (`tests/proxmox-install.py`), so the VM run
-proves what `pve-rack` installs. ZFS for the P340 is provisional: the operator confirms it with the first P340's plan.
-No VM run installs ZFS yet (the post-installation read expects an LVM volume group): a ZFS validation run is a
-prerequisite of the first P340 installation (phase B).
+proves what `pve-rack` installs, and the P340's storage with it: one NVMe for Proxmox, LVM on ext4, never a mirror; a
+second NVMe is optional, holds guests, and the installation never touches it (operator, 2027-01-01, #1099 comment 5545).
 
 Each installs on one disk of at least 32 GB and powers off when done: the stick would otherwise boot the automatic
 installer again. The package also installs one multi-disk shape, a two-disk ZFS mirror (`disks: 2`, `zfs.raid: raid1`;

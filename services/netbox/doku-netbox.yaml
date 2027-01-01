@@ -829,6 +829,21 @@ virtual_machines:
   address_status: reserved
   description: 'Proxmox Backup Server, a VM on TrueNAS. Stopped: its backup disk failed in November 2026'
 addresses:
+- address: 192.168.0.17/24
+  status: reserved
+  dns_name: ''
+  iac: true
+  description: Reserved for pve-k3s-01, Proxmox management (#1109; operator, 2027-01-01)
+- address: 192.168.0.18/24
+  status: reserved
+  dns_name: ''
+  iac: true
+  description: Reserved for pve-k3s-02, Proxmox management (#1109; operator, 2027-01-01)
+- address: 192.168.0.19/24
+  status: reserved
+  dns_name: ''
+  iac: true
+  description: Reserved for pve-k3s-03, Proxmox management (#1109; operator, 2027-01-01)
 - address: 192.168.0.90/24
   status: reserved
   dns_name: ''
