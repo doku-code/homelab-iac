@@ -176,8 +176,8 @@ def window(envelope, now):
     return True, f"valid ({times}; offline, only as good as this clock)"
 
 
-def read(envelope, base, now):
-    """The envelope, if it is one for this base input, unaltered and inside its window by `now`; Refused otherwise."""
+def verify(envelope, base):
+    """The envelope, if it is one for this base input and unaltered (its window aside); Refused otherwise."""
     contracts.check(envelope, SCHEMA, "the envelope")
     if envelope_digest(envelope) != envelope["digest"]:
         raise Refused("the envelope was altered after it was made: its digest does not match its content")
@@ -185,6 +185,12 @@ def read(envelope, base, now):
         raise Refused("the envelope is for another deployment input: this machine's input is not the one decided on")
     if envelope["device"] != device(base):
         raise Refused("the envelope names another device than the deployment input")
+    return envelope
+
+
+def read(envelope, base, now):
+    """The envelope, if it is one for this base input, unaltered and inside its window by `now`; Refused otherwise."""
+    verify(envelope, base)
     ok, line = window(envelope, now)
     if not ok:
         raise Refused(line)
