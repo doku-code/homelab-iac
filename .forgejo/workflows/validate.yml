@@ -49,15 +49,26 @@ jobs:
           set -euo pipefail
           apt-get update
           # php-cli: tests/suricata-pfsense.py runs the PHP program it sends to pfSense against stubs (#588).
-          # dosfstools, e2fsprogs, fdisk, util-linux: the on-site stick's layout test writes a small disk image (#1236).
           apt-get install -y --no-install-recommends \
-            dosfstools \
-            e2fsprogs \
-            fdisk \
             php-cli \
             python3 \
-            unzip \
-            util-linux
+            unzip
+
+      # The on-site stick's layout test writes a small disk image (#1236). The merge gate runs this step too: its hosts
+      # have the tools, so nothing is installed there.
+      - name: Install the disk tools where they are missing
+        run: |
+          set -euo pipefail
+          export PATH="$PATH:/usr/sbin:/sbin"
+          missing=""
+          for tool in sfdisk mkfs.fat mke2fs blkid; do
+            command -v "$tool" >/dev/null || missing="$missing $tool"
+          done
+          if [ -n "$missing" ]; then
+            echo "missing:$missing"
+            apt-get update
+            apt-get install -y --no-install-recommends dosfstools e2fsprogs fdisk util-linux
+          fi
 
       - name: Install standalone Compose v2 for static validation
         env:
