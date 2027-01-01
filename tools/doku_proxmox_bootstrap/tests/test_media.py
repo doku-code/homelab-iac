@@ -772,7 +772,8 @@ class Links(Stick):
             (card / "device").mkdir(parents=True)
             if wireless:
                 (card / "wireless").mkdir()
-            (card / "operstate").write_text(state + "\n")
+            (card / "operstate").write_text(("down" if state == "up-no-carrier" else state) + "\n")
+            (card / "flags").write_text(("0x1002" if state == "down" else "0x1003") + "\n")
             (card / "carrier").write_text(carrier + "\n")
             (card / "speed").write_text(speed + "\n")
             ipv6 = root / "proc/sys/net/ipv6/conf" / name
@@ -802,6 +803,48 @@ class Links(Stick):
         self.assertEqual(commands, [["ip", "link", "set", "dev", "eth0", "up"], ["ip", "link", "set", "dev", "eth0", "down"]])
         self.assertEqual((root / "proc/sys/net/ipv6/conf/eth0/disable_ipv6").read_text(), "1\n", "before the link is up")
         self.assertEqual((root / "proc/sys/net/ipv6/conf/eth1/disable_ipv6").read_text(), "0\n", "a card up: untouched")
+
+    def test_every_card_is_set_up_first_then_one_wait(self):
+        """Round 3, finding 2: two cards set up, then one wait for both, up to 20 s; a port whose carrier shows after
+        12 s is read as linked, not as without a link."""
+        root = self.sys_tree({"eth0": ("down", "0", "2500", False), "eth1": ("down", "1", "1000", False)})
+        naps = []
+
+        def nap(seconds):
+            naps.append(seconds)
+            if len(naps) == 24:  # after 12 s the slow port negotiates
+                (root / "sys/class/net/eth0/carrier").write_text("1\n")
+        host, commands = self.real_host()
+        found = host.read_links(root, sleep=nap)
+        self.assertEqual(found["eth0"], {"carrier": True, "speed_mbps": 2500, "before": "down"})
+        self.assertEqual(found["eth1"]["carrier"], True)
+        self.assertEqual(len(naps), 24, "one wait, ended when both showed their carrier")
+        self.assertEqual(commands, [["ip", "link", "set", "dev", "eth0", "up"], ["ip", "link", "set", "dev", "eth1", "up"],
+                                    ["ip", "link", "set", "dev", "eth0", "down"],
+                                    ["ip", "link", "set", "dev", "eth1", "down"]])
+        self.assertEqual(media.LINK_WAIT, 20)
+        (root / "sys/class/net/eth0/carrier").write_text("0\n")
+        (root / "sys/class/net/eth1").rename(root / "eth1-gone")
+        naps.clear()
+        self.assertEqual(self.real_host()[0].read_links(root, sleep=naps.append)["eth0"]["carrier"], False)
+        self.assertEqual(len(naps), 40, "20 s at most")
+
+    def test_a_card_set_up_without_carrier_is_not_touched(self):
+        """Round 3, finding 6: operstate says down for a card set up without carrier; IFF_UP in flags says it is up."""
+        root = self.sys_tree({"eth0": ("up-no-carrier", "0", "-1", False)})
+        host, commands = self.real_host()
+        self.assertEqual(host.read_links(root, sleep=lambda _: None)["eth0"],
+                         {"carrier": None, "speed_mbps": None, "before": "down"})
+        self.assertEqual(commands, [], "neither set up nor set down")
+        (root / "sys/class/net/eth0/flags").unlink()
+        self.assertEqual(host.read_links(root, sleep=lambda _: None)["eth0"]["carrier"], None)
+        self.assertEqual(commands, [], "flags unreadable: not touched")
+
+    def test_a_card_that_cannot_be_set_up_is_set_down_and_not_read(self):
+        root = self.sys_tree({"eth0": ("down", "1", "1000", False)})
+        host, commands = self.real_host(fail=("up",))
+        self.assertEqual(host.read_links(root, sleep=lambda _: None)["eth0"]["carrier"], None)
+        self.assertEqual(commands[-1], ["ip", "link", "set", "dev", "eth0", "down"])
 
     def test_ipv6_not_disabled_leaves_the_card_down(self):
         root = self.sys_tree({"eth0": ("down", "1", "1000", False)})

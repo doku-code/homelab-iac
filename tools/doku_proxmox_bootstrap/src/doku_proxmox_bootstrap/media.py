@@ -67,7 +67,8 @@ ANSWER_FILE = "answer.toml"
 SETTINGS_FILE = "settings.json"
 BUNDLE_FILES = ("input.json", "envelope.json", SETTINGS_FILE)
 CRYPT_FILE = "password.crypt"
-LINK_WAIT = 6  # seconds a card's carrier is waited for after its link is set up (auto-negotiation)
+LINK_WAIT = 20  # seconds the cards' carriers are waited for, all at once, after they are set up (round 3, finding 2)
+IFF_UP = 0x1  # /sys/class/net/<card>/flags: the card is set up (operstate says whether it has a carrier)
 CONFIRMATION_VALID = datetime.timedelta(minutes=15)  # a confirmation is for the restart that follows it (finding 4)
 HANDED_NOTE = "HANDED OFF: q RESTARTS INTO THE INSTALLATION; x cancels the handoff"  # fits 80 columns
 HOSTNAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
@@ -153,45 +154,59 @@ class Host:
         """Each wired card's link, read with the card up for a moment (the lead's decision, #1236 comment 5510): IPv6
         disabled on it first (no link-local address: no router or neighbour solicitation, no duplicate address
         detection), no address, no DHCP, nothing else started; its carrier and speed read; the card down again. A card
-        already up, or whose IPv6 could not be disabled and read back, is not touched: its link stays "not read".
+        already up (IFF_UP in its flags, whatever its operstate: a card set up without carrier reads "down" there,
+        round 3, finding 6), whose flags cannot be read, or whose IPv6 could not be disabled and read back, is not
+        touched: its link stays "not read". Every eligible card is set up first, then one wait of at most `wait`
+        seconds for all of them, ending when each shows its carrier (round 3, finding 2: a port that negotiates
+        slowly is not read as without a link).
         {name: {"carrier": True/False/None, "speed_mbps": int or None, "before": operstate}}."""
         import time
         sleep = sleep or time.sleep
-        base, found = Path(root) / "sys/class/net", {}
-        for card in sorted(base.iterdir()) if base.is_dir() else []:
-            name = card.name
-            if not collector.CARD_NAME.fullmatch(name) or not (card / "device").exists() or (card / "wireless").exists():
-                continue
-            state = self.sysfs(card / "operstate")
-            found[name] = {"carrier": None, "speed_mbps": None, "before": state}
-            if state != "down":
-                continue
-            ipv6 = Path(root) / "proc/sys/net/ipv6/conf" / name / "disable_ipv6"
-            try:
-                ipv6.write_text("1\n")
-            except OSError:
-                continue
-            if self.sysfs(ipv6) != "1":
-                continue
-            try:
-                self.run(["ip", "link", "set", "dev", name, "up"], timeout=20)
-                carrier = None
-                for _ in range(int(wait * 2)):
-                    carrier = self.sysfs(card / "carrier")
-                    if carrier == "1":
-                        break
-                    sleep(0.5)
-                speed = self.sysfs(card / "speed")
-                found[name].update(carrier=carrier == "1" if carrier in ("0", "1") else None,
-                                   speed_mbps=int(speed) if speed and speed.isdigit() and int(speed) > 0 else None)
-            except Refused:
-                pass
-            finally:
+        base, found, raised = Path(root) / "sys/class/net", {}, []
+        try:
+            for card in sorted(base.iterdir()) if base.is_dir() else []:
+                name = card.name
+                if not collector.CARD_NAME.fullmatch(name) or not (card / "device").exists() or \
+                        (card / "wireless").exists():
+                    continue
+                found[name] = {"carrier": None, "speed_mbps": None, "before": self.sysfs(card / "operstate")}
+                flags = self.sysfs(card / "flags")
                 try:
-                    self.run(["ip", "link", "set", "dev", name, "down"], timeout=20)
+                    if flags is None or int(flags, 16) & IFF_UP:
+                        continue
+                except ValueError:
+                    continue
+                ipv6 = Path(root) / "proc/sys/net/ipv6/conf" / name / "disable_ipv6"
+                try:
+                    ipv6.write_text("1\n")
+                except OSError:
+                    continue
+                if self.sysfs(ipv6) != "1":
+                    continue
+                raised.append(card)  # set down again in the finally, even when setting it up failed
+                try:
+                    self.run(["ip", "link", "set", "dev", name, "up"], timeout=20)
                 except Refused:
-                    found[name]["carrier"] = None  # a card left up says nothing we can stand by
+                    raised.remove(card)
+                    self.down(card, found)
+            for _ in range(int(wait * 2)):  # one wait for every card set up
+                if all(self.sysfs(card / "carrier") == "1" for card in raised):
+                    break
+                sleep(0.5)
+            for card in raised:
+                carrier, speed = self.sysfs(card / "carrier"), self.sysfs(card / "speed")
+                found[card.name].update(carrier=carrier == "1" if carrier in ("0", "1") else None,
+                                        speed_mbps=int(speed) if speed and speed.isdigit() and int(speed) > 0 else None)
+        finally:
+            for card in raised:
+                self.down(card, found)
         return found
+
+    def down(self, card, found):
+        try:
+            self.run(["ip", "link", "set", "dev", card.name, "down"], timeout=20)
+        except Refused:
+            found[card.name]["carrier"] = None  # a card left up says nothing we can stand by
 
     @staticmethod
     def sysfs(path):
