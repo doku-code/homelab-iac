@@ -412,10 +412,6 @@ class Stage(unittest.TestCase):
         self.assertFalse((self.work / "envelope.json").exists())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class Mirror(unittest.TestCase):
     """The lead's decision for a profile of more than one disk (#1236 comment 5526, option A): the envelope authorizes
     exactly the base plan's target set, checked once as a set; an extra candidate is refused at the producer. Every
@@ -461,3 +457,7 @@ class Mirror(unittest.TestCase):
         for made, base, derived in ((one, single, mirror), (two, mirror, single)):  # derived into the other profile
             self.assertEqual(envelope.derived_refusals(made, base, derived)[:1], [
                 "$.profile: differs from the decided input: a change for the controller (a new envelope), not made here"])
+
+
+if __name__ == "__main__":
+    unittest.main()

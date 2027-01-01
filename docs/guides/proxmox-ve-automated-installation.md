@@ -493,7 +493,7 @@ machine into the boot step, which reads everything again and either arms the ins
   screen until a key is pressed, and beside the refused handoff (`PROVDATA/refused/<time>-<digest>/refusal.txt`).
 - No network is configured. Each wired card that is down is set up for a moment to read its link (#1236, comment
   5510): IPv6 disabled on it first (no link-local address, so no router or neighbour solicitation and no duplicate
-  address detection), no address, no DHCP; its carrier and speed read; the card set down again. A card already up, or
+  address detection), no address, no DHCP; every such card set up first, then one wait of at most 20 s for all of them (a slow port is not read as without a link); its carrier and speed read; the card set down again. Whether a card is up is read from IFF_UP in its flags, not its operstate. A card already up, or
   whose IPv6 could not be disabled, stays "not read", and then only the base plan's card can be chosen. The console
   shows the link; the boot step leaves it out of its comparison across boots. A card whose own firmware sends frames
   (LLDP) does so outside what the flow controls. The run proves the silence on the VM by the frames its card sent.
