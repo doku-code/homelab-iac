@@ -839,6 +839,32 @@ class Launcher(unittest.TestCase):
         (line,) = [l for l in log.splitlines() if l.startswith("SigIgn:")]
         self.assertTrue(int(line.split()[1], 16) & (1 << (2 - 1)), line)
 
+    def console_of(self, cmdline, ports=()):
+        """The launcher's console() on a stand-in command line and a stand-in /dev holding the ports given."""
+        dev = self.dir / "dev"
+        dev.mkdir(exist_ok=True)
+        for port in ports:
+            (dev / port).write_text("")
+        (self.dir / "cmdline").write_text(cmdline + "\n")
+        text = (self.doku / "launch").read_text()
+        function = text[text.index("console() {"):text.index("\n}\n", text.index("console() {")) + 3]
+        done = subprocess.run([shutil.which("bash"), "-c", function + '\nconsole "$1" "$2"', "-",
+                               str(self.dir / "cmdline"), str(dev)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.stderr, "")
+        return done.stdout.strip().removeprefix(str(dev) + "/")
+
+    def test_the_console_is_the_last_console_the_kernel_was_given(self):
+        self.assertEqual(self.console_of("quiet console=tty0 console=ttyS0,115200n8", ["ttyS0", "tty1"]), "ttyS0")
+        self.assertEqual(self.console_of("console=ttyS0,115200n8 console=tty0", ["ttyS0", "tty1"]), "tty1")
+        self.assertEqual(self.console_of("quiet", ["tty1"]), "tty1")
+        self.assertEqual(self.console_of("console=ttyS12", ["ttyS12", "tty1"]), "tty1", "one digit only")
+        self.assertEqual(self.console_of("console=/dev/sda", ["tty1"]), "tty1")
+
+    def test_a_serial_console_that_cannot_be_opened_falls_back_to_tty1(self):
+        """Review 1, finding 10: a stick built for a serial console, on a machine without that port."""
+        self.assertEqual(self.console_of("console=ttyS1,115200n8", ["ttyS0", "tty1"]), "tty1")
+        self.assertFalse((self.dir / "dev" / "ttyS1").exists(), "the test opens, never creates")
+
     def test_a_flow_that_stops_leaves_a_shell(self):
         done, log = self.launch(flow_exit=1)
         self.assertIn("python3 -I -B", log)

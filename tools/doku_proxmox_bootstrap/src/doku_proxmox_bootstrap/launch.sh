@@ -8,12 +8,17 @@
 set -uo pipefail
 mark="DOKU-MEDIA"
 
-console() {  # the kernel's last console=: ttyS0 on a stick built for a serial console, tty1 otherwise
-  local found="" word
-  for word in $(cat /proc/cmdline); do
+console() {  # the kernel's last console=: ttyS0 on a stick built for a serial console, tty1 otherwise. A serial console
+  # that cannot be opened (no such port on this machine) falls back to tty1 (review 1, finding 10): the flow and the
+  # shell stay on a screen someone can see. Arguments for the tests only: the command line's file and /dev.
+  local cmdline="${1:-/proc/cmdline}" dev="${2:-/dev}" found="" word
+  for word in $(cat "$cmdline"); do
     case "$word" in console=*) found="${word#console=}"; found="${found%%,*}" ;; esac
   done
-  case "$found" in ttyS[0-9]) echo "/dev/$found" ;; *) echo /dev/tty1 ;; esac
+  case "$found" in
+    ttyS[0-9]) if { : <"$dev/$found"; } 2>/dev/null; then echo "$dev/$found"; return; fi ;;  # read-only: creates nothing
+  esac
+  echo "$dev/tty1"
 }
 
 if [ "${1:-}" != --on-console ]; then
