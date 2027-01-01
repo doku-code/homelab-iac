@@ -2843,6 +2843,19 @@ def test_zfs_for_every_kernel():
                               ([old, "x; rm"], "refused: kernel image")):
             done, log = run(images)
             assert done.returncode == 2 and words in done.stderr and log == [], (images, done.stderr, log)
+        # Every listing records the kernel that runs and DKMS's state (the real script, no slot, stand-in commands).
+        for name, body in (("pvs", "exit 0"), ("vgs", "exit 0"), ("dkms", 'echo "zfs/2.3.9, $RUNNING, x86_64: installed"')):
+            (stubs / name).write_text(f"#!{bash}\n{body}\n")
+            (stubs / name).chmod(0o755)
+        done = subprocess.run([bash, "-c", validation.LISTING, "doku"], capture_output=True, text=True, timeout=30,
+                              env={"PATH": str(stubs), "RUNNING": new})
+        listing = validation.listing_of(done.stdout)
+        assert listing["kernel"] == new and listing["dkms"] == f"zfs/2.3.9, {new}, x86_64: installed", done.stdout
+        assert listing["zpool"] == "no ZFS tools", listing
+        (stubs / "dkms").unlink()
+        done = subprocess.run([bash, "-c", validation.LISTING, "doku"], capture_output=True, text=True, timeout=30,
+                              env={"PATH": str(stubs), "RUNNING": new})
+        assert validation.listing_of(done.stdout)["dkms"] == "no dkms", done.stdout
 
 
 def test_blank_probe():
