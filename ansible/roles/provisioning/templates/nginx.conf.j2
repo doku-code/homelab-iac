@@ -11,7 +11,7 @@ server {
 
 
     location = /boot.ipxe { limit_except GET { deny all; } default_type text/plain; }
-    location ~ ^/discovery/(hook|collector\.py|send\.py)$ { limit_except GET { deny all; } default_type text/plain; }
+    location ~ "^/discovery/(hook|collector\.py|send\.py)$" { limit_except GET { deny all; } default_type text/plain; }
     # The one thing a machine may send: its hardware observation, 1 MiB at most, kept for a person (no reading back).
     location = /observations {
         limit_except POST { deny all; }
@@ -20,11 +20,11 @@ server {
     }
     location = /health { default_type text/plain; return 200 "ok\n"; }
     # The menu's fragment: the authorized entry's host name while an authorization names the booting card (#1237).
-    location ~ ^/authorized/[0-9a-f]{12}\.ipxe$ {
+    location ~ "^/authorized/[0-9a-f]{12}\.ipxe$" {
         limit_except GET { deny all; }
         proxy_pass http://127.0.0.1:{{ provisioning_answer_port }};
     }
-    location ~ ^/catalog/(proxmox-ve(-http/[0-9a-f]{16})?/[0-9.]+-[0-9]+/(pve\.iso|vmlinuz|initrd\.img|SHA256SUMS)|debian-live/[0-9.]+/(filesystem\.squashfs|vmlinuz|initrd\.img|SHA256SUMS))$ {
+    location ~ "^/catalog/(proxmox-ve(-http/[0-9a-f]{16})?/[0-9.]+-[0-9]+/(pve\.iso|vmlinuz|initrd\.img|SHA256SUMS)|debian-live/[0-9.]+/(filesystem\.squashfs|vmlinuz|initrd\.img|SHA256SUMS))$" {
         limit_except GET { deny all; }
         rewrite ^/catalog(/.*)$ $1 break;
         proxy_pass http://127.0.0.1:{{ provisioning_catalog_port }};
@@ -35,6 +35,7 @@ server {
     location / { return 404; }
 }
 
+# Every regular expression is quoted: nginx reads an unquoted brace as the end of a block.
 # The network installation (#1237): the installer's answer request and its post-installation notice, HTTPS with the
 # certificate made on this VM (the installer pins its fingerprint). No access log: a request line names an authorization.
 server {
@@ -52,7 +53,7 @@ server {
         client_max_body_size 64k;
         proxy_pass http://127.0.0.1:{{ provisioning_answer_port }};
     }
-    location ~ ^/installed/[0-9a-f]{32}$ {
+    location ~ "^/installed/[0-9a-f]{32}$" {
         limit_except POST { deny all; }
         client_max_body_size 1m;
         proxy_pass http://127.0.0.1:{{ provisioning_answer_port }};

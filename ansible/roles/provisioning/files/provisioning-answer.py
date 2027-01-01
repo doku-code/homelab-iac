@@ -36,6 +36,7 @@ MAC = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}")
 FORMS = {"system_uuid": re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"),
          "system_serial": re.compile(r"[A-Za-z0-9._-]{1,64}")}
 KEYS = {"schema", "id", "device", "match", "iso", "plan_digest", "answer_sha256", "created", "expires"}
+NOTICE_CARDS = "network-interfaces"  # proxmox-post-hook's form (kebab-case)
 
 
 class Refusal(Exception):
@@ -109,16 +110,18 @@ def status(record, now):
     return "expired" if record["state"] == "open" and now > parse(record["expires"]) else record["state"]
 
 
-def identifiers(document):
+def identifiers(document, cards_key="network_interfaces"):
     """What an installer's request or notice claims: the firmware's serial and UUID (absent when it has none), every
-    card's address, the product and the ISO release; lower case as the plan's."""
+    card's address, the product and the ISO release; lower case as the plan's. Each document in its own form: the
+    answer request's keys are snake_case (proxmox-fetch-answer, network_interfaces), the notice's kebab-case
+    (proxmox-post-hook, network-interfaces); a document in the other form names no card, so names nothing."""
     if not isinstance(document, dict):
         raise Refusal("not a JSON object")
     document = document["sysinfo"] if isinstance(document.get("sysinfo"), dict) else document
     get = lambda parent, key: parent.get(key) if isinstance(parent.get(key), dict) else {}  # noqa: E731
     text = lambda value: value.strip() if isinstance(value, str) and value.strip() else None  # noqa: E731
     system = get(get(document, "dmi"), "system")
-    cards = document.get("network_interfaces") if isinstance(document.get("network_interfaces"), list) else []
+    cards = document.get(cards_key) if isinstance(document.get(cards_key), list) else []
     return {"system_uuid": (text(system.get("uuid")) or "").lower() or None, "system_serial": text(system.get("serial")),
             "macs": {c["mac"].strip().lower() for c in cards if isinstance(c, dict) and isinstance(c.get("mac"), str)},
             "product": get(document, "product").get("product"),
@@ -189,7 +192,7 @@ def menu(directory, card, now):
 def installed(directory, record_id, body, now):
     """(status, body): the post-installation notice of a used authorization, from the same machine, kept once."""
     try:
-        seen = identifiers(json.loads(body))
+        seen = identifiers(json.loads(body), NOTICE_CARDS)
         with State(directory) as state:
             record = next((r for r in state.records() if r["id"] == record_id), None)
             if record is None:
@@ -275,8 +278,8 @@ def admin_list(directory, now):
 def admin_revoke(directory, record_id, now):
     with State(directory) as state:
         record = next((r for r in state.records() if r["id"] == record_id), None)
-        if record is None or record["state"] not in ("open", "used"):
-            raise SystemExit(f"no open or used authorization {record_id}")
+        if record is None or record["state"] not in ("open", "used", "closed"):
+            raise SystemExit(f"no open, used or closed authorization {record_id}")
         record.update(state="revoked", revoked=stamp(now))
         state.save(record)
         state.forget_answer(record)
@@ -284,10 +287,15 @@ def admin_revoke(directory, record_id, now):
 
 
 def admin_notice(directory, record_id):
-    """The kept notice of a closed authorization: its host keys check the first SSH connection to the new host."""
+    """The kept notice of a closed authorization: its host keys check the first SSH connection to the new host. None for
+    a revoked one: the operator revokes when the machine's own screen did not show the installation finishing (anyone
+    who took the answer on the LAN knows the notice's address)."""
     if not ID.fullmatch(record_id):
         raise SystemExit("an authorization id: 32 hex digits")
     with State(directory) as state:
+        record = next((r for r in state.records() if r["id"] == record_id), None)
+        if record is None or record["state"] != "closed":
+            raise SystemExit(f"authorization {record_id} is {record['state'] if record else 'unknown'}: no notice is given")
         try:
             return (state.root / "notices" / f"{record_id}.json").read_text()
         except OSError:

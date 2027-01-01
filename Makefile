@@ -1372,11 +1372,13 @@ provisioning-revoke:
 	@test -n "$(PROVISIONING_AUTHORIZATION)" || { echo "Set PROVISIONING_AUTHORIZATION=<the authorization id>" >&2; exit 1; }
 	$(VENV)/bin/python scripts/provisioning-network.py revoke --server "$(PROVISIONING_SERVER)" --authorization "$(PROVISIONING_AUTHORIZATION)"
 
-# After a network installation: SSH to the new host, pinned to the host keys of the installer's notice, sets its root
-# password from the input's Phase reference (the answer carried a throw-away one):
+# After a network installation, only once the operator saw it finish on that machine's own screen: SSH to the new host,
+# pinned to the host keys of the installer's notice, sets its root password from the input's Phase reference (the answer
+# carried a throw-away one). If the real machine was refused its answer, revoke instead: a notice can come from whoever
+# took the answer on the LAN.
 #   scripts/secrets.py run <the input's secret path> -- make proxmox-install-root-password PROXMOX_ROOT_PASSWORD_APPROVED=yes PROXMOX_DEVICE=<device> PROVISIONING_AUTHORIZATION=<id>
 proxmox-install-root-password:
-	@test "$(PROXMOX_ROOT_PASSWORD_APPROVED)" = yes || (echo "Setting a new host's root password needs PROXMOX_ROOT_PASSWORD_APPROVED=yes" >&2; exit 1)
+	@test "$(PROXMOX_ROOT_PASSWORD_APPROVED)" = yes || (echo "Setting a new host's root password needs PROXMOX_ROOT_PASSWORD_APPROVED=yes, the operator's statement that this machine's own screen showed the installation finishing (if the real machine was refused its answer: make provisioning-revoke, never this target)" >&2; exit 1)
 	@test -n "$(PROXMOX_DEVICE)" || { echo "Set PROXMOX_DEVICE=<the NetBox device name>" >&2; exit 1; }
 	@test -n "$(PROVISIONING_AUTHORIZATION)" || { echo "Set PROVISIONING_AUTHORIZATION=<the authorization id>" >&2; exit 1; }
 	ANSIBLE_HOST_KEY_CHECKING=True $(VENV)/bin/python scripts/provisioning-network.py root-password --server "$(PROVISIONING_SERVER)" --device "$(PROXMOX_DEVICE)" --authorization "$(PROVISIONING_AUTHORIZATION)"

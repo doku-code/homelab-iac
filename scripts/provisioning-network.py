@@ -6,8 +6,11 @@
   authorize      opens one authorization on the VM for a device's authorized plan (the iso stage's gate, the device's
                  observation at most 24 hours old and agreeing with its input); prints its id and expiry
   authorizations lists them; revoke <id> revokes one
-  root-password  after the installation: the host keys of the installer's notice pin the first SSH connection to the new
-                 host, which sets its root password from the variable the input's secret reference names (no_log)
+  root-password  after the installation, and only once the operator saw it finish on the machine's own screen: the host
+                 keys of the installer's notice pin the first SSH connection to the new host, which sets its root password
+                 from the variable the input's secret reference names (no_log). Whoever took the answer on the LAN knows
+                 the notice's address and could send one with their own keys: when the real machine was refused its
+                 answer, revoke, never run this
 
 The VM is reached over SSH as debian with the pinned host key (make provisioning-hostkeys); its certificate's
 fingerprint is read there, never taken from the network. Nothing secret is printed; the bundle (an answer with a
@@ -96,7 +99,7 @@ def host_keys(notice, document):
     host = document["host"]
     if notice.get("fqdn") != f"{host['hostname']}.{host['domain']}":
         raise SystemExit("provisioning-network: the notice names another host: refused")
-    keys = [k.strip() for k in (notice.get("ssh_public_host_keys") or {}).values()
+    keys = [k.strip() for k in (notice.get("ssh-public-host-keys") or {}).values()  # proxmox-post-hook: kebab-case
             if isinstance(k, str) and re.fullmatch(r"(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) [A-Za-z0-9+/=]+( \S*)?", k.strip())]
     if not keys:
         raise SystemExit("provisioning-network: the notice lists no SSH host key: the new host cannot be reached safely")

@@ -89,7 +89,9 @@ def test_server():
     assert all("ip saddr 192.168.0.0/24" in line for line in firewall.splitlines() if "dport" in line)
     assert "tcp dport { 22, 80, 443 } accept" in firewall
     nginx = code(render("nginx.conf.j2"))
-    (files, fragment, allowed, notice) = re.findall(r"location ~ (\S+) \{", nginx)
+    assert all(re.fullmatch(r'\s*location ~ "[^"]+" \{.*', line) for line in nginx.splitlines() if "location ~" in line), \
+        "an unquoted brace ends nginx's regular expression"
+    (files, fragment, allowed, notice) = re.findall(r'location ~ "([^"]+)" \{', nginx)
     assert re.search(files, "/discovery/hook") and not re.search(files, "/discovery/other")
     assert re.search(fragment, "/authorized/0000005e0053.ipxe") and not re.search(fragment, "/authorized/00:00.ipxe")
     assert re.search(notice, "/installed/" + "0" * 32) and not re.search(notice, "/installed/" + "0" * 31)
@@ -278,10 +280,14 @@ def request(macs=(CARD, OTHER_CARD, USB_CARD), serial="SYN-SYS-0001", release="9
     return json.dumps({"schema": {"major": 1}, "sysinfo": sysinfo} if nested else sysinfo).encode()
 
 
-def notice(macs=(CARD, OTHER_CARD)):
-    return json.dumps({"fqdn": "syn-pve-01.example.test", "dmi": {"system": {"serial": "SYN-SYS-0001"}},
-                       "network_interfaces": [{"mac": m} for m in macs],
-                       "ssh_public_host_keys": {"ed25519": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISYNTHETIC root@syn"}}).encode()
+def notice(macs=(CARD, OTHER_CARD), form="-"):
+    """What proxmox-post-hook of the pinned 9.3-1 ISO posts: kebab-case keys (form "_" is the wrong one)."""
+    key = lambda name: name.replace("_", form)  # noqa: E731
+    return json.dumps({"fqdn": "syn-pve-01.example.test", key("machine_id"): "0" * 32,
+                       "dmi": {"system": {"serial": "SYN-SYS-0001"}},
+                       key("network_interfaces"): [{"mac": m, key("is_management"): m == CARD, key("udev_properties"): {}}
+                                                   for m in macs],
+                       key("ssh_public_host_keys"): {"ed25519": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISYNTHETIC root@syn"}}).encode()
 
 
 def test_answer_service():
@@ -310,10 +316,20 @@ def test_answer_service():
         assert svc.answer(state, request(), now) == refused, "a second request"
         assert svc.menu(state, CARD.replace(":", ""), now) == b"#!ipxe\n", "used: the entry goes"
         assert svc.installed(state, "1" * 32, notice(macs=(USB_CARD,)), now)[0] == 403, "another machine's notice"
+        assert svc.installed(state, "1" * 32, notice(form="_"), now)[0] == 403, "the notice in the answer request's form"
+        assert svc.answer(state, request().replace(b"network_interfaces", b"network-interfaces"), now) == refused
         assert svc.installed(state, "1" * 32, notice(), now) == (200, b"recorded\n")
         assert svc.installed(state, "1" * 32, notice(), now)[0] == 403, "the notice once"
-        assert json.loads(svc.admin_notice(state, "1" * 32))["ssh_public_host_keys"]
+        assert json.loads(svc.admin_notice(state, "1" * 32))["ssh-public-host-keys"]
         assert "closed" in svc.admin_list(state, now)
+        # A notice the operator does not trust: revoked, it is no longer given (nor a used one's, which has none).
+        svc.admin_revoke(state, "1" * 32, now)
+        for record_id in ("1" * 32, "9" * 32):
+            try:
+                svc.admin_notice(state, record_id)
+                raise AssertionError("a revoked or unknown authorization's notice")
+            except SystemExit as refusal:
+                assert "no notice is given" in str(refusal), refusal
         # A revoked authorization answers nothing; a serial the plan names must be posted.
         print(svc.admin_open(state, bundle(now, "3" * 32, system_serial="SYN-SYS-0001"), now), file=sys.stderr)
         assert svc.answer(state, request(serial=None), now) == svc.answer(state, request(serial="SYN-SYS-0002"), now) == refused
@@ -365,8 +381,10 @@ def test_workstation():
         assert script.authorize("debian@192.0.2.57", "syn-pve-01", "d" * 64, None, 60, run, lambda a: stage(a, 1)) == 1
         assert not (Path(tmp) / "syn-pve-01/network-authorization.json").exists(), "and when the stage refused"
         keys = {"ed25519": "ssh-ed25519 AAAAC3Nza root@syn", "rsa": "ssh-rsa AAAA; rm -rf x"}
-        assert script.host_keys({"fqdn": "syn-pve-01.example.test", "ssh_public_host_keys": keys}, document) == ["ssh-ed25519 AAAAC3Nza"]
-        for notice_ in ({"fqdn": "other.example.test", "ssh_public_host_keys": keys}, {"fqdn": "syn-pve-01.example.test"}):
+        assert script.host_keys({"fqdn": "syn-pve-01.example.test", "ssh-public-host-keys": keys}, document) == ["ssh-ed25519 AAAAC3Nza"]
+        assert script.host_keys(json.loads(notice()), document), "the service's synthetic notice, as the installer posts it"
+        for notice_ in ({"fqdn": "other.example.test", "ssh-public-host-keys": keys}, {"fqdn": "syn-pve-01.example.test"},
+                        {"fqdn": "syn-pve-01.example.test", "ssh_public_host_keys": keys}):
             try:
                 script.host_keys(notice_, document)
                 raise AssertionError(notice_)

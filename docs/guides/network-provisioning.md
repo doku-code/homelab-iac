@@ -140,7 +140,8 @@ card), and the profile is one ext4 disk. It prints the authorization's id. Start
 service answers only while exactly one authorization is open, not expired, and names that machine (every card the plan
 binds, its serial and UUID when the plan has them, the plan's release), and marks it used before the answer leaves: a
 second request, a restart or another machine gets the same refusal. `make provisioning-authorizations` lists them;
-`make provisioning-revoke PROVISIONING_AUTHORIZATION=<id>` ends one. After the installation:
+`make provisioning-revoke PROVISIONING_AUTHORIZATION=<id>` ends one. After the installation, **only once the operator
+saw it finish on that machine's own screen** (`PROXMOX_ROOT_PASSWORD_APPROVED=yes` is that statement):
 
 ```sh
 scripts/secrets.py run <the input's secret path> -- make proxmox-install-root-password PROXMOX_ROOT_PASSWORD_APPROVED=yes \
@@ -153,7 +154,11 @@ Then the usual post-installation verification. The USB stick stays as it is, fro
 identifiers a request posts are claims. Someone who knows the machine's card addresses (and serial) can ask for the
 answer first: they get the operator's public keys, the network settings and the crypt of a password nobody keeps, and
 the real machine is then refused, so the installation fails safe and the authorization is opened again. They cannot get
-a second answer, and cannot fake the HTTPS answer to the real installer (the release pins the certificate). Someone who
+a second answer, and cannot fake the HTTPS answer to the real installer (the release pins the certificate). They do know
+the notice's address, though, and can send a notice with their own host keys and take the host's address: setting the
+root password would then hand the real one to them. So the root password is set only after the operator saw the
+installation finish on the machine's own screen; if the real machine was refused its answer, revoke the authorization
+(the service then gives no notice) and never run `proxmox-install-root-password`. Someone who
 answers DHCP or serves another menu can boot the machine into a system of their own, as they could without this
 service. Keep the authorization short and revoke it when the machine
 did not start.
