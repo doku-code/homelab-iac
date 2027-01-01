@@ -248,10 +248,22 @@ class FakeNetBox:
                ("dcim/mac-addresses", "vminterface_id"): ("assigned_object_type", "virtualization.vminterface", "assigned_object_id"),
                ("vpn/tunnel-terminations", "vminterface_id"): ("termination_type", "virtualization.vminterface", "termination_id")}
 
+    strict_devices = False
+
     def __init__(self):
         self.objects, self.writes, self.next_id = {}, [], 1
 
     def list(self, path, query=None):
+        # NetBox refuses a port filter naming a device it does not have (HTTP 400 "Select a valid choice", seen on
+        # 4.7.5, #1104 comment 5278), as it refuses an unknown cluster: never an empty list. strict_devices: from the
+        # moment the fake holds the inventory's devices (a plan against an empty NetBox would meet the same refusal
+        # for every retired cable; the library's fix, an unknown name as no match, is doku-netbox-sdk's).
+        device = (query or {}).get("device")
+        if self.strict_devices and path == "dcim/interfaces" and isinstance(device, str) and \
+                not any(d.get("name") == device for d in self.objects.get("dcim/devices", [])):
+            from doku_netbox.client import NetBoxError
+            raise NetBoxError(f"GET {path}: HTTP 400 Select a valid choice. {device} is not one of the "
+                                                 "available choices.", method="GET", path=path, status=400)
         def matches(item):
             for key, value in (query or {}).items():
                 if (path, key) in self.PARENTS:
@@ -384,8 +396,20 @@ def reconciliation():
 
     applied = run(True)
     assert api.writes and not hasattr(api, "delete") and not hasattr(sync.NetBox, "delete"), "the reconciliation cannot delete"
+    api.strict_devices = True  # NetBox holds the inventory's devices now: a port filter on an unknown device is refused
     again = run(False)
     assert again.operations == [], f"a second run changes nothing: {again.operations}"
+    # A retired cable naming a device NetBox does not have stops every plan and sync (the pve-infra entry after the
+    # rename to pve-rack, #1104 review finding 2): the real inventory names none.
+    gone = copy.deepcopy(seed)
+    gone["retired"] = [*gone.get("retired", []), {"path": "dcim/cables", "between": [["pve-infra", "nic0"], ["switch", "7"]],
+                                                  "reason": "synthetic: a device renamed since"}]
+    try:
+        run(False, inventory=gone)
+    except __import__("doku_netbox.client").client.NetBoxError as error:
+        assert error.status == 400 and "pve-infra is not one of the available choices" in str(error), error
+    else:
+        raise AssertionError("a port filter on a device NetBox does not have is refused, as by NetBox")
     # Serial numbers and hardware addresses go to NetBox, never to the output.
     printed = "\n".join(plan.operations + applied.operations + applied.review)
     assert not any(value in printed for value in (SERIAL, HOST_MAC, GUEST_MAC, "MEM-SYNTHETIC", "DISK-SYNTHETIC"))

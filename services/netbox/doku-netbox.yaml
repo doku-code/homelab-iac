@@ -948,13 +948,6 @@ retired:
   reason: Port 16 is pve-compute's; TrueNAS is on 14
 - path: dcim/cables
   between:
-  - - pve-infra
-    - nic0
-  - - switch
-    - '7'
-  reason: pve-infra announces port 6 since the new patch panel (LLDP, 2026-11-27)
-- path: dcim/cables
-  between:
   - - pve-lab
     - nic0
   - - switch
