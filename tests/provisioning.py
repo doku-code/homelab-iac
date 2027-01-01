@@ -5,20 +5,18 @@
 - iPXE's first script returns to the firmware when the server does not answer.
 - The server: no DHCP anywhere in the role, HTTP serves only the named boot files, the firewall admits the LAN only, the
   catalogue's key only reads its bucket and appears in no served file.
-- The publishing script, against a stub of Garage on loopback: publishes once, SHA256SUMS last; refuses altered files,
+- The publishing script, against a stub of curl and Garage: publishes once, SHA256SUMS last; refuses altered files,
   other checksums for a published release and bad names; the key is never printed.
 - The mutating Make targets refuse without their approval.
 Nothing here reaches a host or a network.
 """
 import hashlib
-import http.server
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
-import threading
 from pathlib import Path
 
 import jinja2
@@ -85,72 +83,76 @@ def test_server():
     assert re.fullmatch(r"[0-9a-f]{64}", DEFAULTS["provisioning_ipxe_sha256"])
 
 
-class Bucket(http.server.BaseHTTPRequestHandler):
-    """Garage as far as the publishing script sees it: signed requests, content refused when its SHA-256 differs."""
-    def log_message(self, *args):
-        pass
-
-    def answer(self, code, body=b""):
-        self.send_response(code)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_GET(self):
-        assert self.headers["Authorization"].startswith("AWS4-HMAC-SHA256 Credential=synthetic-id/"), dict(self.headers)
-        body = self.server.objects.get(self.path)
-        self.answer(200 if body is not None else 404, body or b"")
-
-    def do_PUT(self):
-        body = self.rfile.read(int(self.headers["Content-Length"]))
-        good = self.headers["x-amz-content-sha256"] == hashlib.sha256(body).hexdigest() and self.path != self.server.refuse
-        if good:
-            self.server.objects[self.path] = body
-            self.server.order.append(self.path.rsplit("/", 1)[1])
-        self.answer(200 if good else 400)
+# Stands for curl and Garage: signed requests only, the key on standard input, content refused when its SHA-256 differs.
+# The real signature is exercised by the publication itself (Garage refuses a wrong one before anything is written).
+CURL = """import hashlib, os, sys
+from pathlib import Path
+args, box = sys.argv[1:], Path(os.environ["STUB_BOX"])
+def after(name):
+    return args[args.index(name) + 1] if name in args else None
+assert after("--config") == "-" and after("--aws-sigv4") == "aws:amz:garage:s3", args
+assert sys.stdin.read() == 'user = "synthetic-id:synthetic-secret"\\n' and "synthetic" not in " ".join(args)
+url = args[-1]
+assert url.startswith("http://garage.invalid/boot-images/proxmox-ve/9.3-1/"), url
+stored = box / "objects" / url.rsplit("/", 1)[1]
+if after("--upload-file"):
+    body = Path(after("--upload-file")).read_bytes()
+    refused = (box / "refuse").exists() and (box / "refuse").read_text() == stored.name
+    if refused or after("--header") != "x-amz-content-sha256: " + hashlib.sha256(body).hexdigest():
+        assert "--fail" in args
+        sys.exit(22)
+    stored.write_bytes(body)
+    with open(box / "order", "a") as order:
+        order.write(stored.name + " ")
+else:
+    found = stored.exists()
+    Path(after("--output")).write_bytes(stored.read_bytes() if found else b"")
+    print(200 if found else 404, end="")
+"""
 
 
 def test_publish():
     files = {"vmlinuz": b"kernel", "initrd.img": b"ramdisk", "pve.iso": b"image" * 1000, "loaders/shimx64.efi": b"shim"}
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Bucket)
-    server.objects, server.order, server.refuse = {}, [], None
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    home = "/boot-images/proxmox-ve/9.3-1/"
     with tempfile.TemporaryDirectory() as tmp:
         box = Path(tmp)
-        (box / "loaders").mkdir()
+        release, objects = box / "release", box / "objects"
+        for directory in (release / "loaders", objects, box / "bin"):
+            directory.mkdir(parents=True)
+        (box / "curl.py").write_text(CURL)
+        (box / "bin/curl").write_text(f'#!/bin/sh\nexec "{sys.executable}" -I "{box}/curl.py" "$@"\n')
+        (box / "bin/curl").chmod(0o755)
 
-        def prepare(release="9.3-1", **changed):
-            for name, data in files.items():
-                (box / name).write_bytes(changed.get(name, data))
-            (box / "SHA256SUMS").write_text("".join(f"{hashlib.sha256((box / n).read_bytes()).hexdigest()}  {n}\n" for n in files))
-            (box / "release.json").write_text(json.dumps({"source_iso": {"release": release}}))
+        def prepare(name="9.3-1", **changed):
+            for file, data in files.items():
+                (release / file).write_bytes(changed.get(file, data))
+            (release / "SHA256SUMS").write_text("".join(f"{hashlib.sha256((release / n).read_bytes()).hexdigest()}  {n}\n" for n in files))
+            (release / "release.json").write_text(json.dumps({"source_iso": {"release": name}}))
 
         def publish():
-            done = subprocess.run([str(ROOT / "scripts/provisioning-publish.sh"), str(box)], capture_output=True, text=True, timeout=60,
-                                  env={"PATH": os.environ["PATH"], "PROVISIONING_S3_ENDPOINT": f"http://127.0.0.1:{server.server_port}",
+            (box / "order").write_text("")
+            done = subprocess.run([str(ROOT / "scripts/provisioning-publish.sh"), str(release)], capture_output=True, text=True, timeout=60,
+                                  env={"PATH": f"{box}/bin:{os.environ['PATH']}", "STUB_BOX": str(box),
+                                       "PROVISIONING_S3_ENDPOINT": "http://garage.invalid",
                                        "BOOT_IMAGES_ACCESS_KEY_ID": "synthetic-id", "BOOT_IMAGES_SECRET_ACCESS_KEY": "synthetic-secret"})
             assert "synthetic-secret" not in done.stdout + done.stderr
-            return done
+            return done, (box / "order").read_text().split()
         prepare()
-        (box / "pve.iso").write_bytes(b"altered")
-        assert publish().returncode != 0 and not server.objects, "an altered local file is never sent"
-        prepare(release="../x")
-        assert publish().returncode == 2 and not server.objects
+        (release / "pve.iso").write_bytes(b"altered")
+        assert publish()[0].returncode != 0 and not list(objects.iterdir()), "an altered local file is never sent"
+        prepare(name="../x")
+        assert publish()[0].returncode == 2 and not list(objects.iterdir())
         prepare()
-        server.refuse = home + "pve.iso"
-        assert publish().returncode != 0 and home + "SHA256SUMS" not in server.objects, "a stopped upload is not a published release"
-        server.refuse, server.order = None, []
-        done = publish()
-        assert done.returncode == 0 and server.order == ["vmlinuz", "initrd.img", "pve.iso", "SHA256SUMS"], done.stderr
-        assert set(server.objects) == {home + n for n in server.order} and b"loaders" not in server.objects[home + "SHA256SUMS"]
-        server.order = []
-        done = publish()
-        assert done.returncode == 0 and "already published" in done.stdout and not server.order, done.stderr
+        (box / "refuse").write_text("pve.iso")
+        assert publish()[0].returncode != 0 and not (objects / "SHA256SUMS").exists(), "a stopped upload is not a published release"
+        (box / "refuse").unlink()
+        done, order = publish()
+        assert done.returncode == 0 and order == ["vmlinuz", "initrd.img", "pve.iso", "SHA256SUMS"], done.stderr
+        assert {p.name for p in objects.iterdir()} == set(order) and b"loaders" not in (objects / "SHA256SUMS").read_bytes()
+        done, order = publish()
+        assert done.returncode == 0 and "already published" in done.stdout and not order, done.stderr
         prepare(vmlinuz=b"another")
-        done = publish()
-        assert done.returncode == 3 and server.objects[home + "vmlinuz"] == b"kernel" and not server.order, done.stderr
-    server.shutdown()
+        done, order = publish()
+        assert done.returncode == 3 and (objects / "vmlinuz").read_bytes() == b"kernel" and not order, done.stderr
 
 
 def test_make_targets():
