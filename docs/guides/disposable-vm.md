@@ -93,8 +93,9 @@ shared on `pve-lab`, `up` stops with exit 2: a copy in `local:import` is never u
 ## What `up` does
 
 1. Takes `.local/disposable/.lock` (flock; another run waits up to five minutes, then exit 3).
-2. Preflight, read-only through the Proxmox API: `pve-lab` online, enough free memory (VM plus 1 GiB), the `media` storage
-   active and shared with the `import` content type, the image present, at least one slot VMID free.
+2. Preflight, read-only through the Proxmox API: `pve-lab` online, enough free memory (VM plus 1 GiB), the thin pool
+   `local-lvm` with the machine's disks in full free plus 8 GiB for the guests beside it (`DISK_HEADROOM`), the `media`
+   storage active and shared with the `import` content type, the image present, at least one slot VMID free.
 3. `doku-netbox lease acquire --role disposable --owner … --ttl …`: the slot's address becomes `active`, its VM
    record `active` with the lease fields. Exit 3 (slot taken meanwhile) is retried twice; any other failure is not.
    The lease must match the slot table above; its VMID must not exist and no `vm-<id>-*` volume of it may be left

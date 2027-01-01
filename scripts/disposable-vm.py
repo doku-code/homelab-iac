@@ -80,6 +80,13 @@ def memory_mib(machine, size):
     return MACHINES[machine]["memory_mib"] or SIZES[size]["memory_mib"]
 
 
+def disk_bytes(machine, size):
+    """A machine's disks of a size in full, counted in GiB (what the root asks for), its EFI disks at 1 GiB each."""
+    shape = MACHINES[machine]
+    gib = sum(SIZES[size]["disk_gb"] if gb is None else gb for gb in shape["disks"].values()) + shape["efi_disks"]
+    return gib * 1024 ** 3
+
+
 OWNER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}\Z")
 TTL_RE = re.compile(r"^[1-9][0-9]{0,2}[hd]\Z")
 # Installation media come from the shared storage only (TASK-067): no fallback to node-local storage.
@@ -101,6 +108,9 @@ NETBOX_CONFIG = ROOT / "services/netbox/doku-netbox.yaml"
 MAX_TTL = "7d"  # leases.max_ttl of that file: a longer --ttl is refused here, before anything runs
 SERVICES = ["qemu-guest-agent", "systemd-timesyncd", "alloy", "ssh"]
 MEMORY_HEADROOM = 1024 ** 3  # free memory the node keeps after the VM starts
+# What the thin pool VM_DATASTORE keeps free beyond a machine's disks written in full, for the guests beside it (the
+# review of #1236 increment 2, finding 5): the disks are thin, so their whole size is the most the VM can take.
+DISK_HEADROOM = 8 * 1024 ** 3
 METRICS_WAIT = 180
 SCRAPE_INTERVAL = 60  # alloy_agent_scrape_interval
 SSH_USER = "debian"
@@ -431,6 +441,16 @@ class Workflow:
         if free < need:
             raise Failure(EXIT_GUARD, f"{NODE} has {free // 1024 ** 2} MiB free, needs {need // 1024 ** 2} MiB")
         checks["free_memory"] = True
+        pool = next((s for s in self.d.proxmox.storages(NODE) if s.get("storage") == VM_DATASTORE), None)
+        avail = pool.get("avail") if pool and pool.get("active") else None
+        need = disk_bytes(machine, size) + DISK_HEADROOM
+        if not isinstance(avail, int) or isinstance(avail, bool):
+            raise Failure(EXIT_GUARD, f"the free space of {VM_DATASTORE} on {NODE} was not read (not active, or no avail)")
+        if avail < need:
+            raise Failure(EXIT_GUARD, f"{VM_DATASTORE} on {NODE} has {avail / 1024 ** 3:.1f} GiB free, needs "
+                                      f"{need / 1024 ** 3:.1f} GiB (the machine's disks in full and "
+                                      f"{DISK_HEADROOM // 1024 ** 3} GiB for the guests beside it)")
+        checks["free_disk"] = True
         media = next((s for s in self.d.proxmox.storages(NODE) if s.get("storage") == MEDIA_DATASTORE), None)
         if not media or not media.get("active") or not media.get("shared") or "import" not in (media.get("content") or "").split(","):
             raise Failure(EXIT_GUARD, f"storage {MEDIA_DATASTORE} is not active and shared with content import on {NODE} "

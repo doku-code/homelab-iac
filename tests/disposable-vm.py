@@ -294,6 +294,24 @@ def test_storage_protection_machine():
         w.proxmox.free = 8192 * 1024 ** 2  # 8 GiB, but not the headroom too
         code, result = run(w, "up", "--owner", "fixture-owner", "--size", "medium", "--machine", "storage-protection")
         assert code == dv.EXIT_GUARD and "needs" in result["error"] and not w.commands("doku-netbox"), result
+    # The thin pool local-lvm (review of #1236 increment 2, finding 5): the machine's disks in full (16 + 32 + 32 + 4 +
+    # 4 GiB and the EFI disk) and the headroom free, or refused before the lease; not read, refused too.
+    assert dv.disk_bytes("storage-protection", "medium") == 89 * 1024 ** 3
+    assert dv.disk_bytes("standard", "small") == 8 * 1024 ** 3
+    need = dv.disk_bytes("storage-protection", "medium") + dv.DISK_HEADROOM
+    for free, words in ((need - 1, "local-lvm on pve-lab has 97.0 GiB free, needs 97.0 GiB"),
+                        (None, "the free space of local-lvm on pve-lab was not read"),
+                        ("97", "the free space of local-lvm on pve-lab was not read"),
+                        (True, "the free space of local-lvm on pve-lab was not read")):
+        with world() as w:
+            w.proxmox.free, w.proxmox.pool_free = 16 * 1024 ** 3, free
+            code, result = run(w, "up", "--owner", "fixture-owner", "--size", "medium", "--machine", "storage-protection")
+            assert code == dv.EXIT_GUARD and words in result["error"] and not w.commands("doku-netbox"), (free, result)
+    with world() as w:
+        w.proxmox.free, w.proxmox.pool_free = 16 * 1024 ** 3, need
+        w.up_plan = protect
+        code, result = run(w, "up", "--owner", "fixture-owner", "--size", "medium", "--machine", "storage-protection")
+        assert code == 0 and result["checks"]["preflight"]["free_disk"] is True, result
     with world() as w:
         w.proxmox.free = 16 * 1024 ** 3
         w.up_plan = protect
@@ -388,6 +406,7 @@ class FakeProxmox:
     def __init__(self):
         self.online = True
         self.free = 8 * 1024 ** 3
+        self.pool_free = 500 * 1024 ** 3  # the thin pool local-lvm
         self.images = ["media:import/debian-13-genericcloud-amd64-20261116-2664.qcow2", "media:import/haos_ova-18.4.qcow2"]
         # A copy left on node-local storage: never used, even when media is unusable.
         self.local_images = ["local:import/debian-13-genericcloud-amd64-20261116-2664.qcow2"]
@@ -424,7 +443,7 @@ class FakeProxmox:
 
     def storages(self, node):
         return [{"storage": "local", "content": "import,iso", "active": 1, "shared": 0},
-                {"storage": "local-lvm", "content": "images,rootdir", "active": 1, "shared": 0}] + ([self.media] if self.media else [])
+                {"storage": "local-lvm", "content": "images,rootdir", "active": 1, "shared": 0, "avail": self.pool_free}] + ([self.media] if self.media else [])
 
     def storage_content(self, node, storage, content=None):
         if storage == "media":
