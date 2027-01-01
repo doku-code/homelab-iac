@@ -1690,7 +1690,7 @@
     "doku-secrets",
     "doku-netbox"
    ],
-   "desired": "0.1.0",
+   "desired": "0.3.0",
    "files": [
     "requirements-doku.txt"
    ],

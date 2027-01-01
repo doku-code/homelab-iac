@@ -4,19 +4,17 @@
 # Install: pip install --isolated --require-hashes --no-deps --only-binary :all: -r requirements-doku.txt
 #          (make setup-controller does this)
 # Two forms (tests/doku-packages.py checks both):
-#   - a release file, from 0.5.0 of doku-netbox on (#1222): `name @ <the release's wheel URL>` with that wheel's
-#     SHA-256, the one the release notes list (the sdist's is listed there too; pip takes one file per line).
-#     Upgrade: the new wheel's URL and hash from the release notes, checked against a download of the file.
-#   - the package registry (doku-secrets): `name==version` with the hashes of the wheel and the sdist the registry's
-#     simple page lists, checked against the release.
+#   - a release file, from 0.5.0 of doku-netbox and 0.3.0 of doku-secrets on (#1222, #1223): `name @ <the release's
+#     wheel URL>` with that wheel's SHA-256, the one the release notes list (the sdist's is listed there too; pip takes
+#     one file per line). Upgrade: the new wheel's URL and hash from the release notes, checked against a download.
+#   - the package registry: `name==version` with the hashes of the wheel and the sdist the registry's simple page
+#     lists, checked against the release, under `--index-url` of the Forgejo registry (no package uses it today).
 # Then run tests/doku-packages.py and the package's consumer tests (doku-secrets: tests/secrets.py; doku-netbox:
 # tests/netbox.py, tests/netbox-equivalence.py, tests/windmill-netbox.py, whose scripts carry the same line).
 # doku-plane left with Plane (TASK-126, #1238).
---index-url https://git.doku-lab.net/api/packages/doku-automation/pypi/simple/
 
-doku-secrets==0.1.0 \
-    --hash=sha256:cd72f087ef1e2a45f5729dd7099e5b3dc455b109dd176c26c52cf5286bc36f04 \
-    --hash=sha256:e519127c427445734b4269d1a0b21478d20528b3cd956ac57c46d23e4144083c
+doku-secrets @ https://git.doku-lab.net/doku-automation/doku-secrets-sdk/releases/download/v0.3.0/doku_secrets-0.3.0-py3-none-any.whl \
+    --hash=sha256:ea266849eb7600df030d54c717c64e0e712304e6f68821e0a220701adc812402
 
 doku-netbox @ https://git.doku-lab.net/doku-automation/doku-netbox-sdk/releases/download/v0.5.0/doku_netbox-0.5.0-py3-none-any.whl \
     --hash=sha256:29188fe0bd6bbbf17233e0f2f488a4a55eff51d4be9d508997d338f2e9e76903

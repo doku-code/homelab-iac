@@ -23,7 +23,7 @@ locally.
 |---|---|---|
 | Guest modules `headless-vm` (with `prevent_destroy`), `headless-vm-disposable`, `lxc-container`, `lxc-container-host-mounts` | `doku-automation/doku-tofu-modules` | each root's `source`: `?ref=` a full commit, the tag in a comment |
 | Roles `doku.infra.*` | `doku-automation/doku-ansible-collection` | `ansible/requirements.yml`: release URL, `sha256`, `files_sha256`; installed by `make collections` |
-| Libraries `doku-secrets`, `doku-netbox` | their SDK repositories | `requirements-doku.txt`: a registry pin's version and both hashes, or a release file's URL and its hash |
+| Libraries `doku-secrets`, `doku-netbox` | their SDK repositories | `requirements-doku.txt`: a release file's URL and its hash (the registry form with both hashes stays possible) |
 | Renovate presets | `doku-platform/renovate-config` | `renovate.json` `extends`, by tag (`#vX.Y.Z`) |
 | Engineering toolkit `doku-engineering` | `doku-platform/doku-engineering` | not consumed yet (no package uploaded) |
 | Clients inside this repository (HTTP, Proxmox reads, state files) | `scripts/` | one copy each (`tests/shared-clients.py`) |

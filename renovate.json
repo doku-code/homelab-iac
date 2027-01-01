@@ -211,7 +211,7 @@
       "pinDigests": false
     },
     {
-      "description": "DokuLab packages (requirements-doku.txt) are bumped by hand: a registry pin's version and both hashes from the Forgejo registry, a release file's URL and hash from the release notes, checked against the release, then tests/doku-packages.py and make setup-controller (TASK-051, #1104)",
+      "description": "DokuLab packages (requirements-doku.txt) are bumped by hand: a release file's URL and hash from the release notes (or a registry pin's version and both hashes from the Forgejo registry), checked against the release, then tests/doku-packages.py and make setup-controller (TASK-051, #1104)",
       "matchFileNames": [
         "requirements-doku.txt"
       ],
