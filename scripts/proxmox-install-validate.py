@@ -232,7 +232,7 @@ stick_args() { printf '%s' "STICK_ARGS"; }
 # to leave alone. The "order" case gives slot 2's device first, so that the kernel
 # enumerates the two the other way round (the lead, 2027-01-01: a fifth fixed combination, no reordering of disks). Only
 # a VM with the storage-protection machine's disks (scsi4) gets them; the free space is checked for the images' whole
-# size, so they cannot fill `local` however much of them is written.
+# size, and put-stick counts their unwritten part as taken, so they cannot fill `local` however much of them is written.
 NVME_MACHINE = "storage-protection"
 NVME_SLOTS = {1: 16 * 1024 ** 3, 2: 4 * 1024 ** 3}  # bytes (slot 1: validation.NVME_PROFILE's target)
 NVME_ARGS = "-drive file={path},if=none,id=dokunvme{slot},format=raw -device nvme,serial=DOKUSYN-NVME-{slot},drive=dokunvme{slot}"
@@ -422,11 +422,22 @@ HOST_PUT_STICK = r"""set -euo pipefail
 vmid="$1"; case="$2"; sha="$3"; bytes="$4"
 [[ "$vmid" =~ ^90[1-4]$ && "$case" =~ ^(no-newc|no-answer|install)$ && "$sha" =~ ^[0-9a-f]{64}$ &&
    "$bytes" =~ ^[1-9][0-9]{0,11}$ ]] || { echo "refused" >&2; exit 2; }
-""" + STICK_PATH + r"""path="$(stick_path "$case")"
+""" + STICK_PATH + NVME_PATH + r"""path="$(stick_path "$case")"
 dir="$(dirname -- "$path")"
 avail="$(df --output=avail -B1 -- "$dir" | tail -n 1 | tr -d ' ')"
 [[ "$avail" =~ ^[0-9]+$ ]] || { echo "refused: no free space read for $dir" >&2; exit 2; }
-(( avail >= bytes + """ + str(UPLOAD_MARGIN) + r""" )) || { echo "refused: $dir has $avail bytes free; the stick needs $bytes and 2 GiB more" >&2; exit 2; }
+# This VM's sparse NVMe images may still take their unwritten part: counted as taken.
+unwritten=0
+for n in 1 2; do
+  p="$(nvme_path "$n")"
+  if [ -L "$p" ]; then echo "refused: $p is a link" >&2; exit 2; fi
+  if [ -f "$p" ]; then
+    read -r size blocks unit < <(stat -c '%s %b %B' -- "$p")
+    [[ "$size" =~ ^[0-9]+$ && "$blocks" =~ ^[0-9]+$ && "$unit" =~ ^[0-9]+$ ]] || { echo "refused: no size read for $p" >&2; exit 2; }
+    (( size > blocks * unit )) && unwritten=$(( unwritten + size - blocks * unit ))
+  fi
+done
+(( avail >= bytes + unwritten + """ + str(UPLOAD_MARGIN) + r""" )) || { echo "refused: $dir has $avail bytes free; the stick needs $bytes, this VM's NVMe images $unwritten more at most, and 2 GiB more" >&2; exit 2; }
 partial="$path.partial"
 trap 'rm -f -- "$partial"' EXIT
 (umask 077; head -c "$bytes" | dd of="$partial" bs=1M iflag=fullblock conv=sparse status=none)

@@ -2198,13 +2198,18 @@ def test_nvme_host_scripts():
             (bin_dir / name).chmod(0o755)
 
         def host(script, *args, config=PROTECT_CONFIG, status="stopped", local=(), marks=(), avail=None, text=None,
-                 links=(), path_answer=None, free_fails=()):
+                 links=(), path_answer=None, free_fails=(), sparse=(), data=b""):
             shutil.rmtree(state, ignore_errors=True)
             (state / "local").mkdir(parents=True)
             (state / "conf").mkdir()
             for name, mode in local:
                 (state / "local" / name).write_bytes(b"x")
                 (state / "local" / name).chmod(mode)
+            for name, size, written in sparse:  # a sparse image of `size` bytes with its first `written` bytes written
+                with open(state / "local" / name, "wb") as handle:
+                    handle.write(b"\1" * written)
+                    handle.truncate(size)
+                (state / "local" / name).chmod(0o600)
             for name, target in links:
                 (state / "local" / name).symlink_to(target)
             (state / "config").write_text(config)
@@ -2220,11 +2225,35 @@ def test_nvme_host_scripts():
                 (state / "free-fails").write_text("".join(f"{name}\n" for name in free_fails))
             env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "STATE": str(state), "TMPDIR": base}
             done = subprocess.run([bash, "-c", text or pv.HOST_SCRIPTS[script], "host", *args], capture_output=True,
-                                  timeout=60, env=env)
+                                  timeout=60, env=env, input=data)
             return (done.returncode, done.stdout.decode(), done.stderr.decode(), (state / "log").read_text().splitlines(),
                     sorted(p.name for p in (state / "local").iterdir()))
 
         nvme = {n: f"doku-validation-902-nvme-{n}.img" for n in (1, 2)}
+
+        # put-stick counts this VM's NVMe images' unwritten part as taken (review of comment 5378, finding 6).
+        stick = "doku-validation-902-stick-install.img"
+        data = b"\0" * (4 * 1024 ** 2) + b"synthetic stick"
+        sha = hashlib.sha256(data).hexdigest()
+        images = ((nvme[1], 64 * 1024 ** 2, 1024 ** 2), (nvme[2], 32 * 1024 ** 2, 0))
+        unwritten = sum(size for _, size, _ in images) - 1024 ** 2
+        for avail, ok in ((len(data) + pv.UPLOAD_MARGIN + unwritten, True), (len(data) + pv.UPLOAD_MARGIN + unwritten - 1, False)):
+            code, out, err, log, files = host("put-stick", "902", "install", sha, str(len(data)), data=data, avail=avail,
+                                              sparse=images)
+            if ok:
+                assert code == 0 and out.strip() == "stored", (avail, err)
+            else:
+                assert code == 2 and "this VM's NVMe images" in err and stick not in files, (avail, err, files)
+        code, out, err, log, files = host("put-stick", "902", "install", sha, str(len(data)), data=data,
+                                          avail=len(data) + pv.UPLOAD_MARGIN)  # no images: the stick and the margin
+        assert code == 0, err
+        other = (("doku-validation-903-nvme-1.img", 64 * 1024 ** 2, 0),)  # another VM's images are not this run's
+        code, out, err, log, files = host("put-stick", "902", "install", sha, str(len(data)), data=data,
+                                          avail=len(data) + pv.UPLOAD_MARGIN, sparse=other)
+        assert code == 0, err
+        code, out, err, log, files = host("put-stick", "902", "install", sha, str(len(data)), data=data,
+                                          links=((nvme[1], "/nonexistent"),))
+        assert code == 2 and "is a link" in err and stick not in files, err
         stick = "doku-validation-902-stick-install.img"
         path = lambda name: f"{state}/local/{name}"  # noqa: E731
         reversed_ = pv.NVME_ARGS.format(path=path(nvme[2]), slot=2) + " " + pv.NVME_ARGS.format(path=path(nvme[1]), slot=1)
