@@ -1909,10 +1909,25 @@ def fill_only():
     assert nvme["serial"] == "DISK-SYNTHETIC" and nvme["discovered"] is True and nvme["role"] == api.get("dcim/inventory-item-roles", slug="disk")["id"]
     assert api.get("dcim/interfaces", id=nic0["id"])["primary_mac_address"] == api.get("dcim/mac-addresses", mac_address=HOST_MAC)["id"]
     assert plan().operations == [], "filled once"
-    # A part renamed in NetBox is found by its serial number: not recorded a second time.
+    # A part renamed in NetBox is found by its serial number: not recorded a second time, and what the sync keeps on
+    # it besides the observed fields (its role) is kept on that record; so on a part of its own name.
     parts["Memory 1"]["name"] = "DIMM A"
     assert not touching(plan(), ("Memory 1",)) and not plan().plan.conflicts
+    memory_role = parts["Memory 1"].pop("role")
+    del parts["Memory 2"]["role"]
+    sync.reconcile(seed, MACHINES, taken(), api, True, facts(), parked=())
+    assert [i["name"] for i in api.objects["dcim/inventory-items"] if i["device"] == core["id"] and i.get("serial") == "MEM-SYNTHETIC"] == ["DIMM A"]
+    assert parts["Memory 1"]["role"] == memory_role == parts["Memory 2"]["role"], (parts["Memory 1"], parts["Memory 2"])
     parts["Memory 1"]["name"] = "Memory 1"
+    assert plan().operations == []
+    # A device under the lifecycle keeps the lifecycle's rule: its serial and parts are not filled by the sync.
+    owned = copy.deepcopy(seed)
+    next(d for d in owned["devices"] if d["name"] == "pve-core")["lifecycle"] = True
+    core["serial"], parts["CPU"]["part_id"] = "", ""
+    lifecycle = sync.reconcile(owned, MACHINES, taken(), api, False, facts(), parked=())
+    assert not touching(lifecycle, ("device pve-core", "serial")) and not touching(lifecycle, ("CPU",)), lifecycle.operations
+    assert not lifecycle.plan.conflicts and any("pve-core" in line and "lifecycle" in line for line in lifecycle.review), lifecycle.review
+    core["serial"], parts["CPU"]["part_id"] = SERIAL, facts()["pve-core"]["cpu"]["model"][:50]
 
     # Held differently: conflicts, no operation, nothing changed by sync.
     core["serial"], parts["Memory 1"]["serial"] = "SYN-HELD-0001", "MEM-HELD"
