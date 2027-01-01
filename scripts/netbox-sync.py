@@ -56,7 +56,7 @@ import yaml
 from doku_netbox import (Config, ConfigError, IntendedMachine, NetBox, NetBoxError, Operation, Plan, PlanError, Planner, Ref, apply_plan,
                          compute_plan, redact_text)
 from doku_netbox.allocation import allocation_check, planned_machines
-from doku_netbox.hardware import load_observation
+from doku_netbox.hardware import fill_device, fill_inventory_item, fill_primary_mac, load_observation
 from doku_netbox.hosts import plan_repurpose
 from doku_netbox.intended import machines_from_tofu_output
 from doku_netbox.observe import ObservationError, load_snapshot, observation, parse_disk, parse_nic  # noqa: F401 - parse_* are used by tests/netbox.py
@@ -73,6 +73,7 @@ SEED = ROOT / "services/netbox/inventory.yaml"
 PARKED = ROOT / "services/parked-hosts.yaml"
 SNAPSHOTS = ROOT / ".local/netbox"
 PLAN_FILE = SNAPSHOTS / "plan.json"  # `plan` saves it, `apply --digest` applies it (ADR-034, #1104)
+CONFLICTS = SNAPSHOTS / "sync-conflicts.txt"  # `sync` writes the conflicts it left open (fill-only rule, #1104), 0600
 NETBOX_DEFAULT_URL = "https://netbox.doku-lab.net"
 NETBOX_URL = os.environ.get("NETBOX_URL", NETBOX_DEFAULT_URL)
 # The configuration file of the doku-netbox CLI (scripts/disposable-vm.py): generated from inventory.yaml by
@@ -98,6 +99,9 @@ PACKAGE_KEYS = ("site", "sources", "roles", "platforms", "clusters", "address_ro
 # inventory items left this list with doku-netbox 0.5.0, whose hardware reconciliation writes them (its own path).
 LOCAL_PATHS = frozenset({"dcim/inventory-item-roles", "wireless/wireless-lan-groups", "wireless/wireless-lans",
                          "vpn/tunnel-groups", "vpn/tunnels", "vpn/tunnel-terminations"})
+INVENTORY = "dcim/inventory-items"
+PART_OBSERVED = ("serial", "part_id", "description")  # a part's fields the host reports: doku-netbox's fill-only rule
+PART_KINDS = {"processor": "processor", "memory": "memory module", "disk": "disk"}
 ITEM_ROLES = {"processor": ("Processor", "607d8b"), "memory": ("Memory", "3f51b5"), "disk": ("Disk", "795548")}
 SOURCE_URL = "https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/"
 VMS = "virtualization/virtual-machines"
@@ -392,7 +396,9 @@ def reconcile(seed, machines, snapshots, api, apply, facts=None, overlay=None, p
         assert planner.operations is plan.operations and planner.review is plan.review
         Local(seed, config, plan, planner).complete(intended, snapshots, facts or {}, overlay)
         plan.review[:] = waiting + [operator_hint(line) for line in parked_review(plan.review, intended, snapshots.get(config.iac_source), parked)]
-        applied = apply_saved(Plan.from_json(plan.to_json()), api, netbox_url) if apply else None
+        # The unattended run applies the operations and leaves the conflicts open (the fill-only rule's: never an
+        # operation); `plan` and `apply` refuse a plan that holds any (cmd_reconcile, the package's apply).
+        applied = apply_saved(Plan.from_json(plan.to_json()), api, netbox_url, accept_conflicts=True) if apply else None
     except PlanError as error:
         die(str(error))
     return Result(plan, applied)
@@ -477,14 +483,15 @@ def cmd_repurpose(seed, args):
     print(f"\nplan saved: {shown(output)}\ndigest: {plan.digest()}")
 
 
-def apply_saved(plan, api, netbox_url, expect_digest=None):
+def apply_saved(plan, api, netbox_url, expect_digest=None, accept_conflicts=False):
     """The package's apply of one plan, as it was read (nothing recomputed): only the paths its planner writes, and this
     script's records (Wi-Fi, tunnels) for this one apply. With `expect_digest`, any other plan than the reviewed one is
-    refused, and so is one whose objects changed in NetBox since it was made (the package's preflight)."""
+    refused, and so is one whose objects changed in NetBox since it was made (the package's preflight). A plan that holds
+    conflicts is refused with nothing written, unless `accept_conflicts` (the unattended `sync` only)."""
     journal = Journal(api)
     try:
         return apply_plan(plan, journal, netbox_url=netbox_url, max_age_hours=SNAPSHOT_MAX_AGE_HOURS, extra_paths=LOCAL_PATHS,
-                          expect_digest=expect_digest)
+                          expect_digest=expect_digest, accept_conflicts=accept_conflicts)
     except (PlanError, NetBoxError):
         if journal.lines:  # stopped halfway (ApplyRefused writes nothing): what is in NetBox now
             print("\n".join(journal.lines))
@@ -554,6 +561,26 @@ class Local:
             self.merge(new[0], found)
         return found
 
+    def part(self, label, device, fields, role):
+        """One part of a device NetBox has, outside the lifecycle: its observed serial, part number and description by
+        doku-netbox's fill-only rule (a part recorded differently is a conflict, never an operation); its role, slot
+        label and manufacturer as before, on the record that rule matched (by serial number first, then by name)."""
+        observed = {key: fields[key] for key in PART_OBSERVED if fields.get(key)}
+        others = {key: value for key, value in fields.items() if key not in PART_OBSERVED and key not in ("device", "name", "discovered")}
+        held = [i for i in self.r.api.list(INVENTORY, {"device_id": device["id"]}) if norm(i.get("device")) == device["id"]]
+
+        def same(a, b):  # the rule's matching: a value equal but for case and surrounding space
+            return bool(a) and bool(b) and str(a).strip().casefold() == str(b).strip().casefold()
+        record = next((i for i in held if same(i.get("serial"), observed.get("serial"))), None) or \
+            next((i for i in held if str(i.get("name")).casefold() == fields["name"].casefold()), None)
+        start = len(self.r.operations)
+        fill_inventory_item(self.r, device, fields["name"], observed, kind=PART_KINDS[role])
+        created = [op for op in self.r.operations[start:] if op.action == "create" and op.path == INVENTORY]
+        if record is None and created:
+            created[0].body.update(others)
+        elif record is not None and others:
+            self.ensure(f"{label} {fields['name']}", INVENTORY, {"device_id": device["id"], "name": record["name"]}, others)
+
     def merge(self, op, existing):
         """One update per object, as the reconciliation always printed it: the package's and this one together."""
         earlier = next((o for o in self.r.operations[:-1] if o.action == "update" and o.path == op.path and o.object_id == op.object_id
@@ -602,8 +629,18 @@ class Local:
             label = f"device {entry['name']}"
             query = {"name": entry["name"], "site_id": ref(site)}
             seen = facts.get(entry["name"])
-            device = devices[entry["name"]] = (self.ensure(label, "dcim/devices", query, {"serial": seen["system"]["serial"]})
-                                               if seen and seen["system"].get("serial") else self.resolve("dcim/devices", query))
+            serial = seen["system"].get("serial") if seen else None
+            # A device NetBox has, outside the lifecycle: what the host reports fills what NetBox holds empty, and a
+            # different value is a conflict, never an operation (doku-netbox's fill-only rule, #1104 review finding 3,
+            # #1267). A device the plan creates takes the serial in its create; one under the lifecycle goes through the
+            # package's lifecycle check, which leaves the serial to the lifecycle.
+            found = self.resolve("dcim/devices", query)
+            filled = isinstance(found, dict) and entry["name"] not in self.r.lifecycle
+            if filled:
+                device = devices[entry["name"]] = found
+                fill_device(self.r, found, serial=serial)
+            else:
+                device = devices[entry["name"]] = self.ensure(label, "dcim/devices", query, {"serial": serial}) if serial else found
             heard = {port["name"]: port for port in (seen or {}).get("interfaces", [])}
             own_ports = device_ports(entry, types[entry["type"]])
             for port in own_ports:
@@ -623,7 +660,9 @@ class Local:
                 if carried and "wireless_lans" not in fields:
                     self.update(port_label, "dcim/interfaces", interface, {"wireless_lans": sorted((ref(n) for n in carried), key=sort_key)},
                                 f"update  {port_label}: wireless_lans -> {len(carried)} network(s)")
-                if port_facts and port_facts["kind"] != "bridge":
+                if port_facts and port_facts["kind"] != "bridge" and filled and isinstance(interface, dict):
+                    fill_primary_mac(r, device, interface, port_facts.get("mac"), label=port_label)  # another primary: a conflict
+                elif port_facts and port_facts["kind"] != "bridge":
                     r.hardware_address(port_label, "dcim/interfaces", "interface_id", "dcim.interface", interface, port_facts.get("mac"))
                 if port.get("address"):
                     managed_at[host(port["address"])] = entry["name"]
@@ -633,12 +672,16 @@ class Local:
                 for name in sorted({port["name"] for port in own_ports if port["type"] != "virtual"} - set(heard)):
                     r.review.append(f"{label}: inventory.yaml lists a port {name} that the host does not report")
                 for item in hardware_items(seen):
-                    fields = {"device": ref(device), "name": item["name"], "role": ref(item_roles[item.pop("role")]), "discovered": True, **item}
+                    role = item.pop("role")
+                    fields = {"device": ref(device), "name": item["name"], "role": ref(item_roles[role]), "discovered": True, **item}
                     if item.get("manufacturer"):
                         maker = item["manufacturer"]
                         fields["manufacturer"] = ref(self.ensure(f"manufacturer {maker}", "dcim/manufacturers", {"slug": slugify(maker)},
                                                                  {"name": maker, "slug": slugify(maker)}))
-                    self.ensure(f"{label} {item['name']}", "dcim/inventory-items", {"device_id": ref(device), "name": item["name"]}, fields)
+                    if filled:
+                        self.part(label, device, fields, role)
+                    else:
+                        self.ensure(f"{label} {item['name']}", "dcim/inventory-items", {"device_id": ref(device), "name": item["name"]}, fields)
             elif entry.get("facts"):
                 r.review.append(f"{label}: no hardware facts read yet; run `make netbox-discover-hardware`")
         for device_name, port_name in sorted(on_radio):
@@ -898,12 +941,25 @@ def cmd_reconcile(seed, apply, output=None):
     overlay = json.loads(OVERLAY.read_text()) if OVERLAY.exists() else None
     r = reconcile(seed, load_iac(seed), snapshots, NetBox(NETBOX_URL, token), apply, load_facts(seed), overlay)
     report(r, notes, apply)
+    conflicts = [redact_text(conflict.line()) for conflict in r.plan.conflicts]
+    for line in conflicts:
+        print(f"conflict: {line}")
+    if apply:  # the timer's run: its operations are written, the conflicts wait for a person in the report
+        stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        write_private(CONFLICTS, "".join(f"{line}\n" for line in [f"# netbox-sync {stamp}: {len(conflicts)} conflict(s), left as NetBox holds them", *conflicts]))
+        if conflicts:
+            print(f"\n{len(conflicts)} conflict(s) left as NetBox holds them, for a person's decision: {shown(CONFLICTS)}")
+        return
+    if conflicts:
+        die(f"the plan holds {len(conflicts)} conflict(s) that need a person's decision (NetBox holds something else than was "
+            "observed): nothing saved; correct NetBox or the observation, then plan again")
     if output is not None:
         write_private(output, r.plan.to_json())
         print(f"\nplan saved: {shown(output)}\ndigest: {r.plan.digest()}")
 
 
 def cmd_plan(seed, args):
+    """Refused, nothing saved, when the plan holds a conflict (cmd_reconcile)."""
     cmd_reconcile(seed, False, Path(options(args, ("--output",)).get("--output") or PLAN_FILE))
 
 
