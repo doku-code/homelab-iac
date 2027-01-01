@@ -3,7 +3,7 @@
 verify; and the reverse.
 
 Usage (through the Make targets, which wrap it in `doku-secrets run ... -- ...`):
-  disposable-vm.py up   --owner WHO [--size small|medium] [--machine standard|live-discovery|installer|single-stick] [--ttl 24h] [--keep-on-failure]
+  disposable-vm.py up   --owner WHO [--size small|medium] [--machine standard|live-discovery|installer|single-stick|storage-protection] [--ttl 24h] [--keep-on-failure]
   disposable-vm.py down --name lab-disp-0N [--owner WHO]
   disposable-vm.py list
 
@@ -58,7 +58,9 @@ SIZES = {"small": {"cores": 1, "memory_mib": 1024, "disk_gb": 8}, "medium": {"co
 # size's). live-discovery (#1107 step 3): UEFI, an 8 GB disk the run prepares as an old Proxmox VE disk, a 1 GB stick;
 # installer (#1107 step 3): UEFI, 4 GiB, a 32 GB installation target and a 4 GB disk that must survive; single-stick
 # (#1236): the installer's disks with 8 GiB, for the installer image held in memory (the run attaches its stick image
-# as a USB disk itself). All three scripts/proxmox-install-validate.py.
+# as a USB disk itself); storage-protection (#1236 increment 2, comment 5317): the single stick's machine with two 32 GB
+# targets (a ZFS mirror) and two 4 GB disks that must survive (the run attaches its NVMe disks by `args` itself). All
+# four scripts/proxmox-install-validate.py.
 MACHINES = {
     "standard": {"bios": "seabios", "efi_disks": 0, "disks": {"scsi0": None}, "memory_mib": None, "sizes": ("small", "medium")},
     "live-discovery": {"bios": "ovmf", "efi_disks": 1, "disks": {"scsi0": None, "scsi1": 8, "scsi2": 1}, "memory_mib": None,
@@ -67,6 +69,8 @@ MACHINES = {
                   "sizes": ("medium",)},
     "single-stick": {"bios": "ovmf", "efi_disks": 1, "disks": {"scsi0": None, "scsi1": 32, "scsi2": 4}, "memory_mib": 8192,
                      "sizes": ("medium",)},
+    "storage-protection": {"bios": "ovmf", "efi_disks": 1, "disks": {"scsi0": None, "scsi1": 32, "scsi2": 32, "scsi3": 4, "scsi4": 4},
+                           "memory_mib": 8192, "sizes": ("medium",)},
 }
 VM_DATASTORE = "local-lvm"
 
