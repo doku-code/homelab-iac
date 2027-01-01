@@ -1178,7 +1178,8 @@ def package():
                             r"v([0-9.]+)/doku_netbox-\1-py3-none-any\.whl \\\n\s+--hash=sha256:[0-9a-f]{64}$", text, re.M)
     assert version == "0.5.0" and importlib.metadata.version("doku-netbox") == version
     options = [line.split()[0] for line in text.splitlines() if line.startswith("--")]
-    assert options == ["--index-url"] and "doku-netbox" not in (ROOT / "requirements-controller.txt").read_text(), "no second source"
+    # The registry's index only while a registry pin needs it (tests/doku-packages.py); nothing else.
+    assert options in ([], ["--index-url"]) and "doku-netbox" not in (ROOT / "requirements-controller.txt").read_text(), "no second source"
     assert (sync.compute_plan.__module__, sync.apply_plan.__module__, sync.allocation_check.__module__, sync.NetBox.__module__, sync.discover.__code__.co_names) \
         == ("doku_netbox.plan", "doku_netbox.apply", "doku_netbox.allocation", "doku_netbox.client", ("observe",))
     source = (ROOT / "scripts/netbox-sync.py").read_text()

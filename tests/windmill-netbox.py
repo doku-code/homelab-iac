@@ -198,12 +198,14 @@ def pinned_requirement():
     """The doku-netbox entry of requirements-doku.txt, after the index line when it is a registry pin (`==`); a release
     file (`doku-netbox @ <url>`) needs no index."""
     lines = (ROOT / "requirements-doku.txt").read_text().splitlines()
-    (index,) = [line for line in lines if line.startswith("--index-url ")]
     start = next(i for i, line in enumerate(lines) if line.startswith(("doku-netbox==", "doku-netbox @ ")))
     entry = [lines[start]]
     while entry[-1].endswith("\\"):
         entry.append(lines[start + len(entry)])
-    return "\n".join([index, *entry] if lines[start].startswith("doku-netbox==") else entry) + "\n"
+    if lines[start].startswith("doku-netbox=="):
+        (index,) = [line for line in lines if line.startswith("--index-url ")]
+        entry = [index, *entry]
+    return "\n".join(entry) + "\n"
 
 
 def pins():
