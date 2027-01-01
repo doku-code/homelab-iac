@@ -14,7 +14,7 @@ import ipaddress
 import json
 import re
 
-from . import Refused, contracts, deployment_input, observation
+from . import Refused, answer, contracts, deployment_input, observation
 
 NEGATIVE_MARK = ("# NEGATIVE VALIDATION ANSWER, case {case}: made by doku_proxmox_bootstrap.validation from a validated "
                  "answer to prove a refusal. Never for a real machine.")
@@ -421,6 +421,23 @@ def installed_of(text):
 
 
 # ── The step 1 review's assumptions (comment 4670) ───────────────────────────────────────────────────────────────
+
+# The two-disk ZFS mirror of the storage-protection runs (#1236 increment 2): in the validation run's settings only,
+# never among the site's deployment profiles, until a machine's plan confirms a layout (the lead, comment 5322). The
+# site's `validation` profile with the mirror's storage.
+MIRROR_PROFILE = "validation-mirror-zfs"
+
+
+def validation_profiles(settings):
+    """The site's deployment profiles plus the validation mirror (checked as any profile): what the run plans with."""
+    base = settings["deployment_profiles"]["validation"]
+    mirror = {**{k: v for k, v in base.items() if k not in ("lvm", "zfs", "description")},
+              "description": "the storage-protection runs' two-disk ZFS mirror (#1236); validation only",
+              "disks": 2, "filesystem": "zfs", "zfs": {"raid": "raid1"}}
+    if MIRROR_PROFILE in settings["deployment_profiles"]:
+        raise Refused(f"{MIRROR_PROFILE}: a validation profile, never one of the site's deployment profiles")
+    return answer.check_profiles({**settings["deployment_profiles"], MIRROR_PROFILE: mirror})
+
 
 ASSUMPTIONS = [
     {"id": 1, "text": "a disk filter with no match stops before any write, the machine stays on the error",

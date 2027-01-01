@@ -332,8 +332,14 @@ No VM run installs ZFS yet (the post-installation read expects an LVM volume gro
 prerequisite of the first P340 installation (phase B).
 
 Each installs on one disk of at least 32 GB and powers off when done: the stick would otherwise boot the automatic
-installer again. A mirror needs two exact identities, which one answer file cannot name (one value per filter key, no
-alternation; `disk-list` names devices): it waits for the gate of step 3.
+installer again. The package also installs one multi-disk shape, a two-disk ZFS mirror (`disks: 2`, `zfs.raid: raid1`;
+#1236): an answer file holds one value per filter key, so the first target is named by its first identity key
+(`ID_SERIAL`) and the second by the next key it has that the first does not use (`ID_SERIAL_SHORT`, else `ID_WWN`),
+with `filter-match = "any"`; the input is refused unless each filter matches exactly one disk of the input, and when the
+second target has no such key. That the installer then takes exactly these two disks is an assumption until a
+validation run shows it, and the plan says so. The mirror is a validation profile only (`validation-mirror-zfs`, made by
+`validation.validation_profiles`), not one of the site's, until a machine's plan confirms a layout (the lead, #1236
+comment 5322).
 
 **`member` joins nothing.** A member profile installs the same standalone system as a standalone one: joining the
 cluster stays a separate, approved operation. The answer file and the first-boot script contain no cluster command
