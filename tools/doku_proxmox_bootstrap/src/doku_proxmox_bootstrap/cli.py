@@ -61,6 +61,7 @@ import sys
 from pathlib import Path
 
 from . import Refused, answer, collector, deployment_input, envelope, hardware, iso, observation, plan, stick, validation
+from . import identity as machine
 
 FIRST_BOOT = Path(__file__).resolve().parent / "first-boot.sh"
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -145,6 +146,14 @@ def private_dir(path):
     return path
 
 
+def identified(seen):
+    """How the observation identifies the machine (identity.py), or why it cannot: words, no value."""
+    try:
+        return machine.describe(observation.identity(seen))
+    except Refused as refusal:
+        return f"NOTHING: {refusal}"
+
+
 def summary(seen):
     """What a person reads to choose the target and approve signatures: identities, sizes, signatures, cards."""
     # Every value below came from the observed machine: each is cleaned before it is formatted (observation.printable),
@@ -155,6 +164,7 @@ def summary(seen):
              f"({observation.digest(seen)[:16]}…): {p(system['manufacturer'] or '?')} {p(system['product'] or '?')}",
              f"  system serial {'read' if system['serial'] else 'NOT READ'}, UUID {'read' if system['uuid'] else 'NOT READ'};"
              f" boot {p(seen['boot']['mode'])}, secure boot {p(seen['boot']['secure_boot'])}",
+             f"  identified by {identified(seen)}",
              "disks (every one goes into the deployment input, as target or excluded):"]
     for d in seen["storage"]:
         identity = next((f"{k}={p(d['udev'][k])}" for k in observation.FILTER_KEYS if k in d["udev"]), "NO IDENTITY")

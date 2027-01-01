@@ -31,8 +31,11 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from .. import Refused, answer, deployment_input, envelope, observation, plan
+from .. import identity as machine
 
 OFFLINE, CONNECTED = "OFFLINE", "CONNECTED"
+# The finding of an observed machine that is not the input's (identity.py); the identity screen looks for it.
+IDENTITY_DIFFERS = "the machine's identity (system serial or UUID, or its cards and component serials) is not the input's"
 BLOCKING, WARNING = "blocking", "warning"
 # The fields a request for the controller may name (the lead's comment 5166): everything the approved intent or IPAM
 # owns, and the disks or cards outside the envelope.
@@ -119,14 +122,29 @@ def hardware_findings(context, seen):
     return found
 
 
+def identity_agrees(seen, identity):
+    """Whether the observed machine's identity is the input's, by the one rule (identity.py)."""
+    try:
+        return observation.identity(seen) == identity
+    except Refused:
+        return False
+
+
+def bound_words(identity):
+    """What the plan binds the machine by, in the screens' words."""
+    return "serial and UUID" if machine.form(identity) == "system" else "its wired cards and component serials"
+
+
 def agreement(document, seen, context):
     """Why the observation does not show the machine and disks the input describes (empty: it does). The stick's own
     disk is compared by identity and size only: writing the stick again may change its file systems' fingerprints
     (#1235 review 1, finding 6)."""
     reasons, stick = [], stick_disk(context, seen)
     try:
-        if observation.identity(seen) != document["target"]["identity"]:
-            reasons.append("the system serial or UUID is not the input's: another machine")
+        observation.identity(seen)  # its refusal, when there is one, is the reason
+        if not identity_agrees(seen, document["target"]["identity"]):
+            reasons.append(IDENTITY_DIFFERS + (": another machine" if machine.form(document["target"]["identity"]) == "system"
+                                               else ": another machine, or a card or memory module changed: observe it again"))
     except Refused as refusal:
         reasons.append(str(refusal))
     listed = set()
