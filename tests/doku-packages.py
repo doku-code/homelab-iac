@@ -40,8 +40,11 @@ def logical_lines(text):
 
 
 def unrecognised(text):
-    """The lines that are no recognised pin (see LINES)."""
-    return [line for line in logical_lines(text) if not any(shape.fullmatch(line) for shape in LINES)]
+    """The lines that are no recognised pin (see LINES), and every comment line that ends in a backslash: pip drops a
+    comment before it joins continuations, so the line after it would be read as a requirement of its own while
+    logical_lines joins it into the comment (#1104 review round 2, the minor)."""
+    escaped = [line.strip() for line in text.splitlines() if line.lstrip().startswith("#") and line.endswith("\\")]
+    return escaped + [line for line in logical_lines(text) if not any(shape.fullmatch(line) for shape in LINES)]
 
 
 def pins(text):
@@ -90,7 +93,11 @@ def shapes():
            "-r other.txt\n", "-c constraints.txt\n", f"--index-url={FORGEJO_INDEX}\n",
            "--index-url https://pypi.org/simple/\n", f"doku-netbox @ {url} --hash=sha256:{digest} --no-binary :all:\n",
            "doku-netbox==0.5.0\n", f"doku-netbox @ {url.replace('git.doku-lab.net', 'git.doku-lab.net.example')} "
-           f"--hash=sha256:{digest}\n", f"doku-netbox @ {url} \\\n    --hash=sha256:{digest} \\\n    -r x.txt\n"]
+           f"--hash=sha256:{digest}\n", f"doku-netbox @ {url} \\\n    --hash=sha256:{digest} \\\n    -r x.txt\n",
+           # a comment line ending in a backslash hides the next line from the join, not from pip
+           f"# note \\\nhttps://elsewhere.example/x.whl --hash=sha256:{digest}\n", "# note \\\n-r other.txt\n",
+           "   # indented note \\\n-r other.txt\n", "# a backslash, then spaces: no continuation \\  \n-r other.txt\n",
+           f"doku-netbox @ {url} --hash=sha256:{digest} # inline \\\n-r other.txt\n"]
     for text in bad:
         assert len(unrecognised(text)) == 1, text
 
