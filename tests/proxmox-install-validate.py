@@ -2359,6 +2359,7 @@ class ProtectWorld(World):
         # failure injections
         self.installer_writes, self.renames, self.collide, self.not_refused = set(), False, True, False
         self.dirty = set()  # disks whose first bytes are not zeros though no signature shows
+        self.stripe, self.hidden, self.refusal_writes, self.order_ignored = False, set(), False, False
 
     def tick(self):
         if self.stops_at is not None and self.clock() >= self.stops_at:
@@ -2462,7 +2463,8 @@ class ProtectWorld(World):
         slots = [pv.OS_SLOT, "scsi1", "scsi2", "scsi3", "scsi4"]
         names = {s: f"sd{'abcde'[i]}" for i, s in enumerate(slots)}
         if self.images and self.order:
-            first, second = ("nvme2", "nvme1") if self.order == "reversed" else ("nvme1", "nvme2")
+            reversed_ = self.order == "reversed" and not self.order_ignored
+            first, second = ("nvme2", "nvme1") if reversed_ else ("nvme1", "nvme2")
             slots += ["nvme1", "nvme2"]
             names.update({first: "nvme0n1", second: "nvme1n1"})
         return slots, names
@@ -2474,6 +2476,7 @@ class ProtectWorld(World):
         for slot in slots:
             kind = self.disks.get(slot, "ext4") if slot != pv.OS_SLOT else "os"
             kinds = ["gpt", "pmbr", "ext4"] if slot == pv.OS_SLOT else PROTECT_KINDS[kind.removesuffix("-OLD")]
+            kinds = [] if slot in self.hidden else kinds
             size = 16 * 1024 ** 3 if slot == pv.OS_SLOT else pv.PROTECT_BYTES[slot]
             if slot.startswith("nvme"):
                 short = "drive-scsi2" if slot == "nvme2" and self.order == "twin" and self.collide else f"DOKUSYN-NVME-{slot[-1]}"
@@ -2507,7 +2510,7 @@ class ProtectWorld(World):
                            else f"scsi-0QEMU_QEMU_HARDDISK_drive-{s}")
         if installed:
             lines += ["   pool: rpool", "     id: 1", "  state: ONLINE", " config:", "", "\trpool  ONLINE",
-                      "\t  mirror-0  ONLINE" if len(installed) > 1 else ""]
+                      "\t  mirror-0  ONLINE" if len(installed) > 1 and not self.stripe else ""]
             lines += [f"\t    {by_id(s)}-part3  ONLINE" for s in installed]
         for slot in slots:
             kind = self.disks.get(slot)
@@ -2566,6 +2569,8 @@ class FakeProtectTools(FakeStickTools):
     def refusal(self, args, password):
         """The check-input stage in this process, as FakeTools.stage runs it: its exit code and refusal, never raised."""
         self.world.stage_calls.append((args[0], password))
+        if self.world.refusal_writes:  # a stage that wrote something before refusing
+            (Path(args[args.index("--input") + 1]).parent / "plan.json").write_text("{}\n")
         if self.world.not_refused:
             return 0, ""
         err = io.StringIO()
@@ -2648,7 +2653,19 @@ def test_protection_package_parts():
         w.disks.update(scsi3="installed-zfs")
         three = validation.listing_of(w.listing(["scsi1", "scsi2", "scsi3"]))
         assert not validation.mirror_check(three, ("scsi1", "scsi2"))["ok"]
-    assert pv.refusal_text("noise\nrefused: deployment input refused:\n  disks[3]: one\n  disks[4]: two\nafter\n") == (
+        w.disks.update(scsi3="blank")
+        w.stripe = True
+        stripe = validation.listing_of(w.listing(["scsi1", "scsi2", "scsi3"]))
+        assert not validation.mirror_check(stripe, ("scsi1", "scsi2"))["ok"], "a pool on both targets, not a mirror"
+        # The collector's signature: seen, or not (the disk blank to it, another kind, the serial on no disk).
+        w.disks.update(scsi3="rpool")
+        seen = w.observation()
+        assert validation.signature_seen_check(seen, pv.serial_of("scsi3"), "zfs_member")["ok"]
+        assert not validation.signature_seen_check(seen, pv.serial_of("scsi3"), "lvm2_member")["ok"]
+        assert not validation.signature_seen_check(seen, "NO-SUCH", "zfs_member")["ok"]
+        w.hidden = {"scsi3"}
+        assert not validation.signature_seen_check(w.observation(), pv.serial_of("scsi3"), "zfs_member")["ok"]
+    assert pv.refusal_text("noise\nrefused: deployment input refused:\n  disks[3]: one\n  disks[4]: two\nafter\n  later\n") == (
         "refused: deployment input refused:\n  disks[3]: one\n  disks[4]: two")
     assert pv.refusal_text("no refusal\n") == ""
     assert validation.refusal_check(1, "  disks[3]: an excluded disk holds zfs_member: …", "an excluded disk holds zfs_member")["ok"]
@@ -2686,6 +2703,18 @@ def test_the_storage_protection_runs():
         assert "| rpool | validation-mirror-zfs | scsi1, scsi2 | scsi3 rpool | refused at the input stage |" in report, report
         assert "ZFS 2.3.2-1 built by DKMS in 310 s" in report
 
+    # The collector does not see the foreign pool: the case fails though the stage refuses for another reason.
+    with install_world(ProtectWorld) as w:
+        w.hidden = {"scsi3"}
+        code, result = protection(w, "refusals")
+        assert code == dv.EXIT_VERIFY and "rpool.seen.scsi3" in failed_checks(result), failed_checks(result)
+
+    # A stage that writes before it refuses: something was made after the input.
+    with install_world(ProtectWorld) as w:
+        w.refusal_writes = True
+        code, result = protection(w, "refusals")
+        assert "rpool.nothing_made" in failed_checks(result) and "made: ['plan.json']" in result["checks"]["rpool.nothing_made"]["detail"]
+
     # An input stage that does not refuse fails the case (and the run).
     with install_world(ProtectWorld) as w:
         w.not_refused = True
@@ -2717,6 +2746,8 @@ def test_the_storage_protection_runs():
             assert {f"listing-{case}-before.txt", f"listing-{case}-after.txt", f"observation-{case}.json",
                     f"console-{case}.txt", "report.md"} <= kept, kept
             assert not [k for k in kept if k.endswith((".img", ".iso", "answer.toml"))], kept
+            # What an interrupted stick build leaves is looked for in every case's directory and the release's.
+            assert w.run_object.local_directories() == [w.run_object.work / "release", w.run_object.work / f"case-{case}"]
             for path in out.rglob("*"):
                 if path.is_file():
                     assert stat.S_IMODE(path.stat().st_mode) & 0o077 == 0, path
@@ -2736,6 +2767,12 @@ def test_the_storage_protection_runs():
         assert result["tools"]["zfs"] is False, "no pool is made or listed in the nvme group"
         assert result["cases"]["nvme"]["read"]["nvme2"] == "whole" and result["cases"]["nvme"]["read"]["nvme1"] == "first 64 MiB"
         assert result["teardown"]["generated"] == "removed" and not w.images
+
+    # The other order changes nothing the kernel shows: the order case proves nothing and fails.
+    with install_world(ProtectWorld) as w:
+        w.order_ignored = True
+        code, result = protection(w, "nvme")
+        assert failed_checks(result) == ["order.names_differ"], failed_checks(result)
 
     # The keys do not collide on the VM: the ambiguous case is "not provable on this VM", with what was seen.
     with install_world(ProtectWorld) as w:
