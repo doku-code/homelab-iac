@@ -1,7 +1,7 @@
 ---
 id: GUIDE-operator-manual-proxmox-install
-title: "Install Proxmox by hand from the official stick: pve-rack and the P340"
-summary: "Printable operator procedure: the official Proxmox VE 9.3-1 stick made on a Mac, the values to type for pve-rack and pve-k3s-01 to 03, and the first SSH access."
+title: "Install Proxmox VE by hand from the official ISO"
+summary: "Printable, reusable operator procedure: the official Proxmox VE 9.3-1 ISO on a Ventoy stick or its own stick, the installer's answers, and two named SSH keys with their fingerprints checked. Real values are in a private sheet."
 type: guide
 status: current
 importance: 4
@@ -11,27 +11,30 @@ tags: [guide, proxmox, bare-metal, operator-procedure]
 related: [GUIDE-proxmox-ve-automated-installation, GUIDE-operator-procedure-pve-rack, GUIDE-operator-procedure-p340-amt, GUIDE-operator-media-preparation-mac]
 ---
 
-# Install Proxmox by hand from the official stick
+# Install Proxmox VE by hand from the official ISO
 
-**Ready to use.** One ordinary stick for all four machines. It holds no password and no key. Nothing is erased until you
+**Ready to use.** One ordinary stick for every machine. It holds no password and no key. Nothing is erased until you
 press **Install** on the last screen. The installer's screens come from Proxmox's own guide; they have not been seen on
-these machines yet, and no Mac command here was run on your Mac.
+our machines yet, and no Mac command here was run on a Mac.
 
 ## Values to type
 
-| Machine | Hostname (FQDN) | IP address | Gateway | DNS | Password in Phase |
-|---|---|---|---|---|---|
-| Beelink | `pve-rack.doku-lab.net` | `192.168.0.12/24` | `192.168.0.1` | `192.168.0.20` | `/hosts/pve-rack` |
-| P340 no. 1 | `pve-k3s-01.doku-lab.net` | `192.168.0.17/24` | `192.168.0.1` | `192.168.0.20` | `/hosts/pve-k3s-01` |
-| P340 no. 2 | `pve-k3s-02.doku-lab.net` | `192.168.0.18/24` | `192.168.0.1` | `192.168.0.20` | `/hosts/pve-k3s-02` |
-| P340 no. 3 | `pve-k3s-03.doku-lab.net` | `192.168.0.19/24` | `192.168.0.1` | `192.168.0.20` | `/hosts/pve-k3s-03` |
+The real values are not in this guide: they are in the operator's **private sheet**, made for each installation from the
+inventory. The examples below are synthetic.
 
-Password: open Phase (`https://phase.doku-lab.net`), app `homelab-iac`, environment `development`, the path above, key
-`PROXMOX_ROOT_PASSWORD`. 20 letters and digits, unique per machine. It is also your recovery access at the console.
+| Value | Example |
+|---|---|
+| `<FQDN>` | `host-01.example.net` |
+| `<ADDRESS>` with its prefix | `192.0.2.12/24` |
+| `<GATEWAY>`, `<DNS>` | `192.0.2.1`, `192.0.2.53` |
+| `<PASSWORD PATH>` in the secret store, key `PROXMOX_ROOT_PASSWORD` | `/hosts/host-01` |
+| Two public SSH keys, yours and the automation's, and their fingerprints | `ssh-ed25519 AAAA... operator`, `SHA256:...` |
 
-## 1. Make the stick (Mac, once)
+The password is unique per machine. It is also your recovery access at the console.
 
-A stick of 2 GB or more. It will be erased. Unplug external backup disks first.
+## 1. Prepare the stick (Mac, once)
+
+Download the ISO and check it:
 
 ```sh
 mkdir -p ~/doku-media && cd ~/doku-media
@@ -40,6 +43,28 @@ shasum -a 256 proxmox-ve_9.3-1.iso
 ```
 
 It must print `cc4fc97b9ac3a5712ad5b665195753571923a18e11f5c2ebb113fdc29a50bd36`. If not, delete the file and start again.
+Then take A or B.
+
+### A. An existing Ventoy stick (nothing on it is erased)
+
+**Not tested by us with 9.3-1.** Copy the file, never write an image to this stick:
+
+```sh
+cp proxmox-ve_9.3-1.iso /Volumes/Ventoy/
+shasum -a 256 /Volumes/Ventoy/proxmox-ve_9.3-1.iso      # the same checksum
+diskutil eject /Volumes/Ventoy
+```
+
+- In Ventoy's menu choose the ISO, then **Boot in normal mode**. Not **grub2 mode**: with Proxmox VE 9.0 it left a
+  Ventoy setting (`rdinit=/vtoy/vtoy`) in the installed system, which then did not start
+  ([report](https://forum.proxmox.com/posts/862604/)).
+- With Secure Boot on, Ventoy may ask once per machine to enrol its key. If you do not want that, use B.
+- The installer may list the Ventoy stick itself as a disk. Never choose it.
+- If it does not start or shows an error, use B. Nothing was erased.
+
+### B. A stick of its own (it is erased)
+
+2 GB or more. **Never use these commands on a Ventoy stick.** Unplug the Ventoy stick and external backup disks first.
 
 ```sh
 diskutil list external physical      # before inserting the stick
@@ -60,8 +85,11 @@ The second checksum must be the same. If macOS says it cannot read the disk, cho
 
 ## 2. Prepare the machine
 
-- [ ] Display, USB keyboard, power, and one network cable in the **onboard** port. No other USB storage.
-- [ ] **P340: fit only the NVMe meant for Proxmox.** The installer lists disks by name, size and model, so two identical
+- [ ] Display, USB keyboard and power. No other USB storage.
+- [ ] **A machine that was a cluster member before: keep its network cable out** until the new installer's first screen
+      shows. Its old system must never start on the cluster's network. Any other machine: one cable in the **onboard**
+      port now.
+- [ ] **Two identical NVMe (P340): fit only the NVMe meant for Proxmox.** The installer lists disks by name, size and model, so two identical
       drives could be confused. Fit the second one after the installation. Nothing needs it.
 - [ ] BIOS: virtualization on (Intel VT-x and VT-d), and start again after a power cut. P340: **F1** opens the BIOS,
       **Power > After Power Loss > Power On**. Save.
@@ -69,18 +97,16 @@ The second checksum must be the same. If macOS says it cannot read the disk, cho
 
 ## 3. Install
 
-1. Start from the stick. P340: **F12** at the logo. Beelink: watch for the key shown at power-on.
+1. Start from the stick. P340: **F12** at the logo. Other machines: watch for the key shown at power-on.
 2. **Install Proxmox VE (Graphical)**. If the screen stays black, use **Terminal UI**.
-3. Accept the licence.
-4. **Target harddisk:** the one internal disk.
-   - Beelink: the SATA SSD of about 256 GB. It holds the old `pve-infra`, emptied and out of the cluster since
-     2026-12-30. Nothing on it is needed.
-   - P340: the one NVMe fitted. If two are listed, stop, power off and remove the second.
+3. The licence screen: the new installer is running. Connect the cable to the onboard port if it is still out. Accept.
+4. **Target harddisk:** the one internal disk the private sheet names, by type, size and model.
+   - Never the stick. If two internal disks could be meant, stop, power off and remove the other one.
    - Leave **Options** alone: the default is ext4. Never choose ZFS or RAID.
 5. Country, time zone, and **the layout of the keyboard you are typing on**.
 6. The password from Phase, twice, and your e-mail address.
 7. Management interface: the onboard port, shown with a filled circle when its cable is connected. Then the values from
-   the table.
+   the private sheet. Type them: a card connected late shows no suggestion.
 8. **Summary: check the disk, ext4, the name and the address.** This is the last point where nothing is erased.
    **Install** erases that disk.
 9. It copies for several minutes and restarts by itself. Take the stick out then. If it stays in, the installer's menu
@@ -94,16 +120,28 @@ On the machine's screen, log in as `root` and run:
 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 ```
 
-On the Mac, with the machine's address. The first connection shows a fingerprint: answer `yes` only if it is the same.
-Type the password from Phase.
+On the Mac, with the machine's address and the two public keys of the private sheet. The first connection shows a
+fingerprint: answer `yes` only if it is the same. Type the password.
 
 ```sh
-ssh ubuntu@192.168.0.30 cat .ssh/authorized_keys | ssh root@192.168.0.12 'cat >> /root/.ssh/authorized_keys'
-ssh root@192.168.0.12 'hostname -f; pveversion; lsblk -d -o NAME,SIZE,MODEL'
+ssh root@<ADDRESS> 'f=/root/.ssh/authorized_keys; while read -r type key name; do
+  [ "$type" = ssh-ed25519 ] || continue
+  grep -qF "$key" "$f" 2>/dev/null || echo "$type $key $name" >> "$f"; done; ssh-keygen -lf "$f"' <<'KEYS'
+<PUBLIC KEY OF THE OPERATOR>
+<PUBLIC KEY OF THE AUTOMATION>
+KEYS
 ```
 
-That adds the two public keys the workstation trusts: yours (`doku-lab-admin`) and the automation's. The second command
-must answer without a password. The web interface is `https://<address>:8006`, user `root`, realm PAM.
+It adds only these two keys, once each, and prints the fingerprints of all keys in the file. Compare the two with the
+sheet. The machine's own `root@<name>` key may be listed too; any other key does not belong there. Then, without a
+password:
+
+```sh
+ssh root@<ADDRESS> 'hostname -f; pveversion; lsblk -d -o NAME,SIZE,MODEL; grep -l vtoy /proc/cmdline /etc/default/grub /boot/grub/grub.cfg'
+```
+
+If the last part names a file, Ventoy left its setting behind: tell the lead before the next restart. The web interface
+is `https://<ADDRESS>:8006`, user `root`, realm PAM.
 
 ## 5. Tell the lead
 
@@ -119,7 +157,7 @@ NetBox update for review. Nothing joins the cluster. AMT comes later and is not 
 - **The installer shows an error:** photograph it. `Ctrl+Alt+F2` shows the details. Nothing else is affected.
 - **No answer on the network:** log in at the console with the password from Phase. `ip a` shows the address and
   `cat /etc/network/interfaces` the port in use.
-- **The old system starts on the Beelink:** unplug the network cable, shut it down, start from the stick again.
+- **The machine's old system starts:** keep or pull the network cable out, shut it down, start from the stick again.
 
 Source: [Proxmox VE Administration Guide, "Using the Proxmox VE Installer"](https://pve.proxmox.com/pve-docs/pve-admin-guide.html)
 (read 2027-01-01); the checksum is Proxmox's published one (`https://enterprise.proxmox.com/iso/SHA256SUMS`).

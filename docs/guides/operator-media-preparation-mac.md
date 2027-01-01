@@ -15,7 +15,7 @@ related: [GUIDE-proxmox-ve-automated-installation, GUIDE-operator-procedure-p340
 
 Date: 2026-12-31. For the Beelink and the three P340 Tiny machines.
 
-**To install now, use [Install Proxmox by hand from the official stick](operator-manual-proxmox-install.md)** (2027-01-01): one ordinary stick, ready. This document is the
+**To install now, use [Install Proxmox VE by hand from the official ISO](operator-manual-proxmox-install.md)** (2027-01-01): one ordinary stick, ready. This document is the
 automated route, for later.
 
 State of this document:
