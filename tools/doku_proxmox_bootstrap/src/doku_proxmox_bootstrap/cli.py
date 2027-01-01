@@ -311,7 +311,8 @@ def command_media_stick(args, run=subprocess.run):
         raise Refused("settings.stick and settings.live: the single stick's pins are missing")
     workdir = private_dir(args.workdir)
     path, record = stick.assemble(settings, args.release, args.live_iso, None, workdir, args.name, engine_of(args), run,
-                                  FIRST_BOOT.read_bytes(), serial=args.serial_console, media=list(args.bundle or ()))
+                                  FIRST_BOOT.read_bytes(), serial=args.serial_console, media=list(args.bundle or ()),
+                                  now=plan.utcnow())  # the CLI's one clock, as every stage's
     bundles = ", ".join(record["media"]["bundles"]) or "none (the universal stick: it discovers and reports only)"
     print(f"{path}: sha256 {record['image']['sha256']}, single-media, launcher {record['media']['launcher_sums_sha256']}, "
           f"bundles {bundles}")
