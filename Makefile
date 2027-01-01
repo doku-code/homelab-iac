@@ -1275,8 +1275,12 @@ PROVISIONING_PLAN := provisioning.tfplan
 PROVISIONING_RELEASE_DIR ?= .local/proxmox-install/pxe/release
 PROVISIONING_LIVE_DIR ?= .local/proxmox-install/pxe/live
 PROVISIONING_LIVE_ISO ?= .local/proxmox-install/iso/debian-live-13.8.0-amd64-standard.iso
+# The network installation's release (#1237): make provisioning-http-release, published by provisioning-publish.
+PROVISIONING_HTTP_RELEASE_DIR ?= .local/proxmox-install/pxe/http/release
+PROVISIONING_SERVER = debian@$$($(TOFU) -chdir=$(PROVISIONING_DIR) output -json addresses | jq -r '.[]')
 
-.PHONY: provisioning-check provisioning-plan provisioning-apply provisioning-hostkeys provisioning-configure provisioning-live-release provisioning-publish provisioning-status provisioning-observations
+.PHONY: provisioning-check provisioning-plan provisioning-apply provisioning-hostkeys provisioning-configure provisioning-live-release provisioning-publish provisioning-status provisioning-observations \
+	provisioning-http-release provisioning-authorize provisioning-authorizations provisioning-revoke proxmox-install-root-password
 
 provisioning-check:
 	@set -euo pipefail; $(call TOFU_CHECK_CACHE,provisioning); d="$(DEPLOY_RUNNER_CHECK_DATA)/provisioning"; mkdir -p "$$d"; \
@@ -1326,6 +1330,7 @@ provisioning-publish:
 	@test "$(PROVISIONING_PUBLISH_APPROVED)" = yes || (echo "Approve publishing the boot files to the catalogue with PROVISIONING_PUBLISH_APPROVED=yes" >&2; exit 1)
 	@scripts/provisioning-publish.sh "$(PROVISIONING_RELEASE_DIR)"
 	@scripts/provisioning-publish.sh "$(PROVISIONING_LIVE_DIR)"
+	@if [ -e "$(PROVISIONING_HTTP_RELEASE_DIR)/release.json" ]; then scripts/provisioning-publish.sh "$(PROVISIONING_HTTP_RELEASE_DIR)"; fi
 
 # The discovery's live system out of the pinned Debian image, for the network; reads and writes .local/ only.
 provisioning-live-release:
@@ -1341,6 +1346,42 @@ provisioning-status:
 provisioning-observations:
 	@PYTHON=$(VENV)/bin/python scripts/provisioning-observations.sh \
 	  "debian@$$($(TOFU) -chdir=$(PROVISIONING_DIR) output -json addresses | jq -r '.[]')" .local/proxmox-install/observations
+
+# The network installation (#1237, brief 5611; guide docs/guides/network-provisioning.md). The release: the official
+# installer in fetch mode http, pinned to the VM's certificate (read over SSH), no secret; published by
+# provisioning-publish. PROXMOX_ISO_DOWNLOAD=yes fetches the official ISO when missing.
+provisioning-http-release:
+	$(VENV)/bin/python scripts/provisioning-network.py release --server "$(PROVISIONING_SERVER)"$(if $(filter yes,$(PROXMOX_ISO_DOWNLOAD)), --download)
+
+# Opens one authorization on the VM: the plan the operator authorized (PROXMOX_PLAN_DIGEST, behind the ISO's gate), the
+# device's observation (PROVISIONING_OBSERVATION, default its observation.json; at most 24 hours old, agreeing with the
+# input), valid PROVISIONING_VALID_MINUTES (default 60). The menu then offers "Install Proxmox VE as authorized" to that
+# machine; its answer is released once. The root password comes from the input's Phase reference (to check the plan):
+#   scripts/secrets.py run <the input's secret path> -- make provisioning-authorize PROVISIONING_AUTHORIZE_APPROVED=yes PROXMOX_DEVICE=<device> PROXMOX_PLAN_DIGEST=<digest>
+provisioning-authorize:
+	@test "$(PROVISIONING_AUTHORIZE_APPROVED)" = yes || (echo "An authorization lets the machine erase its planned disk from the network menu: approve with PROVISIONING_AUTHORIZE_APPROVED=yes after the operator authorized the plan" >&2; exit 1)
+	@test -n "$(PROXMOX_DEVICE)" || { echo "Set PROXMOX_DEVICE=<the NetBox device name>" >&2; exit 1; }
+	@test -n "$(PROXMOX_PLAN_DIGEST)" || { echo "Set PROXMOX_PLAN_DIGEST=<the plan digest the operator authorized>" >&2; exit 1; }
+	$(VENV)/bin/python scripts/provisioning-network.py authorize --server "$(PROVISIONING_SERVER)" --device "$(PROXMOX_DEVICE)" --authorized-digest "$(PROXMOX_PLAN_DIGEST)" --valid-minutes "$(or $(PROVISIONING_VALID_MINUTES),60)"$(if $(PROVISIONING_OBSERVATION), --observation "$(PROVISIONING_OBSERVATION)")
+
+# Read-only: the authorizations on the VM and their state (open, expired, used, closed, revoked).
+provisioning-authorizations:
+	$(VENV)/bin/python scripts/provisioning-network.py authorizations --server "$(PROVISIONING_SERVER)"
+
+provisioning-revoke:
+	@test -n "$(PROVISIONING_AUTHORIZATION)" || { echo "Set PROVISIONING_AUTHORIZATION=<the authorization id>" >&2; exit 1; }
+	$(VENV)/bin/python scripts/provisioning-network.py revoke --server "$(PROVISIONING_SERVER)" --authorization "$(PROVISIONING_AUTHORIZATION)"
+
+# After a network installation, only once the operator saw it finish on that machine's own screen: SSH to the new host,
+# pinned to the host keys of the installer's notice, sets its root password from the input's Phase reference (the answer
+# carried a throw-away one). If the real machine was refused its answer, revoke instead: a notice can come from whoever
+# took the answer on the LAN.
+#   scripts/secrets.py run <the input's secret path> -- make proxmox-install-root-password PROXMOX_ROOT_PASSWORD_APPROVED=yes PROXMOX_DEVICE=<device> PROVISIONING_AUTHORIZATION=<id>
+proxmox-install-root-password:
+	@test "$(PROXMOX_ROOT_PASSWORD_APPROVED)" = yes || (echo "Setting a new host's root password needs PROXMOX_ROOT_PASSWORD_APPROVED=yes, the operator's statement that this machine's own screen showed the installation finishing (if the real machine was refused its answer: make provisioning-revoke, never this target)" >&2; exit 1)
+	@test -n "$(PROXMOX_DEVICE)" || { echo "Set PROXMOX_DEVICE=<the NetBox device name>" >&2; exit 1; }
+	@test -n "$(PROVISIONING_AUTHORIZATION)" || { echo "Set PROVISIONING_AUTHORIZATION=<the authorization id>" >&2; exit 1; }
+	ANSIBLE_HOST_KEY_CHECKING=True $(VENV)/bin/python scripts/provisioning-network.py root-password --server "$(PROVISIONING_SERVER)" --device "$(PROXMOX_DEVICE)" --authorization "$(PROVISIONING_AUTHORIZATION)"
 
 # Approval of a runner plan happens here, over SSH, never in a Forgejo job (whose logs are public and whose
 # code any branch can change). Review shows the saved plan from the runner itself; approve writes the

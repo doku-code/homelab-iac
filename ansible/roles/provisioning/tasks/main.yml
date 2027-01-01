@@ -74,14 +74,6 @@
     group: root
     mode: "0644"
 
-- name: Write the boot menu
-  ansible.builtin.template:
-    src: boot.ipxe.j2
-    dest: "{{ provisioning_www_root }}/boot.ipxe"
-    owner: root
-    group: root
-    mode: "0644"
-
 - name: Configure the TFTP server
   ansible.builtin.template:
     src: tftpd-hpa.j2
@@ -90,6 +82,57 @@
     group: root
     mode: "0644"
   notify: Restart the TFTP server
+
+# The network installation's certificate (#1237): made here, the key never leaves this VM; the installer pins its
+# fingerprint, which the workstation reads over SSH for the release and each answer.
+- name: Create the answer service's TLS directory
+  ansible.builtin.file:
+    path: "{{ provisioning_answer_tls }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Make the answer service's key and certificate
+  ansible.builtin.command:
+    cmd: >-
+      /usr/bin/openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650
+      -subj "/CN={{ provisioning_address }}" -addext "subjectAltName=IP:{{ provisioning_address }}"
+      -keyout {{ provisioning_answer_tls }}/key.pem -out {{ provisioning_answer_tls }}/cert.pem
+    creates: "{{ provisioning_answer_tls }}/key.pem"
+  notify: Reload nginx
+
+- name: Keep the key to root
+  ansible.builtin.file:
+    path: "{{ provisioning_answer_tls }}/key.pem"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Read the certificate's fingerprint
+  ansible.builtin.command: /usr/bin/openssl x509 -in {{ provisioning_answer_tls }}/cert.pem -noout -fingerprint -sha256
+  register: provisioning_answer_certificate
+  changed_when: false
+
+- name: Keep the fingerprint where the workstation reads it
+  ansible.builtin.copy:
+    content: "{{ provisioning_answer_certificate.stdout.split('=', 1)[1] | trim }}\n"
+    dest: "{{ provisioning_answer_tls }}/fingerprint"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Name the network release the menu boots
+  ansible.builtin.set_fact:
+    provisioning_answer_fingerprint: "{{ provisioning_answer_certificate.stdout.split('=', 1)[1] | trim }}"
+
+- name: Write the boot menu with the network installation's entry
+  ansible.builtin.template:
+    src: boot.ipxe.j2
+    dest: "{{ provisioning_www_root }}/boot.ipxe"
+    owner: root
+    group: root
+    mode: "0644"
 
 - name: Configure nginx
   ansible.builtin.template:
@@ -178,10 +221,36 @@
     mode: "0644"
   notify: Restart the observation receiver
 
+- name: Install the answer service
+  ansible.builtin.copy:
+    src: provisioning-answer.py
+    dest: /usr/local/lib/provisioning-answer.py
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the answer service
+
+- name: Write the answer service's unit
+  ansible.builtin.template:
+    src: provisioning-answer.service.j2
+    dest: /etc/systemd/system/provisioning-answer.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the answer service
+
+- name: Install the answer service's admin command
+  ansible.builtin.copy:
+    src: provisioning-authorization
+    dest: /usr/local/sbin/provisioning-authorization
+    owner: root
+    group: root
+    mode: "0750"
+
 - name: Enable the services
   ansible.builtin.systemd_service:
     name: "{{ item }}"
     enabled: true
     state: started
     daemon_reload: true
-  loop: [provisioning-catalog, provisioning-receiver, tftpd-hpa, nginx]
+  loop: [provisioning-catalog, provisioning-receiver, provisioning-answer, tftpd-hpa, nginx]

@@ -14,6 +14,13 @@ if [ "$(jq -r 'has("live")' "$dir/release.json")" = true ]; then
 else
   kind=proxmox-ve files=(vmlinuz initrd.img pve.iso)
   release="$(jq -r '.source_iso.release // empty' "$dir/release.json")"
+  # The network installation's release (#1237): fetch mode http, under the first 16 hex digits of the certificate pin
+  # it carries, so that another certificate never serves an installer pinned to the old one. It holds no token.
+  if [ "$(jq -r '.fetch.mode // empty' "$dir/release.json")" = http ]; then
+    pin="$(jq -r '.fetch.cert_fingerprint // empty' "$dir/release.json" | tr -d ':' | tr 'A-F' 'a-f')"
+    [[ "$pin" =~ ^[0-9a-f]{64}$ ]] || { echo "release.json names no certificate pin" >&2; exit 2; }
+    kind="proxmox-ve-http/${pin:0:16}"
+  fi
 fi
 [[ "$release" =~ ^[0-9]+(\.[0-9]+)*(-[0-9]+)?$ ]] || { echo "release.json names no release: '$release'" >&2; exit 2; }
 (cd "$dir" && sha256sum --quiet -c SHA256SUMS)

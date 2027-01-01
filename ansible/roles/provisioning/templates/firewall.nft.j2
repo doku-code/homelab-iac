@@ -1,6 +1,6 @@
 #!/usr/sbin/nft -f
 # Managed by Ansible (role provisioning). Everything out; in, from the LAN only: SSH, the boot menu and images over
-# HTTP, TFTP and its data ports. No DHCP port: this host never answers DHCP.
+# HTTP, the network installation's answer over HTTPS, TFTP and its data ports. No DHCP port: this host never answers DHCP.
 flush ruleset
 
 table inet filter {
@@ -10,7 +10,7 @@ table inet filter {
     ct state established,related accept
     ct state invalid drop
     meta l4proto { icmp, ipv6-icmp } accept
-    ip saddr {{ provisioning_lan }} tcp dport { 22, 80 } accept
+    ip saddr {{ provisioning_lan }} tcp dport { 22, 80, 443 } accept
     ip saddr {{ provisioning_lan }} udp dport { 69, {{ provisioning_tftp_ports | replace(':', '-') }} } accept
   }
   chain forward {

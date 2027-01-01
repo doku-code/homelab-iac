@@ -207,16 +207,17 @@ HAND_BACK = ("trap 'chown -R \"$HOST_IDS\" /work 2>/dev/null || true' EXIT && tr
              "&& trap 'exit 130' INT")
 
 
-def release_script(assistant, source, stem, staging=STAGING):
+def release_script(assistant, source, stem, staging=STAGING, fetch=None):
     """Once per release: the partition-mode, PXE-ready files of the pinned ISO, read back (READBACK, by the container's
     xorriso: the mode file, the first-boot script, the disk info; whether /answer.toml is there); the two Proxmox
     loaders taken from the official ISO itself (efi.img's shim, the disk GRUB); their checksums."""
     extract = " ".join(f"-extract {inside} /work/readback/{name}" for inside, name in READBACK.items())
     steps = [HAND_BACK] + assistant_setup(assistant, ("ca-certificates", "curl", "xorriso", "mtools")) + [
         "mkdir -p /work/release/loaders /work/readback",
-        f"proxmox-auto-install-assistant prepare-iso {source} --fetch-from partition --on-first-boot /work/first-boot.sh "
-        f"--pxe --output /work/release --tmp {staging}",
-        f"mv /work/release/{stem}-auto-from-partition.iso /work/release/pve.iso",
+        f"proxmox-auto-install-assistant prepare-iso {source} --fetch-from {mode_of(fetch)} "
+        + (f"--url {fetch['url']} --cert-fingerprint {fetch['cert_fingerprint']} " if fetch else "")
+        + f"--on-first-boot /work/first-boot.sh --pxe --output /work/release --tmp {staging}",
+        f"mv /work/release/{stem}-auto-from-{mode_of(fetch)}.iso /work/release/pve.iso",
         f"{TOLERANT} {extract} 2> /work/readback/xorriso.log",
         f"if {TOLERANT} -extract /answer.toml /work/readback/answer.toml 2>/dev/null; then echo present; else echo absent; fi "
         "> /work/readback/answer",
@@ -228,6 +229,23 @@ def release_script(assistant, source, stem, staging=STAGING):
         "cd /work/release && sha256sum " + " ".join(RELEASE_FILES) + " > SHA256SUMS",
     ]
     return " && ".join(steps)
+
+
+def mode_of(fetch):
+    return "http" if fetch else "partition"
+
+
+HTTP_URL = re.compile(r"https://[0-9]{1,3}(\.[0-9]{1,3}){3}/answer")
+HTTP_FINGERPRINT = re.compile(r"([0-9A-F]{2}:){31}[0-9A-F]{2}")
+
+
+def checked_fetch(fetch):
+    """The network installation's fetch settings (#1237): the answer service's address and certificate pin, nothing
+    else (no token: nothing secret in a release)."""
+    if fetch is not None and (set(fetch) != {"url", "cert_fingerprint"} or not HTTP_URL.fullmatch(fetch["url"] or "")
+                              or not HTTP_FINGERPRINT.fullmatch(fetch["cert_fingerprint"] or "")):
+        raise Refused("the network release needs https://<VM address>/answer and its certificate's SHA-256 pin")
+    return fetch
 
 
 def disk_info(text):
@@ -242,7 +260,7 @@ def disk_info(text):
     return found
 
 
-def check_readback(readback, settings, first_boot):
+def check_readback(readback, settings, first_boot, fetch=None):
     """The prepared pve.iso proves itself (READBACK): fetch mode partition with the default label and no HTTP
     setting, the pinned product and release, the planned first-boot script by digest, no answer file; xorriso's log
     holds no SORRY but the known one (anything worse already fails the read)."""
@@ -262,9 +280,11 @@ def check_readback(readback, settings, first_boot):
         mode = tomllib.loads(mode_text)
     except tomllib.TOMLDecodeError:
         raise Refused("auto-installer-mode.toml of the prepared ISO is not TOML: no release is kept") from None
-    if mode.get("mode") != "partition" or mode.get("partition_label", ANSWER_LABEL) != ANSWER_LABEL \
-            or set(mode) - {"mode", "partition_label", "http"} or mode.get("http", {}) != {}:
-        raise Refused("the prepared ISO's mode is not fetch mode partition with the default label: no release is kept")
+    want_http = {"url": fetch["url"], "cert_fingerprint": fetch["cert_fingerprint"]} if fetch else {}
+    if mode.get("mode") != mode_of(fetch) or mode.get("partition_label", ANSWER_LABEL) != ANSWER_LABEL \
+            or set(mode) - {"mode", "partition_label", "http"} or mode.get("http", {}) != want_http:
+        raise Refused(f"the prepared ISO's mode is not fetch mode {mode_of(fetch)} with the planned settings (and no "
+                      "token): no release is kept")
     release = f"{info.get('RELEASE')}-{info.get('ISORELEASE')}"
     if info.get("PRODUCT") != "pve" or not info.get("PRODUCTLONG", "").startswith("Proxmox VE") or release != settings["iso"]["release"]:
         raise Refused(f"the prepared ISO is not Proxmox VE {settings['iso']['release']} (its disk info): no release is kept")
@@ -364,7 +384,7 @@ def run_container(engine, run, box, mounts, image, script, env):
     return run(argv + [image, "sh", "-c", script], env=env)
 
 
-def build_release(settings, workdir, source_iso, first_boot, engine, run, env=None, now=None):
+def build_release(settings, workdir, source_iso, first_boot, engine, run, env=None, now=None, fetch=None):
     """The release directory (workdir/release) and its manifest. The official ISO checked first; the files read
     back (fetch mode partition, the default label) and checked against SHA256SUMS before they replace an older one."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
@@ -375,13 +395,14 @@ def build_release(settings, workdir, source_iso, first_boot, engine, run, env=No
     box = Path(tempfile.mkdtemp(prefix="run-", dir=workdir))
     try:
         write_private(box / "first-boot.sh", first_boot, 0o700)
-        script = release_script(settings["assistant"], f"/source/{source.name}", pinned_stem(settings))
+        script = release_script(settings["assistant"], f"/source/{source.name}", pinned_stem(settings),
+                                fetch=checked_fetch(fetch))
         result = run_container(engine, run, box, [(source.parent, "/source", "ro"), (box.resolve(), "/work", "rw")],
                                settings["assistant"]["image"], script, env)
         made = box / "release"
         if result.returncode != 0 or not all((made / f).is_file() for f in RELEASE_FILES):
             raise Refused("the assistant failed: no release is kept")
-        check_readback(box / "readback", settings, first_boot)
+        check_readback(box / "readback", settings, first_boot, fetch)
         files = {f: {"sha256": sha256_file(made / f), "bytes": (made / f).stat().st_size} for f in RELEASE_FILES}
         listed = {line.split(None, 1)[1].strip(): line.split()[0]
                   for line in (made / "SHA256SUMS").read_text().splitlines() if line.strip()}
@@ -392,6 +413,8 @@ def build_release(settings, workdir, source_iso, first_boot, engine, run, env=No
                   "first_boot_sha256": hashlib.sha256(first_boot).hexdigest(),
                   "assistant": f"{settings['assistant']['package_version']} {settings['assistant']['image']}",
                   "recipe": recipe_digest(settings), "files": files}
+        if fetch:
+            record["fetch"] = {"mode": "http", **fetch}
         write_private(made / "release.json", (json.dumps(record, indent=2, sort_keys=True) + "\n").encode())
         final = workdir / "release"
         shutil.rmtree(final, ignore_errors=True)
@@ -419,6 +442,8 @@ def check_release(release_dir, settings, first_boot):
     for key, value in want.items():
         if record.get(key) != value:
             raise Refused(f"{release_dir}: release.json {key} is not this site's ({record.get(key)!r}): build the release again")
+    if "fetch" in record:
+        raise Refused(f"{release_dir}: the network installation's release, not the stick's")
     for name in RELEASE_FILES:
         path = release_dir / name
         if not path.is_file() or sha256_file(path) != record["files"].get(name, {}).get("sha256"):

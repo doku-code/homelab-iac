@@ -24,3 +24,9 @@
     name: provisioning-receiver
     state: restarted
     daemon_reload: true
+
+- name: Restart the answer service
+  ansible.builtin.systemd_service:
+    name: provisioning-answer
+    state: restarted
+    daemon_reload: true

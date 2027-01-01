@@ -213,6 +213,23 @@ class TheContracts(unittest.TestCase):
             disk["udev"] = {k: v.replace("SYN-DISK-", "SYN-OTHER-") for k, v in disk["udev"].items()}
         self.assertFalse(media.maybe_named_by(other, document), "another machine shares no value")
         self.assertTrue(media.maybe_named_by(SEEN, document), "a disk serial in common: it may be this machine")
+
+    def test_a_usb_card_or_unreadable_cards(self):
+        """Review 5623: A, a USB adapter moved from an installed machine proves nothing about the new one; C, an input
+        whose cards cannot be read still names its machine by its identity."""
+        document = serialless_input()
+        other = copy.deepcopy(SEEN)
+        for disk in other["storage"]:
+            disk["udev"] = {k: v.replace("SYN-DISK-", "SYN-OTHER-") for k, v in disk["udev"].items()}
+        other["network"] = [card("enx0", CARD_A, None), card("wlp3s0", CARD_B, None, wireless=True)]
+        self.assertFalse(media.maybe_named_by(other, document), "a USB or wireless card carries no identity")
+        other["network"].append(card("enp1s0", CARD_A, "0000:01:00.0"))
+        self.assertTrue(media.maybe_named_by(other, document), "the same card on the PCI bus does")
+        for broken in (None, [{"name": "x"}], "cards"):
+            with self.subTest(broken=broken):
+                unreadable = copy.deepcopy(document)
+                unreadable["network"]["interfaces"] = broken
+                self.assertTrue(media.maybe_named_by(serialless(), unreadable))
         self.assertEqual(document["disks"][0]["udev"]["ID_SERIAL"], "SYN_NVMe_512_SYN-DISK-0001")
 
 
@@ -289,8 +306,7 @@ class TheReview(unittest.TestCase):
     def test_6_the_plan_and_approval_screens_say_what_identifies_it(self):
         from doku_proxmox_bootstrap.tui import screens
         session, _ = self.components_world()
-        if session.plan is None:
-            self.skipTest("no plan in this session: " + "; ".join(model.blocking(session)))
+        self.assertIsNotNone(session.plan, "; ".join(model.blocking(session)))  # never skipped (review 5623)
         for screen in (screens.plan_screen, screens.approve):
             shown = "\n".join(screen(session, screens.View()))
             self.assertNotIn("serial and UUID bound", shown)
