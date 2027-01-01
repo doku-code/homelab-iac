@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "src"))
 sys.path.insert(0, str(HERE))
 
-from doku_proxmox_bootstrap import Refused, answer, deployment_input, plan, validation  # noqa: E402
+from doku_proxmox_bootstrap import Refused, answer, cli, deployment_input, plan, validation  # noqa: E402
 from test_generator import FIXTURE, NOW, SETTINGS, hashed  # noqa: E402
 
 NVME, SATA = "SYN_NVMe_512_SYN-DISK-0001", "SYN_SATA_1000_SYN-DISK-0002"
@@ -86,6 +86,32 @@ class ValidationProfile(unittest.TestCase):
         self.assertNotIn(validation.NVME_PROFILE, settings["deployment_profiles"], "the settings are not changed")
         with self.assertRaises(Refused):
             validation.validation_profiles({**settings, "deployment_profiles": profiles})
+
+
+    def test_the_stages_take_two_disks_as_the_validation_mirror_only(self):
+        """Review of comment 5378, finding 7: whatever settings file a stage is given, a profile on two disks is the
+        validation mirror, made from `validation` and unchanged; so is the NVMe cases' profile."""
+        site = copy.deepcopy(SETTINGS)
+        site["deployment_profiles"]["validation"] = copy.deepcopy(SETTINGS["deployment_profiles"]["single-ext4"])
+        made = validation.protection_settings(site)
+        cli.check_settings(copy.deepcopy(made))  # the run's own settings file
+        mirror = made["deployment_profiles"][validation.MIRROR_PROFILE]
+        nvme = made["deployment_profiles"][validation.NVME_PROFILE]
+        for name, profile, words in (
+                ("site-mirror", mirror, "two disks only as the validation run's mirror"),
+                (validation.MIRROR_PROFILE, {**mirror, "cluster": "member"}, "never changed"),
+                (validation.MIRROR_PROFILE, {**mirror, "role": "proxmox cluster node"}, "never changed"),
+                (validation.NVME_PROFILE, {**nvme, "min_size_bytes": 1000}, "never changed")):
+            altered = copy.deepcopy(made)
+            altered["deployment_profiles"][name] = profile
+            with self.assertRaises(Refused) as caught:
+                cli.check_settings(altered)
+            self.assertIn(words, str(caught.exception), name)
+        without = copy.deepcopy(made)
+        del without["deployment_profiles"]["validation"]
+        with self.assertRaises(Refused) as caught:
+            cli.check_settings(without)
+        self.assertIn("made from the profile `validation`", str(caught.exception))
 
 
 class Filters(unittest.TestCase):

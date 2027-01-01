@@ -716,6 +716,20 @@ def validation_profiles(settings):
                                   NVME_PROFILE: nvme_profile(settings)})
 
 
+def check_validation_only(profiles):
+    """Whatever settings file a stage is given (review of comment 5378, finding 7): a profile on two disks is the
+    validation mirror only, and a profile of a validation-only name is exactly what that name makes from the site's
+    `validation` profile. A site profile on two disks is a decision not taken (comment 5322)."""
+    made = {MIRROR_PROFILE: mirror_profile, NVME_PROFILE: nvme_profile}
+    for name, profile in profiles.items():
+        if profile.get("disks") != 1 and name != MIRROR_PROFILE:
+            raise Refused(f"deployment_profiles.{name}: two disks only as the validation run's mirror ({MIRROR_PROFILE})")
+        if name in made and ("validation" not in profiles or profile != made[name]({"deployment_profiles": profiles})):
+            raise Refused(f"deployment_profiles.{name}: a validation profile, made from the profile `validation` and "
+                          "never changed")
+    return profiles
+
+
 def protection_settings(settings):
     """The site's settings with the storage-protection runs' profiles among their deployment profiles: the run's own
     settings file (in its work directory), never the site's. Refused as validation_profiles refuses."""

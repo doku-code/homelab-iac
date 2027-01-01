@@ -43,7 +43,7 @@ from pathlib import Path
 
 import yaml
 
-from . import Refused, answer, collector, deployment_input, envelope, hardware, iso, observation, plan, stick
+from . import Refused, answer, collector, deployment_input, envelope, hardware, iso, observation, plan, stick, validation
 
 FIRST_BOOT = Path(__file__).resolve().parent / "first-boot.sh"
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -72,6 +72,7 @@ def check_settings(settings):
         if "stick" in settings:
             stick.check_loaders(settings["stick"])
         answer.check_profiles(settings["deployment_profiles"])
+        validation.check_validation_only(settings["deployment_profiles"])
         hardware.check_profiles(settings["hardware_profiles"], settings["deployment_profiles"])
         settings["plan_validity_days"]
     except (KeyError, TypeError) as error:

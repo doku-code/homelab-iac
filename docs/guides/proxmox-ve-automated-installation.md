@@ -341,7 +341,9 @@ validation run shows it, and the plan says so. The mirror is a validation profil
 `validation.validation_profiles`), not one of the site's, until a machine's plan confirms a layout (the lead, #1236
 comment 5322). So is `validation-nvme-ext4`, the storage-protection NVMe cases' profile: `validation` with a 16 GB
 minimum, because `validation` keeps rack-utility's 32 GB and an NVMe image of that size does not fit the validation
-host's `local` (the installer itself only needs the swap to be at most half the disk).
+host's `local` (the installer itself only needs the swap to be at most half the disk). Whatever settings file a stage
+is given, it refuses a profile on two disks that is not the validation mirror, and a profile of either name that is not
+exactly what that name makes from `validation` (`validation.check_validation_only`).
 
 **`member` joins nothing.** A member profile installs the same standalone system as a standalone one: joining the
 cluster stays a separate, approved operation. The answer file and the first-boot script contain no cluster command
