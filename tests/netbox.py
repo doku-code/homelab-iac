@@ -399,17 +399,14 @@ def reconciliation():
     api.strict_devices = True  # NetBox holds the inventory's devices now: a port filter on an unknown device is refused
     again = run(False)
     assert again.operations == [], f"a second run changes nothing: {again.operations}"
-    # A retired cable naming a device NetBox does not have stops every plan and sync (the pve-infra entry after the
-    # rename to pve-rack, #1104 review finding 2): the real inventory names none.
+    # A retired cable naming a device NetBox does not have (the pve-infra entry after the rename to pve-rack, #1104 review
+    # finding 2) matches nothing since doku-netbox 0.5.1 (#1264): NetBox's HTTP 400 to the port filter of an unknown
+    # device no longer stops every plan and sync.
     gone = copy.deepcopy(seed)
     gone["retired"] = [*gone.get("retired", []), {"path": "dcim/cables", "between": [["pve-infra", "nic0"], ["switch", "7"]],
                                                   "reason": "synthetic: a device renamed since"}]
-    try:
-        run(False, inventory=gone)
-    except __import__("doku_netbox.client").client.NetBoxError as error:
-        assert error.status == 400 and "pve-infra is not one of the available choices" in str(error), error
-    else:
-        raise AssertionError("a port filter on a device NetBox does not have is refused, as by NetBox")
+    quiet = run(False, inventory=gone)
+    assert quiet.operations == [], f"nothing to retire and nothing else changes: {quiet.operations}"
     # Serial numbers and hardware addresses go to NetBox, never to the output.
     printed = "\n".join(plan.operations + applied.operations + applied.review)
     assert not any(value in printed for value in (SERIAL, HOST_MAC, GUEST_MAC, "MEM-SYNTHETIC", "DISK-SYNTHETIC"))
