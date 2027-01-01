@@ -198,5 +198,36 @@ class Results(unittest.TestCase):
                                                                        hashlib.sha256(data).hexdigest())})
 
 
+class ReadInstalledZfs(unittest.TestCase):
+    """The mirror's offline read (the single-media run's mirror group): two of the VM's target disks, never one twice,
+    refused before any command; the pool imported read-only under an alternate root, then READ_INSTALLED's report."""
+    SCRIPT = validation.READ_INSTALLED_ZFS
+    DISK = "/dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi{}"
+
+    def run_script(self, *args):
+        return subprocess.run([shutil.which("bash"), "-c", self.SCRIPT, "doku", *args], capture_output=True, text=True,
+                              timeout=30,
+                              env={"PATH": "/nonexistent"})
+
+    def test_refused_before_any_command(self):
+        for args in ((self.DISK.format(1), self.DISK.format(1)), (self.DISK.format(1), "/dev/sda"),
+                     (self.DISK.format(0), self.DISK.format(2)), (self.DISK.format(1), self.DISK.format("2;x")),
+                     (self.DISK.format(1),)):
+            done = self.run_script(*args)
+            self.assertEqual(done.returncode, 2 if len(args) == 2 else 1, (args, done.stderr))
+            if len(args) == 2:
+                self.assertTrue(done.stderr.startswith("refused"), (args, done.stderr))
+
+    def test_read_only_import_then_the_report(self):
+        self.assertEqual(subprocess.run(["bash", "-n", "-c", self.SCRIPT]).returncode, 0)
+        self.assertIn("zpool import -N -o readonly=on -R /mnt/installed", self.SCRIPT)
+        self.assertIn("zfs mount -o ro rpool/ROOT/pve-1", self.SCRIPT)
+        self.assertNotIn("zpool import -f", self.SCRIPT)
+        self.assertTrue(self.SCRIPT.endswith(validation.READ_INSTALLED[validation.READ_INSTALLED.index(
+            "echo DOKU-INSTALLED-KEYS"):]), "the same report as the LVM read, parsed by installed_of")
+        self.assertLess(self.SCRIPT.index("refused: a pool rpool is imported already"), self.SCRIPT.index("zpool import"))
+        self.assertLess(self.SCRIPT.index("trap cleanup EXIT"), self.SCRIPT.index("zpool import"))
+
+
 if __name__ == "__main__":
     unittest.main()

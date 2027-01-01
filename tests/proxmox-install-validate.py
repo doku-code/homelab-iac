@@ -1379,7 +1379,7 @@ def test_install_host_scripts():
         "put-iso": [["903x", "install", "a" * 64, "10"], ["902", "other", "a" * 64, "10"], ["902", "install", "A" * 64, "10"],
                     ["902", "install", "a" * 64, "0"], ["902", "install", "a" * 64, "1e9"], ["120", "install", "a" * 64, "10"]],
         "free-iso": [["100"], ["902; rm -rf /"], ["902", "x"], ["902", "install; reboot"]],
-        "boot-disk": [["902", lease, "scsi2"], ["902", lease, "sata0"], ["100", lease, "scsi1"], ["902", "x", "scsi1"],
+        "boot-disk": [["902", lease, "scsi3"], ["902", lease, "sata0"], ["100", lease, "scsi1"], ["902", "x", "scsi1"],
                       ["902", "scsi1"]],
         "powerdown": [["100", lease], ["902", "x"]],
         "screen": [["100", lease], ["902", ""]],
@@ -1982,7 +1982,8 @@ def test_stick_host_scripts():
     bash = shutil.which("bash")
     lease = UP["lease"]
     assert pv.STICK_ARGS.count("{") == 1 and "{path}" in pv.STICK_ARGS, "one variable: the image's path"
-    assert [n for n, t in pv.HOST_SCRIPTS.items() if "--args" in t] == ["boot-stick", "boot-nvme"], "only these set args"
+    assert [n for n, t in pv.HOST_SCRIPTS.items() if "--args" in t] == ["boot-stick", "boot-nvme", "boot-media"], \
+        "only these set args"
     refused = {
         "put-stick": [["903x", "install", "a" * 64, "10"], ["902", "other", "a" * 64, "10"], ["902", "install", "A" * 64, "10"],
                       ["902", "install", "a" * 64, "0"], ["120", "install", "a" * 64, "10"], ["902", "../install", "a" * 64, "10"]],
@@ -3248,6 +3249,656 @@ def test_single_stick_entry_and_target():
     assert machine["memory_mib"] == 6144 and machine["disks"] == pv.dv.MACHINES[pv.INSTALL_MACHINE]["disks"]
 
 
+# ── The single-media run (#1236 increment 3) ─────────────────────────────────────────────────────────────────────
+# The VM's stick runs the package's real launcher (media.main: identify, housekeeping, the boot step, the results, the
+# discovery, the bundle) and its real console (app.handle and screens.render on the real model), in a thread whose
+# output is the serial port: frames as a terminal draws them, lines as the launcher prints them. Each stick's PROVDATA
+# is the tree stick.assemble gave the assembly (copied by the engine's stand-in), kept across its boots; GRUB's flag,
+# the answer the boot step writes and the installer's targets from it; the installed system's first boot writes its
+# report onto the stick.
+
+import curses  # noqa: E402
+import threading  # noqa: E402
+
+fake_media = load("test_media", ROOT / "tools/doku_proxmox_bootstrap/tests/test_media.py")
+media, stick_module = fake_media.media, fake_media.stick
+app, screens = fake_media.app, fake_media.screens
+STICK_SERIAL = "QEMU_QEMU_USB_HARDDRIVE_1-0000:00:1d.7-1-0:0"  # what udev names a QEMU usb-storage disk by (synthetic)
+PROTECT_KINDS["old-stick"] = ["gpt", "vfat", "vfat", "ext4", "vfat", "ext4"]
+KEYS = {b"\x1b[B": curses.KEY_DOWN, b"\x1b[A": curses.KEY_UP, b"\r": "\r"}
+REAL_SIGNAL = signal.signal
+
+
+def thread_signal(number, handler):
+    """signal.signal for the launcher's thread: Python sets handlers in the main thread only (the run's own there)."""
+    if threading.current_thread() is threading.main_thread():
+        return REAL_SIGNAL(number, handler)
+    return signal.SIG_DFL
+
+
+class PowerCut(BaseException):
+    """The VM stopped while its live system waited for a key."""
+
+
+class MediaEngines(Engines):
+    """Engines, and each single-media stick's PROVDATA as the assembly was given it (its datafs mount), copied into a
+    tree of its own (boot, answer, data) under the image's SHA-256; a mark in the image makes each image distinct."""
+
+    def __init__(self, world):
+        super().__init__()
+        self.world = world
+
+    def __call__(self, argv, **kwargs):
+        mounts = {}
+        for i, a in enumerate(argv):
+            if a == "-v":
+                host, inside, _ = argv[i + 1].rsplit(":", 2)
+                mounts[inside] = Path(host)
+        done = super().__call__(argv, **kwargs)
+        datafs = mounts.get(f"{stick_module.MEDIA_SOURCE}/datafs")
+        if datafs is not None and "truncate -s" in argv[-1]:
+            self.world.made += 1
+            image = mounts["/work"] / "stick.img"
+            with open(image, "r+b") as stream:
+                stream.seek(1024 ** 2)
+                stream.write(f"synthetic stick {self.world.made}".encode())
+            tree = self.world.base / f"stick-tree-{self.world.made}"
+            shutil.copytree(datafs, tree / "data", symlinks=True)
+            (tree / "boot" / "EFI" / "debian").mkdir(parents=True)
+            (tree / "boot" / "EFI" / "debian" / "grubenv").write_bytes(stick_module.grubenv(False))
+            (tree / "answer").mkdir()
+            self.world.trees_made[pv.artifacts.sha256_file(image)] = tree
+        return done
+
+
+class LiveHost(fake_media.FakeHost):
+    """test_media's live system on this VM: the stick sdb, the VM's disks as the collector sees them, a disk that
+    carries the stick's labels while the old stick image is on scsi4, keys from the serial port."""
+
+    def __init__(self, launcher, root):
+        super().__init__(root)
+        self.launcher, self.world = launcher, launcher.world
+        self.properties = {"ID_SERIAL": STICK_SERIAL}
+        if self.world.disks.get(pv.OLD_STICK_SLOT) == "old-stick" and not self.world.old_stick_hidden:
+            self.listing += fake_media.stick_devices("/dev/sdc", tran="sata", rm=False)
+
+    def collect(self):
+        self.collections += 1
+        return self.world.observation()
+
+    def read_links(self):
+        return {}
+
+    def pause(self, prompt):
+        self.launcher.emit(prompt + "\r\n")
+        self.launcher.key()
+
+
+class Launcher:
+    """The stick's live boots on the VM, one after another (a reboot boots the stick again; GRUB's flag then starts
+    the installer), in a thread that runs until it needs a key; the serial port's stream."""
+
+    def __init__(self, world, case):
+        self.world, self.case = world, case
+        self.cond, self.out, self.keys = threading.Condition(), bytearray(), []
+        self.state, self.killed, self.errors = "running", False, []
+        self.thread = threading.Thread(target=self.main, daemon=True)
+        self.thread.start()
+
+    def emit(self, text):
+        with self.cond:
+            self.out += text.encode()
+            self.cond.notify_all()
+
+    def key(self):
+        with self.cond:
+            self.state = "waiting"
+            self.cond.notify_all()
+            while not self.keys and not self.killed:
+                self.cond.wait()
+            if self.killed:
+                raise PowerCut
+            self.state = "running"
+            return self.keys.pop(0)
+
+    def loop(self, session, environment, on_frame=None):
+        view = screens.View()
+        while True:
+            lines = screens.render(session, view, screens.MIN_ROWS, screens.MIN_COLS)
+            self.emit("\x1b[H\x1b[2J" + "\r\n".join(lines))
+            session, view, done = app.handle(session, view, self.key(), environment)
+            if done:
+                return session
+
+    def main(self):
+        try:
+            while True:
+                tree = self.world.trees[self.case]
+                host = LiveHost(self, tree)
+                self.world.launcher_boots.append(self.case)
+                try:
+                    media.main(host=host, clock=self.world.now, loop=self.loop,
+                               say=lambda line: self.emit(line + "\r\n"), mounts=tree)
+                except fake_media.Refused as error:
+                    self.emit(f"DOKU-MEDIA refused: {error}\r\n")
+                    while True:  # the launcher leaves a shell
+                        self.key()
+                if "reboot" in host.events:
+                    if self.world.grub(self.case) == "install":
+                        self.emit(pv.STICK_FOUND + "\r\n")
+                        return
+                    continue
+                assert host.events[-1] == "poweroff", host.events
+                self.world.proxmox.status = "stopped"
+                return
+        except PowerCut:
+            pass
+        except BaseException as error:  # noqa: BLE001 the test reports it
+            self.errors.append(error)
+            self.world.thread_errors.append(f"{type(error).__name__}: {error}")
+        finally:
+            with self.cond:
+                self.state = "done"
+                self.cond.notify_all()
+
+    def read(self, timeout):
+        with self.cond:
+            while not self.out and self.state == "running":
+                if not self.cond.wait(30):
+                    raise AssertionError("the live system neither printed nor waited for 30 s")
+            if self.out:
+                data = bytes(self.out)
+                self.out.clear()
+                return data
+        self.world.clock.sleep(timeout)
+        return b""
+
+    def write(self, data):
+        with self.cond:
+            self.keys.append(KEYS.get(data, data.decode()))
+            self.state = "running"
+            self.cond.notify_all()
+
+    def kill(self):
+        with self.cond:
+            self.killed = True
+            self.cond.notify_all()
+        self.thread.join(30)
+        assert not self.thread.is_alive(), "the live system did not stop"
+
+
+class MediaWorld(ProtectWorld):
+    """ProtectWorld with the single-media sticks: each stored stick's tree, the VM's args (live or attached, which
+    stick), the launcher on the serial port, GRUB's flag, the installation from the answer the boot step wrote, the
+    installed system (its first boot's report onto the stick, SSH), the card's counters."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.made, self.trees_made, self.trees = 0, {}, {}
+        self.launcher, self.launcher_boots, self.thread_errors = None, [], []
+        self.answer_targets, self.installs, self.first_booted = [], 0, False
+        self.started = datetime.datetime.now(datetime.timezone.utc)
+        self.guest_sends = False  # the guest sends frames during its second live boot
+        # InstallWorld's installed system, its first boot after any plan of the run (the fake clock runs fast)
+        later = (self.started + datetime.timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.network_key, self.disk_key, self.done_after = HOST_KEY, HOST_KEY, [later, later]
+        self.pinned, self.ssh_calls, self.passwords, self.overrides = None, [], [], {}
+        self.private_keys = "/etc/ssh/ssh_host_ed25519_key\n/etc/ssh/ssh_host_rsa_key\n"
+        self.kept_changes_late, self.kept, self.issue = False, None, None
+        # failure injections
+        self.report_differs = False  # the report on the stick is not the one the system's files give
+        self.no_first_boot_report = False
+        self.old_stick_hidden = False  # the launcher does not see the old stick's labels
+        self.grub_keeps_flag = False  # GRUB starts the installer without clearing the flag
+        self.break_confirmation = False  # the stale control's handoff: its confirmation damaged on the stick
+
+    def now(self):
+        """Real time and the fake clock's advance: the stages stamp envelopes and plans on the real clock."""
+        return datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=self.clock())
+
+    def tick(self):
+        if self.stops_at is not None and self.clock() >= self.stops_at:
+            self.stops_at, self.proxmox.status = None, "stopped"
+            if self.boot == "install":
+                self.installs += 1
+                for slot, zfs in self.answer_targets:
+                    self.disks[slot] = "installed-zfs" if zfs else "installed-ext4"
+                    self.version[slot] += 1
+
+    def grub(self, case):
+        """The stick's GRUB at a boot: the flag set → the menu clears it and starts the installer, with the answer the
+        boot step wrote on PROXMOX-AIS; otherwise the live system."""
+        tree = self.trees[case]
+        env = tree / "boot" / "EFI" / "debian" / "grubenv"
+        if stick_module.flag_of(env.read_bytes()) != "install":
+            return "live"
+        if not self.grub_keeps_flag:
+            env.write_bytes(fake_media.grub_cleared())
+        text = (tree / "answer" / media.ANSWER_FILE).read_text()
+        values = re.findall(r'^filter\.(ID_SERIAL|ID_SERIAL_SHORT|ID_WWN) = "([^"]+)"$', text, re.M)
+        seen = self.observation()
+        slots = dict(zip((d["name_kernel"] for d in seen["storage"]), self.attached()[0] + ["stick"]))
+        self.answer_targets = [(slots[d["name_kernel"]], 'filesystem = "zfs' in text) for d in seen["storage"]
+                               if any(d["udev"].get(k) == v for k, v in values)]
+        self.boot, self.stops_at = "install", self.clock() + self.install_seconds
+        return "install"
+
+    def tree_digest(self, case):
+        digest = hashlib.sha256(self.local[f"stick-{case}"].encode())
+        for path in sorted(self.trees[case].rglob("*")):
+            digest.update(str(path.relative_to(self.trees[case])).encode())
+            if path.is_file():
+                digest.update(path.read_bytes())
+        return digest.hexdigest()
+
+    def stop_launcher(self):
+        if self.launcher is not None:
+            self.launcher.kill()
+            self.launcher = None
+
+    def observation(self):
+        seen = super().observation()
+        if self.args is not None and self.args[0] in ("live", "attached"):
+            disk = fake_live.vm_disk("sdf", STICK_SERIAL, ["gpt", "pmbr", "vfat", "vfat", "ext4", "vfat", "ext4"],
+                                     4 * 1024 ** 3)
+            disk.update(kind="usb", removable=True, model="QEMU USB HARDDRIVE",
+                        udev={"ID_SERIAL": STICK_SERIAL, "ID_MODEL": "QEMU_USB_HARDDRIVE", "ID_BUS": "usb"})
+            seen["storage"].append(disk)
+        return seen
+
+    def first_boot_report(self):
+        """What the installed system's first-boot step writes onto the stick: stick-write.pl's JSON of its files."""
+        facts = self.facts()
+        if self.report_differs:
+            facts = {**facts, "done": (self.started + datetime.timedelta(hours=7)).strftime("%Y-%m-%dT%H:%M:%SZ") + "\n"}
+        results = self.trees["media"] / "data" / "results"
+        results.mkdir(exist_ok=True)
+        (results / "lab-disp-02-20270101T000000Z.json").write_bytes(validation.first_boot_report_bytes(facts))
+
+    def facts(self):
+        answers = self.answers()
+        return {f: answers[f"cat /root/doku-install-report/{f}"] for f in validation.REPORT_FACTS}
+
+    # the host
+    def script(self, name, *args, timeout=1800, data_path=None):
+        if name not in ("put-stick", "boot-media", "free-stick", "stop", "boot-disk", "tap", "sha256-stick",
+                        "powerdown", "stick-leftovers", "unstick"):
+            return super().script(name, *args, timeout=timeout, data_path=data_path)
+        assert name in pv.HOST_SCRIPTS and (data_path is None) == (name not in pv.UPLOADS), (name, data_path)
+        args = tuple(map(str, args))
+        self.scripts.append((name, *args))
+        self.tick()
+        status = self.proxmox.status
+        if name == "put-stick":
+            vmid, case, sha, size = args
+            assert case in pv.MEDIA_CASES and pv.artifacts.sha256_file(data_path) == sha
+            self.local[f"stick-{case}"], self.trees[case] = sha, self.trees_made.pop(sha)
+            if case == "stale" and self.break_confirmation:
+                (self.trees[case] / "data" / "session" / "handoff" / "confirmation.json").write_text("{}\n")
+            return "stored\n"
+        if name == "boot-media":
+            vmid, lease, case, mode, slot = args
+            assert status == "stopped" and self.args is None and f"stick-{case}" in self.local and lease == UP["lease"]
+            assert mode == "attached" or slot in ("scsi1", "scsi2"), (mode, slot)
+            self.args, self.order, self.proxmox.status = (mode, case), slot, "running"
+            if mode == "attached":
+                if slot == pv.OS_SLOT:
+                    self.boot = "debian"
+                    self.version[pv.OS_SLOT] += 1
+                else:
+                    assert self.disks[slot].startswith("installed"), (slot, self.disks[slot])
+                    self.boot = "installed"
+                    if not self.first_booted and not self.no_first_boot_report:
+                        self.first_boot_report()
+                    self.first_booted = True
+            elif self.grub(case) != "install":
+                self.boot = "launcher"
+            return ""
+        if name == "stop":
+            assert args[1] == UP["lease"]
+            self.stop_launcher()
+            self.proxmox.status, self.stops_at, self.args = "stopped", None, None
+            return ""
+        if name == "boot-disk":
+            vmid, lease, slot = args
+            assert status == "stopped" and self.args is None and lease == UP["lease"]
+            if slot == pv.OS_SLOT:
+                self.boot = "debian"
+                self.version[pv.OS_SLOT] += 1
+            else:
+                assert self.disks[slot].startswith("installed")
+                self.boot = "installed"
+            self.proxmox.status = "running"
+            return ""
+        if name == "powerdown":
+            assert status == "running" and self.boot == "installed"
+            self.proxmox.status = "stopped"
+            return "sent\n"
+        if name == "tap":
+            assert status == "running"
+            rx = 3 if self.guest_sends and self.launcher_boots.count("media") >= 2 else 0  # frames of the second boot
+            return f"rx_packets {rx}\nrx_bytes {rx * 90}\ntx_packets 4\n"
+        if name == "sha256-stick":
+            assert status == "stopped"
+            return self.tree_digest(args[1]) + "\n"
+        if name == "free-stick":
+            cases = pv.MEDIA_CASES if len(args) == 1 else (args[1],)
+            removed = [c for c in cases if self.local.pop(f"stick-{c}", None)]
+            return "".join(f"removed {c}\n" for c in removed) + "done\n"
+        if name == "unstick":
+            self.args = None
+            return "done\n"
+        assert name == "stick-leftovers"
+        self.leftovers_read += 1
+        return (self.leftover or "none") + "\n"
+
+    def console(self, vmid):
+        assert vmid == 902 and self.proxmox.status == "running" and self.args is not None
+        world = self
+        if self.boot == "launcher":
+            if self.launcher is None:
+                self.launcher = Launcher(self, self.args[1])
+            source = self.launcher
+        else:
+            pending = [(pv.STICK_FOUND + "\r\n").encode()] if self.boot == "install" else []
+
+            class Source:
+                def read(self, timeout):
+                    if pending:
+                        return pending.pop()
+                    world.clock.sleep(timeout)
+                    return b""
+
+                def write(self, data):
+                    pass
+            source = Source()
+
+        class Stream:
+            def read(self, timeout):
+                return source.read(timeout)
+
+            def write(self, data):
+                source.write(data)
+
+            def close(self):
+                world.events.append("console closed")
+        return Stream()
+
+    # the VM's Debian system
+    def root(self, ip, script, *args, data=b"", timeout=900):
+        if script == validation.OLD_STICK:
+            (slot,) = args
+            assert self.disks[slot] == "blank"
+            self.guest_calls.append((script, args))
+            self.disks[slot], self.version[slot] = "old-stick", self.version[slot] + 1
+            return 0, "".join(f"label /dev/sde{n} {label}\n" for n, label in media.LABELS.items()) + "old stick ready\n", ""
+        if script == validation.UNCLEAN_EXT4:
+            (slot,) = args
+            assert self.disks[slot] == "blank"
+            self.guest_calls.append((script, args))
+            self.disks[slot], self.version[slot] = "ext4", self.version[slot] + 1
+            return 0, "features has_journal ext_attr needs_recovery extent 64bit\nunclean ext4 mounted\n", ""
+        if script in (validation.READ_INSTALLED, validation.READ_INSTALLED_ZFS):
+            self.guest_calls.append((script, args))
+            slots = [a.rsplit("drive-", 1)[1] for a in args]
+            zfs = script == validation.READ_INSTALLED_ZFS
+            assert all(self.disks[s] == ("installed-zfs" if zfs else "installed-ext4") for s in slots), slots
+            issue = self.issue if self.issue is not None else f"ED25519 {validation.fingerprint(self.disk_key)}\n"
+            return 0, (f"DOKU-INSTALLED-KEYS\n{self.disk_key} root@lab-disp-02\nssh-rsa AAAAB3Nza root@lab-disp-02\n"
+                       f"DOKU-INSTALLED-REPORT status\nhostname 0\nDOKU-INSTALLED-REPORT done\n{self.done_after[0]}\n"
+                       f"DOKU-INSTALLED-REPORT cluster\nstandalone\nDOKU-INSTALLED-REPORT issue\n{issue}"
+                       "DOKU-INSTALLED-END\n"), ""
+        return super().root(ip, script, *args, data=data, timeout=timeout)
+
+    # the installed system
+    def port_open(self, ip):
+        self.tick()
+        return self.proxmox.status == "running" and self.boot in ("debian", "installed")
+
+    def keyscan(self, ip):
+        return self.network_key if self.port_open(ip) and self.boot == "installed" else ""
+
+    pin = InstallWorld.pin
+    ssh = InstallWorld.ssh
+
+    def answers(self):
+        seen = json.loads((ROOT / "tools/doku_proxmox_bootstrap/tests/fixtures/hardware-observation.json").read_text())
+        mac = next(c["mac_permanent"] for c in seen["network"] if not c["wireless"])
+        facts = InstallWorld.answers(self)
+        facts = {**facts, "cat /sys/class/dmi/id/product_uuid": seen["identity"]["system"]["uuid"] + "\n",
+                 "cat /sys/class/dmi/id/product_serial": seen["identity"]["system"]["serial"] + "\n",
+                 "ip -j address": json.dumps([{"ifname": "vmbr0", "address": mac, "addr_info": [
+                     {"family": "inet", "local": "192.168.0.242", "prefixlen": 24}]}])}
+        report = {f: facts[f"cat /root/doku-install-report/{f}"] for f in validation.REPORT_FACTS}
+        facts[validation.report_facts_command()] = "".join(
+            f"{validation.REPORT_FACTS_MARK} {f} {base64.b64encode(v.encode()).decode()}\n" for f, v in report.items())
+        facts[pv.FIRST_BOOT_UNITS] = ("DOKU-UNIT proxmox-first-boot-network-online.service\n"
+                                      "Id=proxmox-first-boot-network-online.service\nActiveState=inactive\n"
+                                      "Result=success\nBefore=doku-first-boot-stick.service\n"
+                                      "before doku-first-boot-stick.service\nDOKU-STICK-STEP\nwritten\n")
+        return facts
+
+
+class FakeMediaTools(FakeProtectTools):
+    def __init__(self, world):
+        super().__init__(world)
+        self.run = MediaEngines(world)  # the controls' sticks, through Tools.media_control_stick
+
+    def stage_engine(self):
+        return MediaEngines(self.world)
+
+
+@contextlib.contextmanager
+def media_world():
+    with install_world(MediaWorld) as w, unittest.mock.patch.object(signal, "signal", thread_signal):
+        try:
+            yield w
+        finally:
+            w.stop_launcher()
+
+
+def single_media(w, group, keep=False):
+    run = pv.SingleMedia(w, w, w, FakeInstalled(w), FakeMediaTools(w), w.settings, b"# collector.py\n", w.base / "out",
+                         "fixture-owner", "24h", CONTROLLER_KEY, keep_on_failure=keep, settings_path=w.settings_path,
+                         group=group)
+    run.now = w.now
+    w.run_object = run
+    with contextlib.redirect_stderr(io.StringIO()):
+        return run.run()
+
+
+def test_the_single_media_runs():
+    """Both groups end to end on the fake VM, the launcher and its console the package's own: every one of the twelve
+    points shown by its checks, the keys an operator types, the controls refused by the boot step, one installation,
+    the report read back from the stick, nothing of the sticks left."""
+    for group in ("ext4", "mirror"):
+        with media_world() as w:
+            code, result = single_media(w, group)
+            assert not w.thread_errors, w.thread_errors
+            assert code == 0 and result["status"] == "ok", (group, result.get("error"), failed_checks(result))
+            assert all(result["points"][p]["ok"] for p in pv.POINTS), {p: v for p, v in result["points"].items()
+                                                                        if not v["ok"]}
+            assert w.installs == 1, "one installation: the controls and the result boot install nothing"
+            installed = {"ext4": {"scsi2": "installed-ext4"}, "mirror": {"scsi1": "installed-zfs", "scsi2": "installed-zfs"}}
+            assert {s: k for s, k in w.disks.items() if k.startswith("installed")} == installed[group], w.disks
+            assert w.disks["scsi3"] == "ext4" and w.disks["scsi4"] == "blank", "the unclean disk kept, the old stick wiped"
+            assert result["controls"]["stale"]["reasons"][0].startswith(pv.CONTROLS["stale"]), result["controls"]
+            assert any(r.startswith(pv.CONTROLS["expired"]) for r in result["controls"]["expired"]["reasons"])
+            # the boots of the stick's live system: the old-stick control, the two controls, the handoff, its boot step,
+            # the result boot
+            assert w.launcher_boots == ["universal", "stale", "expired", "media", "media", "media"], w.launcher_boots
+            keys = result["keys"]
+            assert keys[:5] == ["2", "3", "5", "6", "4"] and keys[-3:] == ["Enter", "h", "q"], keys
+            point_4 = keys[keys.index("4") + 1:keys.index("6", 5)]
+            assert point_4 == (["Down", "Down", "Space"] if group == "ext4" else ["Down", "Down", "Space", "k", "u"]), point_4
+            out = Path(result["artifacts"])
+            screen = {f: " ".join((out / f).read_text().split()) for f in result["screens"]}  # as one line
+            assert any("HANDED OFF: q RESTARTS INTO THE INSTALLATION" in t for t in screen.values())
+            if group == "ext4":
+                assert result["installation_result"]["status"] == "passed", result["installation_result"]
+                made = json.loads((out / "installation-result.json").read_text())
+                assert made["plan_digest"] != result["plan_digest"], "the result names the plan the console handed off"
+            else:
+                assert any("A mirror's targets are changed on the controller" in t for t in screen.values())
+            assert "stick.report_agrees" in result["checks"] and result["checks"]["media.network_silent"]["ok"]
+            assert result["teardown"]["status"] == "ok" and not any(k.startswith("stick-") for k in w.local), w.local
+            left = {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()}
+            assert not [f for f in left if f.endswith((".img", "password.crypt", "answer.toml"))], sorted(left)
+            report = (out / "report.md").read_text()
+            assert "| 12 | `expired." in report and "Status: ok" in report, report[:2000]
+
+
+def test_single_media_failures():
+    """A frame from the guest, a report on the stick that is not the system's, a first boot that wrote none, a control
+    refused for another reason than its own, a crypt the refusal left, an old stick the launcher did not see, a flag
+    GRUB did not clear: the run fails on that check and still tears down."""
+    cases = [("rx", "media.network_silent"), ("report", "media.result_recovered"),
+             ("no-report", "media.result_recovered"), ("other-reason", "stale.refused_by_the_boot_step"),
+             ("keep-crypt", "stale.crypt_removed"), ("hidden-old-stick", "kept.launcher_refused"),
+             ("flag-kept", "media.no_second_installation")]
+    real_handoff = validation.offline_handoff
+
+    def unaltered(*args, alter=None, **kwargs):  # the stale control's plan as it was confirmed
+        return real_handoff(*args, **kwargs)
+    for injection, check in cases:
+        with media_world() as w, contextlib.ExitStack() as patches:
+            w.guest_sends = injection == "rx"
+            w.report_differs = injection == "report"
+            w.no_first_boot_report = injection == "no-report"
+            w.old_stick_hidden = injection == "hidden-old-stick"
+            w.grub_keeps_flag = injection == "flag-kept"
+            if injection == "other-reason":
+                w.break_confirmation = True
+                patches.enter_context(unittest.mock.patch.object(validation, "offline_handoff", unaltered))
+            if injection == "keep-crypt":
+                patches.enter_context(unittest.mock.patch.object(media, "drop_crypt", lambda *args: None))
+            code, result = single_media(w, "ext4")
+            assert not w.thread_errors, w.thread_errors
+            assert code == dv.EXIT_VERIFY and check in failed_checks(result), (injection, code, failed_checks(result))
+            assert result["teardown"]["status"] == "ok", result["teardown"]
+            if injection in ("report", "no-report"):
+                assert "stick.report_agrees" in failed_checks(result)
+            if injection == "other-reason":
+                reasons = result["controls"]["stale"]["reasons"]
+                assert reasons and not any(r.startswith(pv.CONTROLS["stale"]) for r in reasons), reasons
+
+
+def test_media_host_scripts():
+    """The single-media host scripts (the lead's condition 4, comment 5510): the stick in its own fixed templates with
+    removable=on, live or attached, in the compared list; refusals before any Proxmox command; the card's counters and
+    the stored stick's digest read only."""
+    bash = shutil.which("bash")
+    lease = UP["lease"]
+    assert "removable=on" in pv.MEDIA_LIVE and pv.MEDIA_LIVE.endswith(",bootindex=1") and "bootindex" not in pv.MEDIA_ATTACHED
+    assert pv.MEDIA_LIVE.count("{") == 1 and pv.MEDIA_ATTACHED.count("{") == 1
+    refused = {
+        "boot-media": [["902", lease, "install", "live", "scsi1"], ["902", lease, "media", "live", "scsi0"],
+                       ["902", lease, "media", "attached", "scsi3"], ["902", lease, "media", "other", "scsi1"],
+                       ["100", lease, "media", "live", "scsi1"], ["902", "x", "media", "live", "scsi1"],
+                       ["902", lease, "media;x", "live", "scsi1"]],
+        "tap": [["100"], ["902;x"], [""]],
+        "sha256-stick": [["902", "install"], ["100", "media"], ["902", "../media"]],
+        "put-stick": [["902", "medium", "a" * 64, "10"]],
+    }
+    for name, argvs in refused.items():
+        for argv in argvs:
+            done = subprocess.run([bash, "-c", pv.HOST_SCRIPTS[name], "host", *argv], capture_output=True, text=True,
+                                  timeout=30, env={"PATH": "/nonexistent"}, input="")
+            assert done.returncode == 2 and done.stderr.startswith("refused"), (name, argv, done.returncode, done.stderr)
+
+    with tempfile.TemporaryDirectory() as base:
+        state, bin_dir = Path(base) / "state", Path(base) / "bin"
+        bin_dir.mkdir()
+        for name, text in STICK_FAKES.items():
+            (bin_dir / name).write_text(text)
+            (bin_dir / name).chmod(0o755)
+        machine = CONFIG + "scsi4: local-lvm:vm-902-disk-4,size=4G\n"
+
+        def host(script, *args, config=machine, status="stopped", local=(), text=None, marks=()):
+            shutil.rmtree(state, ignore_errors=True)
+            (state / "local").mkdir(parents=True)
+            for mark in marks:
+                (state / mark).write_text("")
+            (state / "config").write_text(config)
+            (state / "status").write_text(status + "\n")
+            (state / "log").write_text("")
+            for file, mode in local:
+                (state / "local" / file).write_bytes(b"synthetic stick")
+                (state / "local" / file).chmod(mode)
+            env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "STATE": str(state), "TMPDIR": base}
+            done = subprocess.run([bash, "-c", text or pv.HOST_SCRIPTS[script], "host", *args], capture_output=True,
+                                  timeout=60, env=env)
+            return (done.returncode, done.stdout.decode(), done.stderr.decode(), (state / "log").read_text().splitlines(),
+                    sorted(p.name for p in (state / "local").iterdir()))
+
+        image = "doku-validation-902-stick-media.img"
+        path = f"{state}/local/{image}"
+        for mode, slot, template in (("live", "scsi1", pv.MEDIA_LIVE), ("live", "scsi2", pv.MEDIA_LIVE),
+                                     ("attached", "scsi0", pv.MEDIA_ATTACHED), ("attached", "scsi2", pv.MEDIA_ATTACHED)):
+            code, out, err, log, files = host("boot-media", "902", lease, "media", mode, slot, local=((image, 0o600),))
+            assert code == 0 and log[-5:] == [f"qm set 902 --args {template.format(path=path)}", "qm config 902",
+                                              f"qm set 902 --boot order={slot}", "qm config 902", "qm start 902"], (err, log)
+            # every stop removes it: it is in the list of allowed args, compared exactly
+            code, out, err, log, files = host("stop", "902", lease, config=machine + f"args: {template.format(path=path)}\n",
+                                              status="running")
+            assert code == 0 and "qm set 902 --delete args" in log, (mode, err)
+        code, out, err, log, files = host("boot-media", "902", lease, "media", "live", "scsi1", local=((image, 0o600),),
+                                          marks=("args-mangled",))
+        assert code == 3 and "not the stick's" in err and "qm start 902" not in log, "args read back before the start"
+        other = pv.MEDIA_LIVE.format(path=path).replace("removable=on,", "")
+        code, out, err, log, files = host("stop", "902", lease, config=machine + f"args: {other}\n", status="running")
+        assert code == 2 and "qm set 902 --delete args" not in log, "without removable=on it is no template of the list"
+        for kwargs, words in (({"config": CONFIG}, "not a storage-protection machine"), ({}, "not a stored stick"),
+                              ({"local": ((image, 0o644),)}, "root's only"),
+                              ({"local": ((image, 0o600),), "config": machine + "args: -device foo\n"}, "already has args"),
+                              ({"local": ((image, 0o600),), "status": "running"}, "not stopped")):
+            code, out, err, log, files = host("boot-media", "902", lease, "media", "live", "scsi1", **kwargs)
+            assert code == 2 and words in err and not [x for x in log if x.startswith(("qm set", "qm start"))], (words, err)
+        # sha256-stick: the stored stick's digest, the VM stopped; tap: the running VM's counters, read only
+        code, out, err, log, files = host("sha256-stick", "902", "media", local=((image, 0o600),))
+        assert code == 0 and out.strip() == hashlib.sha256(b"synthetic stick").hexdigest(), (err, out)
+        code, out, err, log, files = host("sha256-stick", "902", "media", local=((image, 0o600),), status="running")
+        assert code == 2 and "not stopped" in err
+        net = Path(base) / "net" / "tap902i0" / "statistics"
+        net.mkdir(parents=True)
+        for counter, value in (("rx_packets", "0"), ("rx_bytes", "0"), ("tx_packets", "7")):
+            (net / counter).write_text(value + "\n")
+        text = pv.HOST_SCRIPTS["tap"].replace("/sys/class/net", f"{base}/net")
+        assert text != pv.HOST_SCRIPTS["tap"]
+        code, out, err, log, files = host("tap", "902", status="running", text=text)
+        assert code == 0 and out.splitlines() == ["rx_packets 0", "rx_bytes 0", "tx_packets 7"], (out, err)
+        assert not [x for x in log if x.startswith(("qm set", "qm start", "qm stop"))], log
+        (net / "rx_packets").write_text("n/a\n")
+        code, out, err, log, files = host("tap", "902", status="running", text=text)
+        assert code == 2 and "rx_packets" in err
+        code, out, err, log, files = host("tap", "902", status="stopped", text=text)
+        assert code == 2 and "not running" in err
+        # free-stick without a case: every case, the media ones too
+        sticks = [(f"doku-validation-902-stick-{c}.img", 0o600) for c in pv.STICK_CASES + pv.MEDIA_CASES]
+        code, out, err, log, files = host("free-stick", "902", local=sticks)
+        assert code == 0 and files == [] and out.splitlines()[-1] == "done", (out, files)
+
+
+def test_single_media_entry_and_target():
+    args = pv.parse(["single-media", "--owner", "x", "--group", "mirror"])
+    assert args.group == "mirror" and args.command == pv.MEDIA_MACHINE
+    with contextlib.redirect_stderr(io.StringIO()):
+        try:
+            pv.parse(["single-media", "--owner", "x", "--group", "nvme"])
+            raise AssertionError("an unknown group")
+        except SystemExit:
+            pass
+    text = (ROOT / "Makefile").read_text()
+    recipe = text[text.index("\nproxmox-install-validate-single-media:"):]
+    recipe = recipe[:recipe.index("\n\n")]
+    assert 'test "$(PROXMOX_VALIDATION_APPROVED)" = yes' in recipe and '[[ "$$DISPOSABLE_OWNER" =~ $(DISPOSABLE_OWNER_RE) ]]' in recipe
+    assert "^(ext4|mirror)$$" in recipe and set(pv.MEDIA_GROUPS) == {"ext4", "mirror"}
+    assert 'scripts/proxmox-install-validate.py single-media --group "$(PROXMOX_MEDIA_GROUP)" --owner' in recipe
+    assert "proxmox-install-validate-single-media" in text[text.index(".PHONY: proxmox-install-live-discovery"):][:300]
+    assert pv.SingleMedia.MACHINE == "storage-protection" and pv.SingleMedia.MACHINE in pv.dv.MACHINES
+
+
+
 def main():
     for test in (test_the_run, test_failures, test_teardown_after_every_failure, test_host_scripts_behave, test_entry_point,
                  test_host_scripts_refuse, test_make_target, test_the_install_run, test_install_failures,
@@ -3256,7 +3907,8 @@ def main():
                  test_stick_host_scripts, test_nvme_host_scripts, test_protection_package_parts,
                  test_blank_probe, test_metadata_beside_the_enumeration, test_zfs_for_every_kernel, test_the_storage_protection_runs, test_storage_protection_entry_and_target,
                  test_secret_lines, test_stage_detail, test_single_stick_entry_and_target,
-                 test_ppm_to_png):
+                 test_ppm_to_png, test_media_host_scripts, test_single_media_entry_and_target,
+                 test_the_single_media_runs, test_single_media_failures):
         test()
         print(f"ok {test.__name__}")
     print("proxmox-install-validate: all checks passed")

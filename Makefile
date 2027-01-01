@@ -2840,7 +2840,7 @@ pbs-config-backup:
 # ─────────────────────────────────────────────
 
 .PHONY: proxmox-install-live-discovery proxmox-install-validate-install proxmox-install-validate-single-stick \
-	proxmox-install-validate-storage-protection \
+	proxmox-install-validate-storage-protection proxmox-install-validate-single-media \
 	proxmox-install-check proxmox-install-observe \
 	proxmox-install-check-observation proxmox-install-check-input proxmox-install-plan proxmox-install-iso \
 	proxmox-install-envelope
@@ -2950,6 +2950,18 @@ proxmox-install-validate-storage-protection:
 	@[[ "$$DISPOSABLE_OWNER" =~ $(DISPOSABLE_OWNER_RE) ]] || { echo "Set DISPOSABLE_OWNER to who the run is for (letters, digits, . _ @ -, at most 64)" >&2; exit 1; }
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	$(DOKU_SECRETS) run /pve-management /netbox -- $(VENV)/bin/python scripts/proxmox-install-validate.py storage-protection --group "$(PROXMOX_PROTECTION_GROUP)" --owner "$$DISPOSABLE_OWNER"$(if $(filter yes,$(PROXMOX_ISO_DOWNLOAD)), --download)$(if $(filter yes,$(DISPOSABLE_KEEP_ON_FAILURE)), --keep-on-failure)
+
+# The single-media run on a disposable VM of pve-lab (#1236 increment 3; scripts/proxmox-install-validate.py
+# single-media): the twelve points of #1236 on one `storage-protection` VM with one reusable stick, the console driven
+# over the serial port as an operator would (PROXMOX_MEDIA_GROUP: ext4, the target changed among the envelope's
+# candidates; mirror, the two-disk ZFS whose set the envelope fixes); the kept disks and the refusals of a stale plan
+# and an expired envelope first. Same gates as the storage-protection runs.
+proxmox-install-validate-single-media:
+	@test "$(PROXMOX_VALIDATION_APPROVED)" = yes || (echo "A single-media run on a disposable VM of pve-lab needs PROXMOX_VALIDATION_APPROVED=yes" >&2; exit 1)
+	@[[ "$(PROXMOX_MEDIA_GROUP)" =~ ^(ext4|mirror)$$ ]] || { echo "Set PROXMOX_MEDIA_GROUP to ext4 or mirror" >&2; exit 1; }
+	@[[ "$$DISPOSABLE_OWNER" =~ $(DISPOSABLE_OWNER_RE) ]] || { echo "Set DISPOSABLE_OWNER to who the run is for (letters, digits, . _ @ -, at most 64)" >&2; exit 1; }
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
+	$(DOKU_SECRETS) run /pve-management /netbox -- $(VENV)/bin/python scripts/proxmox-install-validate.py single-media --group "$(PROXMOX_MEDIA_GROUP)" --owner "$$DISPOSABLE_OWNER"$(if $(filter yes,$(PROXMOX_ISO_DOWNLOAD)), --download)$(if $(filter yes,$(DISPOSABLE_KEEP_ON_FAILURE)), --keep-on-failure)
 
 # ─────────────────────────────────────────────
 # Media services (TASK-036): one container per service, parked on pve-core (#1101), outside k3s (operator's choice): Jellyfin,

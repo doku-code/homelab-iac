@@ -5,6 +5,7 @@ slot, lease, plan policy and guarded destroy (its `live-discovery`, `installer` 
   scripts/proxmox-install-validate.py live-discovery --owner WHO [--extra-parameters "WORD ..."] [--keep-on-failure]
   scripts/proxmox-install-validate.py install --owner WHO [--download] [--keep-on-failure]
   scripts/proxmox-install-validate.py single-stick --owner WHO [--download] [--keep-on-failure]
+  scripts/proxmox-install-validate.py single-media --group ext4|mirror --owner WHO [--download] [--keep-on-failure]
 
 through `make proxmox-install-live-discovery`, `make proxmox-install-validate-install` and
 `make proxmox-install-validate-single-stick`, which run it under
@@ -76,6 +77,16 @@ single-stick (#1236 increment 1; the lead's comments 5150 and 5167): the single 
      `args` on any VM of the range, no stick image). The stick images hold the answer: never kept, never published.
 Result: .local/proxmox-install/validation/single-stick-<UTC time>/ as for install, plus console-stick-<case>.txt.
 
+single-media (#1236 increment 3; comments 5487, 5488, 5499, 5510 and 5526): the twelve points of #1236 on one
+storage-protection VM with one reusable stick, the console driven over the serial port with keys as an operator would
+(SingleMedia's text: the kept disks, the controls of a stale plan and an expired envelope, the handoff, the boot step,
+the installation, its first boot with the stick attached, the report read back). Its sticks: their own fixed `args`
+templates with removable=on (MEDIA_LIVE, MEDIA_ATTACHED), live or attached, in the compared list; the VM's card counted
+on the host (tap) for the network silence of the live boots. Group ext4: the target changed on the console among the
+envelope's candidates; mirror: the two-disk ZFS, its set fixed by the envelope (the exchange refused, a target kept out,
+the undo). Result: .local/proxmox-install/validation/single-media-<group>-<UTC time>/ with report.md (the twelve points
+and the checks that show each), the consoles, the screens as text, the installation result.
+
 JSON result on stdout, log on stderr. Exit codes as disposable-vm.py's: 0 passed, 1 tool failure, 2 refused,
 3 conflict, 4 a check failed.
 """
@@ -111,6 +122,8 @@ import doku_proxmox_bootstrap.live as live_route  # noqa: E402
 import doku_proxmox_bootstrap.observation as observed  # noqa: E402
 import doku_proxmox_bootstrap.stick as sticks  # noqa: E402
 import doku_proxmox_bootstrap.validation as validation  # noqa: E402
+import doku_proxmox_bootstrap.vt as terminal  # noqa: E402
+from doku_proxmox_bootstrap.tui import screens as console_screens  # noqa: E402
 import yaml  # noqa: E402
 
 
@@ -215,15 +228,27 @@ set_order() {
 STICK_MACHINE = "single-stick"
 STICK_CASES = ("no-newc", "no-answer", "install")
 STICK_ARGS = "-drive file={path},if=none,id=dokustick,format=raw -device usb-storage,bus=ehci.0,drive=dokustick,bootindex=1"
+# The single-media run's sticks (#1236 increment 3; the lead's decision, comment 5510): the same image rules, four
+# cases of their own, and two more fixed templates, the stick a removable USB disk (removable=on: the launcher and the
+# first-boot step both require one): MEDIA_LIVE ahead of the configuration's order (the live boots), MEDIA_ATTACHED
+# without a boot index (Debian, or the installed system's first boot, with the stick attached). Only the path varies.
+MEDIA_CASES = ("media", "universal", "stale", "expired")
+STICK_NAMES = "|".join(STICK_CASES + MEDIA_CASES)
+MEDIA_ATTACHED = ("-drive file={path},if=none,id=dokustick,format=raw "
+                  "-device usb-storage,bus=ehci.0,drive=dokustick,removable=on")
+MEDIA_LIVE = MEDIA_ATTACHED + ",bootindex=1"
 STICK_PATH = r"""
 stick_path() {
   local p
   p="$(pvesm path "local:iso/doku-validation-$vmid-stick-$1.img")"
-  [[ "$p" =~ ^/[A-Za-z0-9/_.-]+/doku-validation-$vmid-stick-(no-newc|no-answer|install)\.img$ ]] || { echo "refused: stick path '$p'" >&2; exit 2; }
+  [[ "$p" =~ ^/[A-Za-z0-9/_.-]+/doku-validation-$vmid-stick-(STICK_NAMES)\.img$ ]] || { echo "refused: stick path '$p'" >&2; exit 2; }
   printf '%s' "$p"
 }
 stick_args() { printf '%s' "STICK_ARGS"; }
-""".replace("STICK_ARGS", STICK_ARGS.replace("{path}", "$1"))
+media_live() { printf '%s' "MEDIA_LIVE"; }
+media_attached() { printf '%s' "MEDIA_ATTACHED"; }
+""".replace("STICK_ARGS", STICK_ARGS.replace("{path}", "$1")).replace("STICK_NAMES", STICK_NAMES).replace(
+    "MEDIA_LIVE", MEDIA_LIVE.replace("{path}", "$1")).replace("MEDIA_ATTACHED", MEDIA_ATTACHED.replace("{path}", "$1"))
 # The NVMe disks of the storage-protection machine (#1236 increment 2; the lead's decision 2, comment 5322): Proxmox has
 # no NVMe bus for a VM disk, so two fixed QEMU `args` templates, one per slot, under the stick's rules. Each image is a
 # sparse raw file on `local`, root's only, named for the VM id and the slot; the scripts derive its path and check it
@@ -261,8 +286,8 @@ nvme_stored() {
         "serial=DOKUSYN-NVME-2", f"serial={NVME_TWIN_SERIAL}"))
 # The `args` a VM of the range may carry, exactly: the stick alone, the stick with both NVMe disks, both NVMe disks
 # (Debian's boot), both with slot 1 booting first (the installed system of the NVMe case), both with slot 2 given first
-# (Debian's boot in the order case), both with slot 2 reporting scsi2's short serial (the ambiguous case). Nothing
-# else. Called as a
+# (Debian's boot in the order case), both with slot 2 reporting scsi2's short serial (the ambiguous case), and each
+# single-media stick alone, live or attached (#1236 comment 5510). Nothing else. Called as a
 # statement, not in a command substitution (where bash drops `set -e`): a path refused stops the script.
 ALLOWED_ARGS = r"""
 allowed_args() {
@@ -276,8 +301,12 @@ allowed_args() {
     allowed+="$s"$'\n'"$s $(nvme_args "$p1" "$p2" "")"$'\n'
   done
   allowed+="$(nvme_args "$p1" "$p2" "")"$'\n'"$(nvme_args "$p1" "$p2" "NVME_BOOT")"$'\n'"$(nvme_reversed "$p1" "$p2")"$'\n'"$(nvme_twin "$p1" "$p2")"$'\n'
+  for c in MEDIA_NAMES; do
+    p="$(stick_path "$c")"
+    allowed+="$(media_live "$p")"$'\n'"$(media_attached "$p")"$'\n'
+  done
 }
-""".replace("NVME_BOOT", NVME_BOOT)
+""".replace("NVME_BOOT", NVME_BOOT).replace("MEDIA_NAMES", " ".join(MEDIA_CASES))
 # Every stop and detach removes the stick's `args` when they are exactly this VM's stick, and refuses any other `args`.
 # (`qm config` shows pending values: on a running VM the removal is pending until its next start.)
 UNSTICK = STICK_PATH + NVME_PATH + ALLOWED_ARGS + r"""
@@ -389,10 +418,10 @@ done
 echo "done"
 """
 
-# Boot this lease's VM, stopped, without a CD-ROM and without the stick's `args`, from one of its disks alone: scsi1 (the installed system) or
-# scsi0 (Debian).
+# Boot this lease's VM, stopped, without a CD-ROM and without the stick's `args`, from one of its disks alone: scsi1 (the
+# installed system), scsi2 (the single-media run's, its target changed on the console to scsi2) or scsi0 (Debian).
 HOST_BOOT_DISK = OWN_VM + r"""slot="$3"
-[[ "$slot" =~ ^scsi[01]$ ]] || { echo "refused" >&2; exit 2; }
+[[ "$slot" =~ ^scsi[012]$ ]] || { echo "refused" >&2; exit 2; }
 """ + OWNED + r"""test "$(qm status "$vmid")" = "status: stopped" || { echo "refused: VM $vmid is not stopped" >&2; exit 2; }
 config="$(qm config "$vmid")"
 if grep -q '^sata0:' <<<"$config"; then echo "refused: sata0 of $vmid still holds a CD-ROM" >&2; exit 2; fi
@@ -421,9 +450,9 @@ base64 -w0 "$shot"
 # written sparse: the image's unused blocks take no room.
 HOST_PUT_STICK = r"""set -euo pipefail
 vmid="$1"; case="$2"; sha="$3"; bytes="$4"
-[[ "$vmid" =~ ^90[1-4]$ && "$case" =~ ^(no-newc|no-answer|install)$ && "$sha" =~ ^[0-9a-f]{64}$ &&
+[[ "$vmid" =~ ^90[1-4]$ && "$case" =~ ^(STICK_NAMES)$ && "$sha" =~ ^[0-9a-f]{64}$ &&
    "$bytes" =~ ^[1-9][0-9]{0,11}$ ]] || { echo "refused" >&2; exit 2; }
-""" + STICK_PATH + NVME_PATH + r"""path="$(stick_path "$case")"
+""".replace("STICK_NAMES", STICK_NAMES) + STICK_PATH + NVME_PATH + r"""path="$(stick_path "$case")"
 dir="$(dirname -- "$path")"
 avail="$(df --output=avail -B1 -- "$dir" | tail -n 1 | tr -d ' ')"
 [[ "$avail" =~ ^[0-9]+$ ]] || { echo "refused: no free space read for $dir" >&2; exit 2; }
@@ -561,8 +590,8 @@ echo "done"
 # This VM's stick images off `local`, one case or every case (and a partial upload), as HOST_FREE_ISO.
 HOST_FREE_STICK = r"""set -euo pipefail
 vmid="$1"; only="${2:-}"
-[[ "$vmid" =~ ^90[1-4]$ && ( -z "$only" || "$only" =~ ^(no-newc|no-answer|install)$ ) ]] || { echo "refused" >&2; exit 2; }
-""" + STICK_PATH + r"""if [ -n "$only" ]; then cases=("$only"); else cases=(no-newc no-answer install); fi
+[[ "$vmid" =~ ^90[1-4]$ && ( -z "$only" || "$only" =~ ^(STICK_NAMES)$ ) ]] || { echo "refused" >&2; exit 2; }
+""".replace("STICK_NAMES", STICK_NAMES) + STICK_PATH + r"""if [ -n "$only" ]; then cases=("$only"); else cases=(ALL_CASES); fi
 failed=0
 for case in "${cases[@]}"; do
   path="$(stick_path "$case")"
@@ -573,7 +602,7 @@ for case in "${cases[@]}"; do
 done
 [ "$failed" = 0 ] || exit 1
 echo "done"
-"""
+""".replace("ALL_CASES", " ".join(STICK_CASES + MEDIA_CASES))
 
 # Read only, before the run and after the destroy: no `args` on any VM of the disposable range, no stick image (or
 # partial upload) of any. It answers `none` only when it could look (security review, finding 2): the configuration
@@ -600,12 +629,62 @@ done
 if [ "$found" = 0 ]; then echo none; fi
 """
 
+# A single-media stick on this lease's storage-protection VM, stopped, without a CD-ROM and without `args`: `live` with
+# MEDIA_LIVE ahead of the order `slot` (scsi1 or scsi2: a blank target before the installation, so a stick that does
+# not boot boots nothing, the installed system after it), `attached` with MEDIA_ATTACHED and the order `slot` alone
+# (scsi0 Debian, scsi1 or scsi2 the installed system's first boot). `args` and the order read back before the start.
+HOST_BOOT_MEDIA = OWN_VM + r"""case="$3"; mode="$4"; slot="$5"
+[[ "$case" =~ ^(MEDIA_NAMES)$ && ( ( "$mode" == live && "$slot" =~ ^scsi[12]$ ) ||
+   ( "$mode" == attached && "$slot" =~ ^scsi[012]$ ) ) ]] || { echo "refused" >&2; exit 2; }
+""".replace("MEDIA_NAMES", "|".join(MEDIA_CASES)) + OWNED + r"""test "$(qm status "$vmid")" = "status: stopped" || { echo "refused: VM $vmid is not stopped" >&2; exit 2; }
+config="$(qm config "$vmid")"
+grep -q '^scsi4:' <<<"$config" || { echo "refused: VM $vmid is not a storage-protection machine" >&2; exit 2; }
+if grep -q '^sata0:' <<<"$config"; then echo "refused: sata0 of $vmid still holds a CD-ROM" >&2; exit 2; fi
+if grep -q '^args:' <<<"$config"; then echo "refused: VM $vmid already has args" >&2; exit 2; fi
+""" + STICK_PATH + r"""path="$(stick_path "$case")"
+[ -f "$path" ] && [ ! -L "$path" ] || { echo "refused: $path is not a stored stick" >&2; exit 2; }
+[ "$(stat -c '%u %a' -- "$path")" = "0 600" ] || { echo "refused: $path is not root's only" >&2; exit 2; }
+if [ "$mode" = live ]; then args="$(media_live "$path")"; else args="$(media_attached "$path")"; fi
+qm set "$vmid" --args "$args" >/dev/null
+seen="$(qm config "$vmid" | sed -n 's/^args: //p')"
+[ "$seen" = "$args" ] || { echo "refused: VM $vmid has args '$seen', not the stick's: not started" >&2; exit 3; }
+""" + BOOT_ORDER + r"""set_order "$slot"
+qm start "$vmid"
+"""
+
+# What the running VM's network card has carried since its start (#1236 comment 5510: the live boots must send no
+# frame): the counters of its tap device on the host, read only. rx_packets counts what the guest sent.
+HOST_TAP = r"""set -euo pipefail
+vmid="$1"
+[[ "$vmid" =~ ^90[1-4]$ ]] || { echo "refused" >&2; exit 2; }
+test "$(qm status "$vmid")" = "status: running" || { echo "refused: VM $vmid is not running" >&2; exit 2; }
+dir="/sys/class/net/tap${vmid}i0/statistics"
+[ -d "$dir" ] || { echo "refused: VM $vmid has no tap${vmid}i0" >&2; exit 2; }
+for c in rx_packets rx_bytes tx_packets; do
+  v="$(cat -- "$dir/$c")"
+  [[ "$v" =~ ^[0-9]+$ ]] || { echo "refused: $c reads '$v'" >&2; exit 2; }
+  echo "$c $v"
+done
+"""
+
+# The SHA-256 of one of this VM's stored single-media sticks, the VM stopped (what a live boot wrote on it).
+HOST_SHA256_STICK = r"""set -euo pipefail
+vmid="$1"; case="$2"
+[[ "$vmid" =~ ^90[1-4]$ && "$case" =~ ^(MEDIA_NAMES)$ ]] || { echo "refused" >&2; exit 2; }
+test "$(qm status "$vmid")" = "status: stopped" || { echo "refused: VM $vmid is not stopped" >&2; exit 2; }
+""".replace("MEDIA_NAMES", "|".join(MEDIA_CASES)) + STICK_PATH + r"""path="$(stick_path "$case")"
+[ -f "$path" ] && [ ! -L "$path" ] || { echo "refused: $path is not a stored stick" >&2; exit 2; }
+[ "$(stat -c '%u %a' -- "$path")" = "0 600" ] || { echo "refused: $path is not root's only" >&2; exit 2; }
+sha256sum -- "$path" | cut -d' ' -f1
+"""
+
 HOST_SCRIPTS = {"sha256": HOST_SHA256, "image": HOST_IMAGE, "boot-image": HOST_BOOT_IMAGE, "detach": HOST_DETACH,
                 "stop": HOST_STOP, "free": HOST_FREE, "put-iso": HOST_PUT_ISO, "free-iso": HOST_FREE_ISO,
                 "boot-disk": HOST_BOOT_DISK, "powerdown": HOST_POWERDOWN, "screen": HOST_SCREEN,
                 "put-stick": HOST_PUT_STICK, "boot-stick": HOST_BOOT_STICK, "unstick": HOST_UNSTICK,
                 "free-stick": HOST_FREE_STICK, "stick-leftovers": HOST_STICK_LEFTOVERS, "boot-nvme": HOST_BOOT_NVME,
-                "make-nvme": HOST_MAKE_NVME, "free-nvme": HOST_FREE_NVME, "sha256-nvme": HOST_SHA256_NVME}
+                "make-nvme": HOST_MAKE_NVME, "free-nvme": HOST_FREE_NVME, "sha256-nvme": HOST_SHA256_NVME,
+                "boot-media": HOST_BOOT_MEDIA, "tap": HOST_TAP, "sha256-stick": HOST_SHA256_STICK}
 UPLOADS = ("put-iso", "put-stick")  # the scripts that read a file on standard input
 
 
@@ -832,6 +911,20 @@ class Tools:
             path, _ = sticks.assemble(settings, release, live, None, workdir, name, engine, self.logged,
                                       bootstrap.FIRST_BOOT.read_bytes(), serial=True, newc=newc, armed=True,
                                       env=dv.child_env())
+        except bootstrap.Refused as error:
+            raise Failure(dv.EXIT_ERROR, f"the {name} stick was not built: {error}") from None
+        return path
+
+    def media_control_stick(self, settings, release, live, workdir, name, bundle, handoff, now):
+        """A single-media stick with a handoff already on it (the single-media run's controls of point 12):
+        stick.assemble's handoff, which the CLI never builds; its bundle checked at `now`, the handoff's time."""
+        engine = self.engine or shutil.which("docker") or shutil.which("podman")
+        if not engine:
+            raise Failure(dv.EXIT_GUARD, "docker or podman is needed for the assistant")
+        try:
+            path, _ = sticks.assemble(settings, release, live, None, workdir, name, engine, self.logged,
+                                      bootstrap.FIRST_BOOT.read_bytes(), serial=True, media=[Path(bundle)],
+                                      handoff=Path(handoff), now=now, env=dv.child_env())
         except bootstrap.Refused as error:
             raise Failure(dv.EXIT_ERROR, f"the {name} stick was not built: {error}") from None
         return path
@@ -2521,6 +2614,717 @@ def ppm_to_png(data):
             + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
 
 
+# ── The single-media run (#1236 increment 3; the proposal of comment 5487 as agreed in 5488, 5499, 5510 and 5526) ───
+# One storage-protection VM and one reusable stick carrying the machine's bundle: the twelve points driven over the
+# serial console as an operator would, for the one-disk ext4 profile (its target changed on the console among the
+# envelope's candidates) or the two-disk mirror (its target set fixed by the envelope, comment 5526: the exchange
+# refused, a target kept out and the keeping undone). Before them, the kept disks of comment 5499 (c) through a live
+# boot, then the controls of point 12 (a handoff confirmed then altered, an envelope expired), each refused by the boot
+# step itself.
+MEDIA_MACHINE = "single-media"
+MEDIA_GROUPS = {"ext4": {"profile": EXT4, "targets": ("scsi1",), "candidate": "scsi2", "installed": ("scsi2",)},
+                "mirror": {"profile": MIRROR, "targets": ("scsi1", "scsi2"), "candidate": None,
+                           "installed": ("scsi1", "scsi2")}}
+UNCLEAN_SLOT, OLD_STICK_SLOT = "scsi3", "scsi4"
+MEDIA_DECISION = "#1236 comment 5488"  # the run authorizes its own envelope, as it does its plan (a disposable target)
+MEDIA_VALID_HOURS = 2
+# The expired control's envelope: made 50 minutes before its handoff, expiring 2 minutes after it; the run waits for
+# the expiry (and 30 s more) before that stick boots.
+EXPIRING = (datetime.timedelta(minutes=50), datetime.timedelta(minutes=2))
+MEDIA_BOOT_WAIT = 600  # seconds for a live boot to reach the launcher's lines (the live image read over USB first)
+SCREEN_WAIT = 120  # seconds for the console to show what a key asked for
+MARK = "DOKU-MEDIA"
+DOWN = b"\x1b[B"  # the cursor key as vt220 sends it (the launcher's TERM on a serial port)
+STEP_REASON = re.compile(r"DOKU-MEDIA boot-step reason: (.*)")
+CONTROLS = {"stale": "plan: the saved plan was altered after it was made", "expired": "envelope: the envelope expired"}
+NO_CREDENTIAL = "(no credential left: review only)"
+# What shows each of the twelve points: a check's name, or a prefix ending in a dot.
+POINTS = {1: ("media.booted", "media.grub_part_uuid", "media.network_silent"),
+          2: ("media.discovered", "media.bundle_offered"), 3: ("media.reviewed",),
+          4: ("media.target_changed", "media.exchange_refused", "media.kept_out", "media.undone"),
+          5: ("media.confirmed",), 6: ("media.handed_off", "media.boot_step_armed"),
+          7: ("install.", "excluded."), 8: ("media.first_boot", "installed.host_key_pinned", "installed.login_screen"),
+          9: ("installed.",), 10: ("media.result_recovered", "stick.report_agrees"),
+          11: ("media.safe_reboot", "media.no_second_installation", "media.crypt_removed", "safe."),
+          12: ("stale.", "expired.")}
+# What waits for Proxmox's first-boot units on the installed system (the lead's condition 5, comment 5510), and the
+# stick step's own log: read over SSH, evidence.
+FIRST_BOOT_UNITS = ("for u in $(systemctl list-unit-files --no-legend --plain 'proxmox-first-boot*' | awk '{print $1}'); "
+                    "do echo \"DOKU-UNIT $u\"; systemctl show --no-pager -p Id,ActiveState,Result,After,Before \"$u\"; "
+                    "systemctl list-dependencies --before --plain --no-pager \"$u\" | sed 's/^/before /'; done; "
+                    "echo DOKU-STICK-STEP; cat /root/doku-install-report/stick 2>/dev/null || true")
+
+
+def point_checks(checks, point):
+    return sorted(n for n in checks for p in POINTS[point] if n == p or (p.endswith(".") and n.startswith(p)))
+
+
+class Live:
+    """The stick's serial console while the VM boots from it: the transcript (live_route.Console) and the screen it
+    draws (vt.Screen, 24x80) from the same bytes; each key the run types kept as it would be named."""
+
+    def __init__(self, run, vmid):
+        self.run, self.vmid, self.stream = run, vmid, run.host.console(vmid)
+        self.console = live_route.Console(self.stream.read, self.stream.write, clock=run.d.clock, sleep=run.d.sleep)
+        self.screen, self.keys = terminal.Screen(24, 80), []
+
+    def pump(self, seconds):
+        """One read; False once nothing came and the VM is stopped."""
+        chunk = self.console.read_bytes(max(0.1, min(5.0, seconds)))
+        if chunk:
+            self.console.raw += chunk
+            self.console.pending += chunk.decode("utf-8", "replace")
+            self.screen.feed(chunk)
+            return True
+        return self.run.d.proxmox.vm_status(dv.NODE, self.vmid).get("status") != "stopped"
+
+    def wait(self, shown, seconds):
+        ends = self.run.d.clock() + seconds
+        while not shown():
+            left = ends - self.run.d.clock()
+            if left <= 0 or not self.pump(left):
+                return shown()
+        return True
+
+    def text(self, pattern, seconds):
+        """Whether the transcript shows `pattern` within `seconds` (the launcher's lines)."""
+        return self.wait(lambda: re.search(pattern, self.console.transcript) is not None, seconds)
+
+    def shows(self, needle, seconds=SCREEN_WAIT):
+        """Whether the screen shows `needle` within `seconds` (the terminal interface)."""
+        return self.wait(lambda: needle in self.screen, seconds)
+
+    def key(self, data, name):
+        self.console.key(data)
+        self.keys.append(name)
+
+    def close(self):
+        self.stream.close()
+
+
+class SingleMedia(StorageProtection):
+    """The twelve points of #1236 on one storage-protection VM, group ext4 or mirror (see the block above).
+      0. The Debian system: the tools (ZFS for the mirror); the release; the universal stick (no bundle) onto `local`.
+      1. The kept disks (comment 5499 (c)): an old stick image on scsi4, an ext4 left unclean on scsi3 (the VM stopped
+         hard, its journal never replayed); a live boot of the universal stick must refuse before any mount (a copy of
+         a stick is attached), every disk and the stick as they were.
+      2. Debian with the stick attached: the old stick wiped, the observation (the stick a removable USB disk in it).
+         The input, its plan, the envelope (ext4: scsi2 one more candidate, authorized in its second step), the bundle,
+         the machine's stick (media-stick, the serial console).
+      3. Point 12: the stale plan and the expired envelope, each its own stick built offline (validation.offline_handoff,
+         expiring_bundle, stick.assemble's handoff) and booted: the boot step refuses it, nothing installed, the crypt
+         removed, every disk as it was.
+      4. Points 1 to 7 on the machine's stick: the launcher's lines, every screen, point 4, the host name, the handoff,
+         q; the next boot's step arms; the installation powers off; the VM's card carried no frame from the guest.
+      5. Points 8 and 9: the first boot with the stick attached (its report onto the stick), the installed system read
+         with it off (READ_INSTALLED, READ_INSTALLED_ZFS), the key pinned, the checks over SSH, what waits for
+         Proxmox's first-boot units.
+      6. Points 10 and 11: a live boot of the stick reads the report back (its SHA-256 the one the system's files give),
+         offers the bundle without a credential, installs nothing and writes no disk.
+    The installation result is the plan the console handed off (validation.changed_target for ext4)."""
+    MACHINE = PROTECT_MACHINE
+
+    def __init__(self, *args, group, **kwargs):
+        SingleStick.__init__(self, *args, **kwargs)
+        if group not in MEDIA_GROUPS:
+            raise Failure(dv.EXIT_GUARD, f"--group: one of {', '.join(MEDIA_GROUPS)}")
+        self.group, self.spec, self.cases = group, MEDIA_GROUPS[group], ()
+        self.nvme, self.nvme_made, self.nvme_state, self.stick_state = False, False, None, None
+        self.zfs, self.zfs_built = self.spec["profile"] == MIRROR, False
+        self.slots = [s for s in PROTECT_BYTES if not s.startswith("nvme")]
+        self.protection_path = self.stage_settings = self.bundle = self.seen = self.stick_value = None
+        self.installed_plan = self.installed_document = self.claimed = self.kept_before = None
+        self.ssh_seen, self.report_bytes, self.names = None, None, {}
+
+    def now(self):
+        return datetime.datetime.now(datetime.timezone.utc)
+
+    def initial(self):
+        return {"action": MEDIA_MACHINE, "group": self.group, "release": self.release, "checks": {}, "points": {},
+                "console_seen": {}, "screens": [], "controls": {}, "boots": []}
+
+    def record(self, result):
+        for point in POINTS:
+            names = point_checks(result["checks"], point)
+            result["points"][point] = {"checks": names,
+                                       "ok": bool(names) and all(result["checks"][n]["ok"] for n in names)}
+
+    def local_directories(self):
+        return [self.work / "release", self.work / "media"] + [self.work / f"stick-{c}" for c in MEDIA_CASES
+                                                               if c != "media"]
+
+    def free_local(self):
+        """SingleStick's, and every bundle and handoff of the work directory: the crypt they hold is the throw-away
+        password's, and it leaves with the password."""
+        left = super().free_local()
+        for directory in self.local_directories():
+            for name in ("bundle", "handoff"):
+                shutil.rmtree(directory / name, ignore_errors=True)
+                if (directory / name).exists():
+                    left.append(str(directory / name))
+        self.local_left = left
+        return left
+
+    # The sticks: each made just before it goes onto `local`, its image out of the work directory once it is there.
+    def built(self, case, path, manifest, bundles, handoff):
+        record = json.loads(manifest.read_text())
+        media = record.get("media") or {}
+        ok = (path.is_file() and record["image"]["sha256"] == artifacts.sha256_file(path)
+              and media.get("bundles") == bundles and media.get("handoff") is handoff
+              and record.get("serial_console") is True and record.get("armed") is False
+              and record.get("answer_sha256") is None)
+        self.result.setdefault("sticks", {})[case] = {"bytes": record["image"]["bytes"],
+                                                      "sha256": record["image"]["sha256"],
+                                                      "bundles": media.get("bundles"), "handoff": media.get("handoff")}
+        self.verdict(self.result, f"sticks.{case}.built", validation.check(ok, (
+            f"{record['image']['bytes']} bytes, bundles {', '.join(bundles) or 'none'}, handoff "
+            f"{'yes' if handoff else 'no'}, no answer, no flag")), stop=True)
+        plain = holds(path, self.password.encode())
+        self.verdict(self.result, f"sticks.{case}.no_plain_password", validation.check(
+            not plain, "the root password is in the stick image" if plain else "the root password is nowhere in it"),
+            stop=True)
+
+    def media_stick(self, case, bundles):
+        """The universal stick (no bundle) or the machine's (its bundle), by the media-stick stage."""
+        workdir = bootstrap.private_dir(self.work / ("media" if case == "media" else f"stick-{case}"))
+        stick_name = f"{self.name}-stick-{case}"
+        extra = [a for b in bundles for a in ("--bundle", b)]
+        self.tools.stage(["media-stick", "--settings", self.stage_settings, "--workdir", workdir, "--release",
+                          self.made["release"], "--live-iso", self.made["live"], "--serial-console", "--name",
+                          stick_name, *extra], self.password)
+        self.sticks[case] = workdir / f"{stick_name}.img"
+        self.built(case, self.sticks[case], workdir / f"{stick_name}.json", [Path(b).name for b in bundles], False)
+
+    def control_stick(self, case, bundle, handoff, now):
+        workdir = bootstrap.private_dir(self.work / f"stick-{case}")
+        stick_name = f"{self.name}-stick-{case}"
+        self.sticks[case] = self.tools.media_control_stick(bootstrap.load_settings(self.stage_settings),
+                                                           self.made["release"], self.made["live"], workdir,
+                                                           stick_name, bundle, handoff, now)
+        self.built(case, self.sticks[case], workdir / f"{stick_name}.json", [Path(bundle).name], True)
+
+    def put_media(self, case, vmid, up):
+        path = self.sticks[case]
+        self.own(self.name, up)
+        self.stick_uploaded = True
+        self.host.script("put-stick", vmid, case, artifacts.sha256_file(path), path.stat().st_size, timeout=3600,
+                         data_path=path)
+        self.drop_stick(case)
+
+    def boot_media(self, case, mode, slot, vmid, up):
+        self.own(self.name, up)
+        self.host.script("boot-media", vmid, up["lease"], case, mode, slot)
+
+    def stop_media(self, vmid, up):
+        """The VM stopped at once (when it runs) and the stick's args removed (the stop script's detach)."""
+        self.own(self.name, up)
+        self.host.script("stop", vmid, up["lease"])
+
+    def stick_digest(self, vmid, case):
+        digest = self.host.script("sha256-stick", vmid, case).strip()
+        if not validation.DIGEST.fullmatch(digest):
+            raise Failure(dv.EXIT_ERROR, f"no SHA-256 of the {case} stick: {digest!r}")
+        return digest
+
+    def tap(self, vmid):
+        out = self.host.script("tap", vmid)
+        found = dict(line.split() for line in out.splitlines() if len(line.split()) == 2)
+        try:
+            return {k: int(found[k]) for k in ("rx_packets", "rx_bytes", "tx_packets")}
+        except (KeyError, ValueError):
+            raise Failure(dv.EXIT_ERROR, f"the VM's card counters were not read: {out[-200:]!r}") from None
+
+    def keep_live(self, name, live):
+        text = live.console.transcript
+        write_private(self.work / f"console-{name}.txt", without_secrets(text, self.password))
+        self.result["console_seen"][name] = [observed.printable(line.strip())[:200] for line in text.split("\n")
+                                             if (MARK in line or STICK_FOUND in line) and not secret(line, self.password)
+                                             ][:60]
+        return text
+
+    def shot(self, live, name):
+        """The screen as the console shows it now, kept as text (the interface's screenshots)."""
+        file = f"screen-{len(self.result['screens']) + 1:02d}-{name}.txt"
+        text = live.screen.text()
+        write_private(self.work / file, without_secrets(text, self.password) + "\n")
+        self.result["screens"].append(file)
+        return text
+
+    def unchanged(self, prefix, before, after, slots=None):
+        for slot in slots or [OS_SLOT, *self.slots]:
+            self.verdict(self.result, f"{prefix}.{slot}.unchanged",
+                         validation.unchanged_check(before[slot], after[slot], f"{slot} ({self.read[slot]})"))
+
+    # 1. The kept disks: the old stick's labels make the launcher refuse before any mount.
+    def kept_disks(self, vmid, up, result):
+        out = self.root_ok("the old stick image was not written", "old stick ready", validation.OLD_STICK,
+                           OLD_STICK_SLOT)
+        result["old_stick_labels"] = [line.split(" ", 1)[1] for line in out.splitlines() if line.startswith("label ")]
+        out = self.root_ok("the unclean ext4 was not made", "unclean ext4 mounted", validation.UNCLEAN_EXT4,
+                           UNCLEAN_SLOT)
+        features = next((line.split(" ", 1)[1] for line in out.splitlines() if line.startswith("features ")), "")
+        self.verdict(result, "kept.unclean_journal", validation.check(
+            "needs_recovery" in features.split(),
+            f"{UNCLEAN_SLOT} mounted and written; its features: {features or 'not read'}"))
+        self.stop_media(vmid, up)  # at once, the file system still mounted: its journal is never replayed
+        before = self.slot_digests(vmid, ())
+        self.kept_before = dict(before)
+        stick_before = self.stick_digest(vmid, "universal")
+        self.boot_media("universal", "live", self.spec["targets"][0], vmid, up)
+        live = Live(self, vmid)
+        try:
+            refused = live.text(r"carry the stick's labels or identities", MEDIA_BOOT_WAIT)
+        finally:
+            live.close()
+        text = self.keep_live("kept-disks", live)
+        self.stop_media(vmid, up)
+        mounted = re.search(rf"{MARK} stick /dev/", text) is not None
+        self.verdict(result, "kept.launcher_refused", validation.check(
+            refused and not mounted, "the launcher refused before any mount: a copy of a stick is attached" if refused
+            and not mounted else f"no refusal before a mount within {MEDIA_BOOT_WAIT} s (console-kept-disks.txt)"))
+        self.unchanged("kept", before, self.slot_digests(vmid, ()))
+        self.verdict(result, "kept.stick_unchanged", validation.unchanged_check(
+            stick_before, self.stick_digest(vmid, "universal"), "the universal stick"))
+
+    # 2. The controller's side from the observation: the input, its plan, the envelope, the bundle.
+    def media_plan(self, result):
+        stage_dir = bootstrap.private_dir(self.work / "media")
+        targets = self.spec["targets"]
+        document = validation.vm_input(self.seen, name=self.name, target_serial=serial_of(targets[0]),
+                                       second_serial=serial_of(targets[1]) if len(targets) > 1 else None,
+                                       address=f"{self.ip}/24", gateway=GATEWAY, dns=DNS, domain=DOMAIN,
+                                       ssh_public_keys=[self.key], release=self.release, password_key=PASSWORD_KEY,
+                                       device_id=1, last_updated=self.now().strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                       profile=self.spec["profile"])
+        path = stage_dir / "deployment-input.json"
+        write_private(path, json.dumps(document, indent=1, sort_keys=True) + "\n")
+        common = ["--settings", self.stage_settings, "--input", path, "--workdir", stage_dir]
+        self.tools.stage(["check-input", "--settings", self.stage_settings, "--input", path], self.password)
+        self.tools.stage(["plan", *common], self.password)
+        self.plan = json.loads((stage_dir / "plan.json").read_text())
+        self.document = json.loads(path.read_text())
+        result["plan_digest"] = self.plan["digest"]
+        step = ["envelope", *common, "--authorized-digest", self.plan["digest"], "--decision", MEDIA_DECISION,
+                "--valid-hours", str(MEDIA_VALID_HOURS)]
+        if self.spec["candidate"]:
+            step += ["--candidate", f"{serial_of(self.spec['candidate'])}="]  # a blank disk: nothing to approve on it
+        self.tools.stage(step, self.password)
+        pending = stage_dir / "envelope-pending.json"
+        if pending.is_file():  # it opens more than the plan: the run authorizes it, as it does the plan
+            digest = json.loads(pending.read_text())["pending_envelope"]["digest"]
+            self.tools.stage([*step, "--authorized-envelope-digest", digest], self.password)
+        made = json.loads((stage_dir / "envelope.json").read_text())
+        result["envelope"] = {"digest": made["digest"], "expires": made["expires"],
+                              "candidates": len(made.get("candidate_disks") or [])}
+        self.tools.stage(["bundle", *common, "--authorized-digest", self.plan["digest"]], self.password)
+        self.bundle = stage_dir / "bundle" / self.name
+
+    # 3. Point 12: each control its own stick, refused by the boot step at its boot.
+    def control(self, case, vmid, up, result):
+        now, expires = self.now(), None
+        box = bootstrap.private_dir(self.work / f"stick-{case}")
+        bundle = self.bundle
+        if case == "expired":
+            expires = now + EXPIRING[1]
+            bundle = validation.expiring_bundle(self.bundle, box / "bundle", bootstrap.load_settings(self.stage_settings),
+                                                self.plan, now - EXPIRING[0], expires)
+        handoff = validation.offline_handoff(box / "handoff", bundle, self.seen, now, self.stick_value,
+                                             alter="plan" if case == "stale" else None)
+        self.control_stick(case, bundle, handoff, now)
+        for name in ("handoff", "bundle"):  # the crypt: the stick holds the one copy it needs
+            shutil.rmtree(box / name, ignore_errors=True)
+        self.put_media(case, vmid, up)
+        while expires is not None and self.now() <= expires + datetime.timedelta(seconds=30):
+            self.d.sleep(10)
+        before = self.slot_digests(vmid, ())
+        self.boot_media(case, "live", self.spec["targets"][0], vmid, up)
+        live = Live(self, vmid)
+        try:
+            refused = live.text(rf"{MARK} boot-step refused", MEDIA_BOOT_WAIT)
+            if refused and live.text(rf"{MARK} boot-step: the handoff was refused", SCREEN_WAIT):
+                live.key(b"\r", "Enter")  # the pause: the operator has read the reasons
+            offered = live.text(rf"{MARK} bundle \S+: ", MEDIA_BOOT_WAIT)
+            if live.shows(console_screens.FOOTERS[1][:40]):
+                self.shot(live, f"{case}-console-after-the-refusal")
+            live.key(b"q", "q")
+            live.text(rf"{MARK} nothing handed off", SCREEN_WAIT)
+            self.wait_stopped(vmid, LIVE_STOP_WAIT, f"the live system's power-off after the {case} control")
+        finally:
+            live.close()
+        text = self.keep_live(f"control-{case}", live)
+        self.stop_media(vmid, up)
+        reasons = STEP_REASON.findall(text)
+        result["controls"][case] = {"reasons": reasons}
+        self.verdict(result, f"{case}.refused_by_the_boot_step", validation.check(
+            refused and any(r.startswith(CONTROLS[case]) for r in reasons) and "boot-step armed" not in text,
+            f"the boot step refused; its reasons: {'; '.join(reasons)}" if refused else
+            f"no refusal of the boot step within {MEDIA_BOOT_WAIT} s (console-control-{case}.txt)"))
+        self.verdict(result, f"{case}.no_installer", validation.check(
+            STICK_FOUND not in text, "no line of the installer" if STICK_FOUND not in text else "the installer started"))
+        removed = offered and NO_CREDENTIAL in text
+        self.verdict(result, f"{case}.crypt_removed", validation.check(
+            removed, "its bundle offered without a credential after the refusal" if removed else
+            "the bundle still holds its credential, or was not offered"))
+        self.unchanged(case, before, self.slot_digests(vmid, ()))
+        self.free_stick(self.name, vmid, up, case)
+
+    # 4. Points 1 to 7 on the machine's stick.
+    def handoff_flow(self, vmid, up, result):
+        spec = self.spec
+        before = self.slot_digests(vmid, ())
+        self.boot_media("media", "live", spec["targets"][0], vmid, up)
+        counted = {"at_start": self.tap(vmid)}
+        live = Live(self, vmid)
+        try:
+            self.drive(live, result)
+            counted["at_the_boot_step"] = self.tap(vmid)
+            self.install_from(live, vmid, result)
+        finally:
+            live.close()
+            self.keep_live("main", live)
+            result["network"] = counted
+        # The card's tap is made at the VM's start: what it received from the guest since, over both live boots.
+        sent = counted["at_the_boot_step"]["rx_packets"]
+        self.verdict(result, "media.network_silent", validation.check(
+            sent == 0, "the guest sent no frame over both live boots (the tap's rx_packets 0 at the boot step)"
+            if sent == 0 else f"the guest sent {sent} frame(s) during its live boots: not read as silent"))
+        self.stop_media(vmid, up)
+        after = self.slot_digests(vmid, spec["installed"])
+        for slot in spec["installed"]:
+            self.verdict(result, f"install.{slot}.written", validation.changed_check(
+                before[slot], after[slot], f"{slot}'s first 64 MiB"), stop=True)
+        for slot in [OS_SLOT, *self.slots]:
+            if slot not in spec["installed"]:
+                self.verdict(result, f"excluded.{slot}.unchanged",
+                             validation.unchanged_check(before[slot], after[slot], f"{slot} ({self.read[slot]})"))
+
+    def drive(self, live, result):
+        """The console driven as an operator would: its lines read, each screen looked at, the target changed (ext4)
+        or its exchange refused, a target kept out and the undo (mirror), the host name typed, the handoff, q."""
+        spec, name = self.spec, self.name
+        booted = live.text(rf"{MARK} stick /dev/\S+ \(", MEDIA_BOOT_WAIT)
+        self.verdict(result, "media.booted", validation.check(booted, "the launcher identified and mounted the stick "
+                                                                      "it booted from" if booted else
+                                                              f"no launcher line within {MEDIA_BOOT_WAIT} s"), stop=True)
+        # identify() compared the partition GRUB's probe --part-uuid named (doku.partuuid=) with the stick's PROVLIVE:
+        # the stick was mounted, so the signed GRUB has the probe (the lead's condition 5, comment 5510).
+        self.verdict(result, "media.grub_part_uuid", validation.check(
+            "names no doku.partuuid" not in live.console.transcript,
+            "GRUB passed doku.partuuid= from probe --part-uuid; the launcher matched it to the stick"))
+        discovered = live.text(rf"{MARK} observation \S+ kept on the stick", MEDIA_BOOT_WAIT)
+        self.verdict(result, "media.discovered", validation.check(
+            discovered, "the collector's observation kept on the stick" if discovered else "no observation line"),
+            stop=True)
+        offered = live.text(rf"{MARK} bundle {re.escape(name)}: offered", SCREEN_WAIT)
+        line = next((x for x in live.console.transcript.split("\n") if f"bundle {name}: offered" in x), "")
+        self.verdict(result, "media.bundle_offered", validation.check(
+            offered and NO_CREDENTIAL not in line, f"bundle {name} offered with its credential" if offered and
+            NO_CREDENTIAL not in line else f"bundle {name} not offered with its credential: {line or 'no line'}"),
+            stop=True)
+        links = re.search(rf"{MARK} links, [^\n]*", live.console.transcript)
+        result["links"] = observed.printable(links.group(0))[:300] if links else "not shown"
+        if not live.shows(console_screens.FOOTERS[1][:40]):
+            raise Failure(dv.EXIT_VERIFY, "the terminal interface did not show its first screen")
+        self.shot(live, "1-hardware")
+        reviewed = []
+        for number, words in ((2, "c request a change for the controller"), (3, "Space management card"),
+                              (5, console_screens.FOOTERS[5]), (6, "w write the session report")):
+            live.key(str(number).encode(), str(number))
+            reviewed.append((number, live.shows(words)))
+            self.shot(live, str(number))
+        self.verdict(result, "media.reviewed", validation.check(
+            all(ok for _, ok in reviewed), "screens 1, 2, 3, 5 and 6 shown" if all(ok for _, ok in reviewed) else
+            f"not shown: screen {', '.join(str(n) for n, ok in reviewed if not ok)}"))
+        live.key(b"4", "4")
+        live.shows(console_screens.FOOTERS[4][:30])
+        self.shot(live, "4-storage")
+        rows = json.loads((self.bundle / "input.json").read_text())["disks"]
+        second = serial_of(spec["candidate"] or spec["targets"][1])
+        for _ in range(next(i for i, d in enumerate(rows) if second in d["udev"].values())):
+            live.key(DOWN, "Down")
+        expected = self.plan
+        if spec["candidate"]:
+            changed = validation.changed_target(self.bundle, self.seen, second, self.now(), self.stick_value)
+            live.key(b" ", "Space")
+            shown = live.shows("The plan was recomputed")
+            digests = re.search(r"digest ([0-9a-f]{8}) -> ([0-9a-f]{8})", " ".join(self.shot(live, "4-target").split()))
+            expected, self.installed_document = changed.plan, changed.derived
+            ok = shown and digests is not None and digests.groups() == (self.plan["digest"][:8], expected["digest"][:8])
+            self.verdict(result, "media.target_changed", validation.check(ok, (
+                f"the target moved to {spec['candidate']}; the plan recomputed {digests.group(1)} -> {digests.group(2)}"
+                f", the run's own {expected['digest'][:8]}") if digests else "no recomputed plan shown"), stop=True)
+        else:
+            live.key(b" ", "Space")
+            refused = live.shows("A mirror's targets are changed on the controller")
+            self.shot(live, "4-exchange-refused")
+            self.verdict(result, "media.exchange_refused", validation.check(
+                refused, "a mirror's member is not exchanged on the console" if refused else "no refusal shown"))
+            live.key(b"k", "k")
+            kept = live.shows("is kept out")
+            self.shot(live, "4-kept-out")
+            self.verdict(result, "media.kept_out", validation.check(
+                kept, f"{spec['targets'][1]} kept out: no plan" if kept else "the keeping was not shown"))
+            live.key(b"u", "u")
+            live.shows("Undone.")
+            self.shot(live, "4-undone")
+            self.installed_document = self.document
+        live.key(b"6", "6")
+        planned = live.shows(f"Plan       {expected['digest']}")
+        self.shot(live, "6-plan")
+        if not spec["candidate"]:
+            self.verdict(result, "media.undone", validation.check(
+                planned, "the undo restored the authorized set and its plan" if planned else
+                "the plan screen shows another plan"))
+        live.key(b"7", "7")
+        live.shows("Type the host name to confirm")
+        self.shot(live, "7-approval")
+        for char in name:
+            live.key(char.encode(), char)
+        live.key(b"\r", "Enter")
+        confirmed = live.shows(f"plan {expected['digest'][:12]}")
+        self.shot(live, "7-confirmed")
+        self.verdict(result, "media.confirmed", validation.check(
+            confirmed, f"the host name typed: plan {expected['digest'][:12]} confirmed" if confirmed else
+            "no confirmation of the expected plan shown"), stop=True)
+        live.key(b"h", "h")
+        handed = live.shows("HANDED OFF: q RESTARTS INTO THE INSTALLATION")
+        self.shot(live, "7-handed-off")
+        live.key(b"q", "q")
+        self.verdict(result, "media.handed_off", validation.check(
+            handed, "handed off; every screen says what q and x do" if handed else "no handoff shown"), stop=True)
+        armed = live.text(rf"{MARK} boot-step armed: plan {expected['digest']}", MEDIA_BOOT_WAIT)
+        self.verdict(result, "media.boot_step_armed", validation.check(
+            armed, "the next boot's step checked the handoff and armed the installer, once" if armed else
+            f"the boot step did not arm plan {expected['digest'][:12]} within {MEDIA_BOOT_WAIT} s"), stop=True)
+        self.installed_plan = expected
+        result["keys"] = list(live.keys)
+
+    def install_from(self, live, vmid, result):
+        started, failure = self.d.clock(), None
+        while self.d.proxmox.vm_status(dv.NODE, vmid).get("status") != "stopped":
+            if self.installed.port_open(self.ip):
+                failure = f"{self.ip}:22 answered after about {int(self.d.clock() - started)} s: a disk booted"
+                break
+            if self.d.clock() > started + INSTALL_WAIT:
+                failure = f"VM {vmid} still running after {INSTALL_WAIT} s"
+                break
+            live.pump(5)
+        text = live.console.transcript
+        result["install_seconds"] = int(self.d.clock() - started)
+        self.verdict(result, "install.iso_found", validation.check(
+            STICK_FOUND in text, f"the console {'showed' if STICK_FOUND in text else 'did not show'} {STICK_FOUND!r}"))
+        self.verdict(result, "install.powered_off", validation.check(
+            failure is None, failure or f"powered off after about {result['install_seconds']} s"), stop=True)
+
+    # 5. Points 8 and 9.
+    def media_first_boot(self, vmid, up, result):
+        """The installed system's first boot with the stick attached (its first-boot step writes its report onto the
+        stick): the key it shows on the network; the ACPI power button once the step had the time to run."""
+        self.boot_media("media", "attached", self.spec["installed"][0], vmid, up)
+        self.wait_port(self.ip, "the installed system's first boot")
+        key = ""
+        for _ in range(6):
+            key = self.installed.keyscan(self.ip)
+            if key:
+                break
+            self.d.sleep(10)
+        self.d.sleep(FIRST_BOOT_SETTLE)
+        self.own(self.name, up)
+        self.host.script("powerdown", vmid, up["lease"])
+        self.wait_stopped(vmid, SHUTDOWN_WAIT, "the installed system's shutdown")
+        self.stop_media(vmid, up)
+        self.verdict(result, "media.first_boot", validation.check(
+            bool(key), "the installed system's first boot, the stick attached, showed its host key" if key else
+            "no host key shown at the first boot"), stop=True)
+        return key
+
+    def read_offline(self, vmid, up, result):
+        self.own(self.name, up)
+        self.host.script("boot-disk", vmid, up["lease"], OS_SLOT)
+        self.debian_up("the Debian system after the installation")
+        targets = [by_id({"serial": serial_of(s)}) for s in self.spec["installed"]]
+        if self.zfs:
+            self.verdict(result, "installed.mirror", validation.mirror_check(self.listing("installed", "after"),
+                                                                             list(self.spec["installed"])))
+            code, out, err = self.guest.root(self.ip, validation.READ_INSTALLED_ZFS, *targets, timeout=900)
+        else:
+            code, out, err = self.guest.root(self.ip, validation.READ_INSTALLED, *targets, timeout=900)
+        found = validation.installed_of(out)
+        write_private(self.work / "installed-offline.txt", out)
+        if code != 0 or found is None:
+            raise Failure(dv.EXIT_VERIFY, f"the installed system was not read from its disk (exit {code}): "
+                                          f"{observed.printable(err.strip()[-300:])}")
+        self.power_off(self.ip)
+        self.wait_stopped(vmid, STOP_WAIT, "the Debian system's power-off")
+        return found
+
+    def media_ssh(self, vmid, up, result):
+        """The installed system's second boot (without the stick), as root over SSH with the pinned key: the
+        verification's commands, the report's files as the first-boot step read them, the first-boot units."""
+        self.own(self.name, up)
+        self.host.script("boot-disk", vmid, up["lease"], self.spec["installed"][0])
+        self.wait_port(self.ip, "the installed system's second boot")
+        state = self.retried(lambda: self.installed.root(self.ip, "systemctl is-system-running --wait || true",
+                                                         timeout=600), "the installed system over SSH")
+        seen = {"state": state.strip()}
+        for key, command in {**installation.VERIFY_COMMANDS, "keys": validation.private_key_scan_command()}.items():
+            seen[key] = self.installed.root(self.ip, command, timeout=1800)[1]
+        seen["passwords"] = self.installed.root(self.ip, validation.password_scan_command(),
+                                                data=self.password.encode() + b"\n", timeout=1800)[1]
+        facts = validation.report_facts_of(self.installed.root(self.ip, validation.report_facts_command(),
+                                                               timeout=120)[1])
+        units = self.installed.root(self.ip, FIRST_BOOT_UNITS, timeout=120)[1]
+        write_private(self.work / "installed-ssh.json", json.dumps(seen, indent=1) + "\n")
+        write_private(self.work / "installed-first-boot-units.txt", units)
+        result["first_boot_units"] = [observed.printable(x)[:200] for x in units.split("DOKU-STICK-STEP")[0].splitlines()
+                                      if x.startswith(("DOKU-UNIT", "Id=", "ActiveState=", "Result=", "Before=",
+                                                       "before "))][:40]
+        result["stick_step"] = [observed.printable(x)[:200] for x in
+                                units.split("DOKU-STICK-STEP", 1)[-1].strip().splitlines()][:10]
+        self.ssh_seen = seen
+        self.report_bytes = validation.first_boot_report_bytes(facts) if len(facts) == len(validation.REPORT_FACTS) \
+            else None
+        self.installed.root(self.ip, "systemctl poweroff", timeout=60)  # the connection may drop: the VM's state decides
+        self.wait_stopped(vmid, SHUTDOWN_WAIT, "the installed system's power-off")
+
+    # 6. Points 10 and 11.
+    def result_boot(self, vmid, up, result):
+        """A live boot of the stick after the installation, ahead of the installed disk: the report read back, the
+        bundle without its credential, no boot step, no installer, no disk written."""
+        before = self.slot_digests(vmid, self.spec["installed"])
+        self.boot_media("media", "live", self.spec["installed"][0], vmid, up)
+        live = Live(self, vmid)
+        try:
+            reached = live.text(rf"{MARK} bundle {re.escape(self.name)}: ", MEDIA_BOOT_WAIT)
+            if live.shows(console_screens.FOOTERS[1][:40]):
+                self.shot(live, "result-boot")
+            live.key(b"q", "q")
+            live.text(rf"{MARK} nothing handed off", SCREEN_WAIT)
+            self.wait_stopped(vmid, LIVE_STOP_WAIT, "the live system's power-off after the result was read")
+        finally:
+            live.close()
+        text = self.keep_live("result-boot", live)
+        self.stop_media(vmid, up)
+        shown = validation.results_shown(text)
+        result["results_shown"] = {k: list(v) for k, v in shown.items()}
+        mine = [v for k, v in shown.items() if k.startswith(f"{self.name}-")]
+        digest = hashlib.sha256(self.report_bytes).hexdigest() if self.report_bytes else None
+        same = len(mine) == 1 and digest is not None and mine[0][2] == digest
+        self.verdict(result, "media.result_recovered", validation.check(same, (
+            f"one report of {self.name} on the stick; its SHA-256 is the one the installed system's files give" if same
+            else f"{len(mine)} report(s) of {self.name} on the stick ({', '.join(v[2][:16] for v in mine) or 'none'}); "
+                 f"the installed system's files give {digest[:16] if digest else 'nothing'}")))
+        self.claimed = installation.read_report(json.loads(self.report_bytes)) if same else None
+        self.verdict(result, "media.safe_reboot", validation.check(
+            reached, "the live system came up with the stick ahead of the installed disk" if reached else
+            "no launcher line of the bundle"))
+        quiet = "boot-step" not in text and STICK_FOUND not in text
+        self.verdict(result, "media.no_second_installation", validation.check(
+            quiet, "no handoff in force, no installer" if quiet else "a boot step or the installer ran"))
+        self.verdict(result, "media.crypt_removed", validation.check(
+            NO_CREDENTIAL in text, "the bundle is offered without its credential: the boot step removed it" if
+            NO_CREDENTIAL in text else "the bundle still holds its credential, or was not offered"))
+        self.unchanged("safe", before, self.slot_digests(vmid, self.spec["installed"]))
+
+    def installation_result(self, result):
+        """The doku.installation-result/1 of the plan the console handed off, from the package's producer."""
+        checks = {n: c for n, c in result["checks"].items() if n.startswith(INSTALLATION_CHECKS + ("stick.",))}
+        made = installation.build(self.installed_plan, self.installed_document, self.ssh_seen, checks)
+        write_private(self.work / "installation-result.json", json.dumps(made, indent=1, sort_keys=True) + "\n")
+        result["installation_result"] = {"status": made["status"], "file": "installation-result.json"}
+
+    def body(self, result, name, vmid, ip, up):
+        self.result, self.name, self.ip, self.vmid_now = result, name, ip, vmid
+        self.installed.known_hosts = self.work / "installed_known_hosts"
+        self.password = base64.urlsafe_b64encode(os.urandom(24)).decode().rstrip("=")
+        self.stage_settings = self.settings_path
+        if self.zfs:  # the mirror's profile is the storage-protection runs' own
+            self.protection_path = self.stage_settings = self.work / "settings-storage-protection.yaml"
+            write_private(self.protection_path, yaml.safe_dump(validation.protection_settings(
+                yaml.safe_load(Path(self.settings_path).read_text())), sort_keys=False))
+        self.tools_ready(result)
+        source, live = self.tools.source_iso(self.settings), self.tools.live_iso(self.settings)
+        release_dir = bootstrap.private_dir(self.work / "release")
+        self.tools.stage(["release", "--settings", self.settings_path, "--workdir", release_dir, "--source-iso",
+                          source], self.password)
+        self.made = {"stage_dir": release_dir, "input": None, "release": release_dir / "release", "live": live,
+                     "name": name}
+        self.media_stick("universal", [])
+        self.put_media("universal", vmid, up)
+        self.kept_disks(vmid, up, result)
+        self.boot_media("universal", "attached", OS_SLOT, vmid, up)
+        self.debian_up("the Debian system with the stick attached")
+        self.root_ok(f"{OLD_STICK_SLOT} was not wiped", "wiped", validation.WIPE, OLD_STICK_SLOT, timeout=1800)
+        self.seen = self.observe(ip)
+        sticks_seen = [d for d in self.seen["storage"] if d.get("kind") == "usb" and d.get("removable") is True]
+        self.power_off(ip)
+        self.wait_stopped(vmid, STOP_WAIT, "the Debian system's power-off")
+        self.stop_media(vmid, up)
+        self.verdict(result, "media.stick_seen", validation.check(
+            len(sticks_seen) == 1, f"{len(sticks_seen)} removable USB disk(s) in the observation: the stick's"),
+            stop=True)
+        self.stick_value = next(sticks_seen[0]["udev"][k] for k in observed.FILTER_KEYS if sticks_seen[0]["udev"].get(k))
+        self.free_stick(name, vmid, up, "universal")
+        self.media_plan(result)
+        self.media_stick("media", [self.bundle])
+        self.put_media("media", vmid, up)
+        for case in ("stale", "expired"):
+            self.control(case, vmid, up, result)
+        self.handoff_flow(vmid, up, result)
+        pinned = self.media_first_boot(vmid, up, result)
+        offline = self.read_offline(vmid, up, result)
+        self.verdict(result, "installed.host_key_pinned", validation.host_key_check(pinned, offline["keys"]), stop=True)
+        self.verdict(result, "installed.login_screen", validation.login_screen_check(offline["report"].get("issue"),
+                                                                                     pinned))
+        self.installed.pin(ip, pinned)
+        self.media_ssh(vmid, up, result)
+        self.result_boot(vmid, up, result)
+        checks = installation.verification(self.installed_document, self.ssh_seen, pinned, claimed=self.claimed)
+        if self.claimed is None:
+            checks["stick.report_agrees"] = validation.check(False, "the stick's report was not recovered")
+        for check_name, found in checks.items():
+            self.verdict(result, check_name, found)
+        self.verdict(result, "installed.first_boot_once", validation.once_check(offline["report"].get("done"),
+                                                                                self.ssh_seen["done"]))
+        self.verdict(result, "kept.unclean_at_the_end", validation.unchanged_check(
+            self.kept_before[UNCLEAN_SLOT], self.slot_digests(vmid, self.spec["installed"])[UNCLEAN_SLOT],
+            f"{UNCLEAN_SLOT}, left unclean, through every boot of the run"))
+        self.installation_result(result)
+        self.free_stick(name, vmid, up, "media")
+
+    def report(self, result):
+        lines = [f"# Single media, group {self.group} (#1236 increment 3)", "", "| point | shown by | outcome |",
+                 "|---|---|---|"]
+        for point in POINTS:
+            entry = (result.get("points") or {}).get(point) or {}
+            names = entry.get("checks", [])
+            outcome = "passed" if entry.get("ok") else "not shown" if not names else "failed"
+            lines.append(f"| {point} | {', '.join(f'`{c}`' for c in names) or '-'} | {outcome} |")
+        network = result.get("network") or {}
+        lines += ["", f"- links: {result.get('links', 'not shown')}",
+                  f"- the VM's card (its tap's counters): at the start {network.get('at_start')}, at the boot step "
+                  f"{network.get('at_the_boot_step')}",
+                  "- controls: " + ("; ".join(f"{c}: {' / '.join(v['reasons']) or 'no reason shown'}"
+                                              for c, v in (result.get("controls") or {}).items()) or "none ran"),
+                  f"- old stick on {OLD_STICK_SLOT}: {', '.join(result.get('old_stick_labels') or []) or 'not made'}",
+                  f"- results read back at the next live boot: {result.get('results_shown', 'none')}",
+                  f"- Proxmox's first-boot units and what waits for them: "
+                  f"{'; '.join(result.get('first_boot_units') or []) or 'not read'}",
+                  f"- the stick step's log: {'; '.join(result.get('stick_step') or []) or 'not read'}",
+                  f"- keys typed: {' '.join(result.get('keys') or []) or 'none'}",
+                  f"- screens: {', '.join(result.get('screens') or []) or 'none'}", "", "**Checks**", ""]
+        for name, found in result["checks"].items():
+            lines.append(f"- {'ok' if found['ok'] else 'FAILED'} `{name}`: {found['detail']}")
+        for case, seen in (result.get("console_seen") or {}).items():
+            lines.append(f"- console {case}: " + ("; ".join(f"`{line}`" for line in seen[:20]) or "no line of interest"))
+        if result.get("installation_result"):
+            written = json.loads((self.work / result["installation_result"]["file"]).read_text())
+            lines += [""] + installation.summary(written)
+        lines += ["", f"Status: {result.get('status')}; error: {result.get('error')}",
+                  f"Teardown: {result.get('teardown')}", f"Leftovers on the host: {self.leftovers_seen}"]
+        return "\n".join(lines) + "\n"
+
+
 def write_private(path, text):
     dv.write_private(path, text)
 
@@ -2538,7 +3342,7 @@ def parse(argv):
     parser.add_argument("--known-hosts", default=os.environ.get("KNOWN_HOSTS", str(Path.home() / ".ssh/known_hosts")))
     parser.add_argument("--lock-timeout", type=int, default=300)
     sub = parser.add_subparsers(dest="command", required=True)
-    for command in ("live-discovery", "install", STICK_MACHINE, PROTECT_MACHINE):
+    for command in ("live-discovery", "install", STICK_MACHINE, PROTECT_MACHINE, MEDIA_MACHINE):
         run = sub.add_parser(command)
         run.add_argument("--owner", required=True)
         run.add_argument("--ttl", default="24h")
@@ -2546,6 +3350,8 @@ def parse(argv):
         run.add_argument("--keep-on-failure", action="store_true")
         if command == PROTECT_MACHINE:
             run.add_argument("--group", required=True, choices=list(PROTECT_GROUPS))
+        if command == MEDIA_MACHINE:
+            run.add_argument("--group", required=True, choices=list(MEDIA_GROUPS))
         if command == "live-discovery":
             run.add_argument("--extra-parameters", default="")
         else:
@@ -2566,9 +3372,10 @@ def execute(args, deps, host, guest, installed=None, tools=None):
     try:
         settings = bootstrap.load_settings(SETTINGS)
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        if args.command in ("install", STICK_MACHINE, PROTECT_MACHINE):
-            kind = {"install": Installation, STICK_MACHINE: SingleStick, PROTECT_MACHINE: StorageProtection}[args.command]
-            extra = {"group": args.group} if args.command == PROTECT_MACHINE else {}
+        if args.command in ("install", STICK_MACHINE, PROTECT_MACHINE, MEDIA_MACHINE):
+            kind = {"install": Installation, STICK_MACHINE: SingleStick, PROTECT_MACHINE: StorageProtection,
+                    MEDIA_MACHINE: SingleMedia}[args.command]
+            extra = {"group": args.group} if args.command in (PROTECT_MACHINE, MEDIA_MACHINE) else {}
             work = Path(args.work_dir) / (f"{args.command}-{args.group}-{stamp}" if extra else f"{args.command}-{stamp}")
             run = kind(dv.Workflow(deps, args.pve_endpoint), host, guest, installed or Installed(),
                        tools or Tools(args.download), settings, Path(discovery.__file__).read_bytes(), work, args.owner,

@@ -408,6 +408,31 @@ cat /mnt/installed/etc/issue.d/ssh-host-keys.issue 2>/dev/null || true
 echo DOKU-INSTALLED-END
 """
 
+# The same reading of a two-disk ZFS mirror (#1236, the single-media run's mirror group): the pool imported read-only
+# under an alternate root (nothing is written to its disks), only when both its devices are partitions of the two
+# given disks and no pool of that name is imported already; its root file system mounted from it, read, the pool
+# exported. ZFS must be loaded (the run's tools, comment 5409).
+READ_INSTALLED_ZFS = r"""set -euo pipefail
+shopt -s inherit_errexit
+first="$1"; second="$2"
+for disk in "$first" "$second"; do
+  case "$disk" in /dev/disk/by-id/scsi-0QEMU_QEMU_HARDDISK_drive-scsi[1-7]) ;; *) echo "refused: $disk" >&2; exit 2 ;; esac
+done
+[ "$first" != "$second" ] || { echo "refused: one disk given twice" >&2; exit 2; }
+a="$(readlink -f "$first")"; b="$(readlink -f "$second")"
+if zpool list -H -o name rpool >/dev/null 2>&1; then echo "refused: a pool rpool is imported already" >&2; exit 2; fi
+mkdir -p /mnt/installed
+cleanup() { zpool export rpool 2>/dev/null || true; }
+trap cleanup EXIT
+zpool import -N -o readonly=on -R /mnt/installed -d "$(dirname -- "$first")" rpool
+devices="$(zpool status -P rpool | awk '$1 ~ /^\// {print $1}')"
+[ "$(wc -l <<<"$devices")" = 2 ] || { echo "refused: rpool has not two devices: $devices" >&2; exit 2; }
+for dev in $devices; do
+  case "$(readlink -f "$dev")" in "$a"[0-9]*|"$b"[0-9]*) ;; *) echo "refused: rpool has $dev, not a partition of the targets" >&2; exit 2 ;; esac
+done
+zfs mount -o ro rpool/ROOT/pve-1
+""" + READ_INSTALLED[READ_INSTALLED.index("echo DOKU-INSTALLED-KEYS"):]
+
 
 def installed_of(text):
     """What READ_INSTALLED printed: {"keys": [public key lines], "report": {name: text}}; None without its end mark."""
