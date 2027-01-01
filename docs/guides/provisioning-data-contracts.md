@@ -1,6 +1,6 @@
 ---
 title: Provisioning data contracts
-description: 'The provisioning documents (observation, host intent, input, plan, installation result): ids, producers, consumers, schemas, compatibility policy, how to change one.'
+description: 'The provisioning documents (observation, host intent, input, plan, envelope, installation result): ids, producers, consumers, schemas, compatibility policy, how to change one.'
 published: true
 tags:
 - guide
@@ -10,13 +10,13 @@ tags:
 - netbox
 - contracts
 editor: markdown
-date: '2026-12-31T00:00:00.000Z'
+date: '2027-01-01T00:00:00.000Z'
 dateCreated: '2026-12-31T00:00:00.000Z'
 ---
 
 # Provisioning data contracts
 
-> **ID:** GUIDE-provisioning-data-contracts · **Type:** guide · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [765c78120c99](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/765c78120c99a7145724acedf35db08681f9cbf0/docs/guides/provisioning-data-contracts.md) · `docs/guides/provisioning-data-contracts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/provisioning-data-contracts.md)
+> **ID:** GUIDE-provisioning-data-contracts · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [412f3c6d733d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/412f3c6d733dee04ccbf0044082bbef4ab4c42f9/docs/guides/provisioning-data-contracts.md) · `docs/guides/provisioning-data-contracts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/provisioning-data-contracts.md)
 >
 > **Related:** [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation)
 
@@ -33,6 +33,7 @@ schema files, their fixtures and the tests below are the contract.
 | `doku.host-intent/1` (today `doku.netbox-host-intent/1`, renamed before doku-netbox 0.5.0 is tagged) | PhysicalHost and DeploymentIntent | doku-netbox | doku-netbox-sdk (#1153) | doku-netbox-sdk's | the input stage |
 | `doku.deployment-input/1` | the generator's input: the intent merged with the observation | the input stage (not written yet: the inputs are made by hand or by `validation.vm_input`) | `…/schemas/deployment-input-1.schema.json` | `…/tests/fixtures/deployment-input.json` | the generator (`check-input`, `plan`, `iso`) |
 | `doku.deployment-plan/1` (`doku.installation-plan/1` until #1152) | DeploymentPlan: what the operator authorizes, and its digest | the generator (`plan.build`) | `…/schemas/deployment-plan-1.schema.json` | `…/tests/fixtures/deployment-plan.json` (the generator's output for the input fixture) | the iso stage (`plan.verify`), the operator's authorization |
+| `doku.authorization-envelope/1` | AuthorizationEnvelope: what the operator's decision for one machine allows to be installed on it, and the choices it leaves to the machine's console | controller-side code only: the `envelope` stage (`envelope.build`), behind the stick stage's gate (the authorized digest of the base input's plan) | `…/schemas/authorization-envelope-1.schema.json` | `…/tests/fixtures/authorization-envelope.json` (the producer's output for the input fixture) | the provisioning terminal interface (`envelope.read`, `envelope.derived_refusals`; #1235) |
 | `doku.installation-result/1` | InstallationResult: the first-boot report and the post-installation checks, bound to the plan and the device | first boot and the verification (`installation_result.verification`, `installation_result.build`) | `…/schemas/installation-result-1.schema.json` | `…/tests/fixtures/installation-result.json` (the producer's output for the synthetic plan and `installed-system.json`) | doku-netbox (post-installation reconciliation), the installation run's `report.md` (`installation_result.summary`, which reads the written file through `read`) |
 
 Internal, not contracts: `doku.installation-manifest/1` (the iso stage's record of what it built, read back only by the
@@ -48,6 +49,31 @@ reads. In `doku.installation-result/1`, `device` and `plan_digest` are the plan'
 installer wrote; `installed.*`, the installed system, `installed.identity` among them: the management card's MAC and
 the firmware's UUID and serial are the plan's; `excluded.*`, the kept disk at the end), none of the harness's own. Which
 NetBox field each one may change is doku-netbox's decision (#1153).
+
+What `doku.authorization-envelope/1` binds and opens (#1235, the lead's comment 5292). It binds one base deployment
+input by its SHA-256, the digest of that input's plan the operator authorized (`base_plan`: the console makes that plan
+again and refuses when its digest differs, so a changed profile, pin or first-boot script is never accepted under the
+same layout name; review 1, finding 4), the device, the candidate disks by the identity the answer file selects them by (the base input's
+target first, with every signature it holds approved for destruction), the management cards allowed (the base input's
+first), the layouts allowed (today the base input's profile: no profile lists an alternative layout yet), its creation
+time, its expiry (never beyond the base input's plan) and the decision's reference. A derived input, the one the console
+plans, may differ from the base input only in three places: which candidate is the target (its approvals copied from the
+envelope), a candidate kept out, and the management card among those allowed. Any other difference is refused by
+`derived_refusals` and named as a change for the controller, which makes a new envelope; the derived input then goes
+through `deployment_input.check` and `plan.build` unchanged, so every refusal of those still applies. The producer
+refuses a candidate that is removable or of unknown removability, on USB, holds a signature it does not approve, or
+that the input's own checks would refuse as the target. **An envelope that opens more than the authorized plan** (a
+candidate the plan keeps, a card other than its management card) is made in two steps (review 1, finding 5): the first
+prints one `MAY BE ERASED` line per such candidate (size, model, stable identity) and one per extra card, then the
+envelope's digest, and writes nothing usable (`envelope-pending.json` is not an envelope); the second writes
+`envelope.json` only when given that digest as the operator authorized it (`--authorized-envelope-digest`,
+`PROXMOX_ENVELOPE_DIGEST`), after making it again from the same inputs and comparing; one that opens nothing more needs
+only the plan's authorized digest. A new plan discards both files. The console reads an envelope and never makes, widens or
+extends one; an altered one fails its digest. The on-site confirmation binds the derived plan's digest, not the
+envelope. **Its window is read against the reader's clock:** offline that is the machine's own clock, which may be
+wrong, so an offline expiry is only as good as that clock; a clock before the creation time is refused as firmly as one
+after the expiry, and both times are shown. Connected, the controller's clock decides. An envelope holds serials and
+disk identities: it stays private (under `.local/` on the workstation), never committed; the fixture is synthetic.
 
 What a consumer of `doku.installation-result/1` checks beyond the schema, which cannot state it (`read` does; the
 schema's `description` lists the same duties, so a copy of the schema carries them): every required check is listed
@@ -88,7 +114,7 @@ with the doku-netbox pin).
 ## Changing a contract
 
 1. Change the schema file with its producer, in one change set: the producer's code, the schema, the fixture
-   (regenerate it with its producer: `DOKU_WRITE_CONTRACT_FIXTURES=1` for the plan and the result,
+   (regenerate it with its producer: `DOKU_WRITE_CONTRACT_FIXTURES=1` for the plan, the result and the envelope,
    `DOKU_WRITE_OBSERVATION_FIXTURE=1` for the observation, then review the difference) and the tests.
 2. Decide the major by policy 3: only an added optional field whose consumers' copies all move in this same change
    set, before any producer emits it, keeps it. Anything else is a new contract id, a new schema file and a new
@@ -106,6 +132,11 @@ with the doku-netbox pin).
   older than the plan, report facts that disagree with the live system, null facts, a failed check, details made one
   short printable line) and its consumer (`read`, the contradictory fixture, `summary`). The observation's producer and
   fixture: `test_collector.py`; the input's consumer: `test_generator.py`.
+- `tools/doku_proxmox_bootstrap/tests/test_envelope.py`: the envelope's producer (its fixture byte for byte, what it
+  binds, each refusal, a candidate the input's checks would refuse), its stage (behind the gate, written at mode 0600),
+  its reader (an altered or widened envelope, another input or device, the clock before the creation and after the
+  expiry, another major) and the derived-input check (the three opened choices accepted and still checked; each other
+  difference named as a change for the controller; approvals only from the envelope).
 - `tests/proxmox-install-validate.py`: the installation run writes its `doku.installation-result/1` after its last
   check, from the producer, with every installation check: `passed`, or `failed` with the failing check (the installer
   writing the kept or the Debian disk, the kept disk changed at the end, another machine's UUID, a report naming another
