@@ -2580,7 +2580,9 @@ class ProtectWorld(World):
             else:
                 lines += ["label: gpt", f"label-id: {slot}-{self.version[slot]}", f"device: {dev}", "",
                           f"{dev}1 : start=2048, size=1048576, type=6A898CC3"]
-            lines += ["DOKU-LISTING blkid", f"DEVNAME={dev}"] + ([f"TYPE={kind}"] if kind != "blank" else []) + [""]
+            # PART_ENTRY_DISK follows the kernel's enumeration, as the parent's device number does (comment 5433).
+            lines += ["DOKU-LISTING blkid", f"DEVNAME={dev}"] + ([f"TYPE={kind}"] if kind != "blank" else []) + [
+                f"PART_ENTRY_DISK=number-of-{names[slot]}", ""]
         lines.append("DOKU-LISTING zpool")
         if not any(c[0] == validation.PROTECT_TOOLS and c[1] == ("yes",) for c in self.guest_calls):
             lines.append("no ZFS tools")
@@ -2856,6 +2858,46 @@ def test_zfs_for_every_kernel():
         done = subprocess.run([bash, "-c", validation.LISTING, "doku"], capture_output=True, text=True, timeout=30,
                               env={"PATH": str(stubs), "RUNNING": new})
         assert validation.listing_of(done.stdout)["dkms"] == "no dkms", done.stdout
+
+
+def test_metadata_beside_the_enumeration():
+    """Comment 5433: the refusals run's other-pool case listed scsi3 as sde before and sdd after the restart, and
+    blkid's PART_ENTRY_DISK, the parent disk's device number, followed it (8:64, then 8:48); nothing else differed.
+    The device's name and number are no metadata of the disk: that listing is as it was; any other key still counts."""
+    def listing(dev, number, size="8370176", label="dokuforeign", uuid="5f0e9a1c2b3d4e6f"):
+        lines = [f"DOKU-LISTING disk scsi3 {dev}", "DOKU-LISTING sfdisk", "label: gpt",
+                 "label-id: 0C3F3A9E-1D2B-4C5A-9E8F-7A6B5C4D3E2F", f"device: {dev}", "unit: sectors",
+                 f"{dev}1 : start=2048, size={size}, type=6A898CC3-1DD2-11B2-99A6-080020736631, "
+                 'uuid=1B2C3D4E-5F60-4718-8293-A4B5C6D7E8F9, name="zfs-5f0e9a1c2b3d4e6f"',
+                 f"{dev}9 : start=8372224, size=16384, type=6A945A3B-1DD2-11B2-99A6-080020736631",
+                 "DOKU-LISTING blkid", f"DEVNAME={dev}", "PTUUID=0c3f3a9e-1d2b-4c5a-9e8f-7a6b5c4d3e2f", "PTTYPE=gpt", "",
+                 f"DEVNAME={dev}1", f"LABEL={label}", "VERSION=5000", f"UUID={uuid}", "TYPE=zfs_member", "USAGE=filesystem",
+                 "PART_ENTRY_SCHEME=gpt", 'PART_ENTRY_NAME=zfs-5f0e9a1c2b3d4e6f',
+                 "PART_ENTRY_UUID=1b2c3d4e-5f60-4718-8293-a4b5c6d7e8f9",
+                 "PART_ENTRY_TYPE=6a898cc3-1dd2-11b2-99a6-080020736631", "PART_ENTRY_NUMBER=1",
+                 "PART_ENTRY_OFFSET=2048", f"PART_ENTRY_SIZE={size}", f"PART_ENTRY_DISK={number}", "",
+                 f"DEVNAME={dev}9", "PART_ENTRY_SCHEME=gpt", "PART_ENTRY_UUID=2c3d4e5f-6071-4829-93a4-b5c6d7e8f9a0",
+                 "PART_ENTRY_TYPE=6a945a3b-1dd2-11b2-99a6-080020736631", "PART_ENTRY_NUMBER=9",
+                 "PART_ENTRY_OFFSET=8372224", "PART_ENTRY_SIZE=16384", f"PART_ENTRY_DISK={number}", "",
+                 "DOKU-LISTING zpool", "DOKU-LISTING pvs", "DOKU-LISTING vgs", "DOKU-LISTING kernel",
+                 "6.12.124-syn-cloud-amd64", "DOKU-LISTING dkms", "DOKU-LISTING end"]
+        return validation.listing_of("\n".join(lines) + "\n")
+
+    before, after = listing("/dev/sde", "8:64"), listing("/dev/sdd", "8:48")
+    assert before["disks"]["scsi3"]["blkid"] != after["disks"]["scsi3"]["blkid"], "the run's difference, reproduced"
+    assert validation.metadata_check(before, after, "scsi3")["ok"], validation.metadata_check(before, after, "scsi3")
+    assert validation.DEVICE_ONLY_KEYS == ("PART_ENTRY_DISK",)
+    # What is on the disk still counts, whatever its device: a partition's size, the pool's name, its identity.
+    for changed in (listing("/dev/sdd", "8:48", size="8370175"), listing("/dev/sdd", "8:48", label="rpool"),
+                    listing("/dev/sdd", "8:48", uuid="6a1f0b2d3c4e5f70"), listing("/dev/sde", "8:64", size="8370175")):
+        assert not validation.metadata_check(before, changed, "scsi3")["ok"]
+    # The device name is a placeholder, not left out: a partition listed under another number still differs.
+    renumbered = listing("/dev/sdd", "8:48")
+    renumbered["disks"]["scsi3"]["blkid"] = renumbered["disks"]["scsi3"]["blkid"].replace("DEVNAME=/dev/sdd9", "DEVNAME=/dev/sdd8")
+    assert not validation.metadata_check(before, renumbered, "scsi3")["ok"]
+    # Only the key itself is left out, not a line that merely contains its name.
+    labelled = listing("/dev/sdd", "8:48", label="PART_ENTRY_DISK=8:64")
+    assert not validation.metadata_check(listing("/dev/sde", "8:64", label="PART_ENTRY_DISK=8:48"), labelled, "scsi3")["ok"]
 
 
 def test_blank_probe():
@@ -3212,7 +3254,7 @@ def main():
                  test_install_network_matches_the_root, test_install_entry_point, test_install_host_scripts, test_host_transport,
                  test_real_stage_and_installed, test_workstation_space, test_the_single_stick_run, test_single_stick_failures,
                  test_stick_host_scripts, test_nvme_host_scripts, test_protection_package_parts,
-                 test_blank_probe, test_zfs_for_every_kernel, test_the_storage_protection_runs, test_storage_protection_entry_and_target,
+                 test_blank_probe, test_metadata_beside_the_enumeration, test_zfs_for_every_kernel, test_the_storage_protection_runs, test_storage_protection_entry_and_target,
                  test_secret_lines, test_stage_detail, test_single_stick_entry_and_target,
                  test_ppm_to_png):
         test()
