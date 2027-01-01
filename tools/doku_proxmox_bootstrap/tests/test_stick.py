@@ -41,11 +41,23 @@ def sbin(name):
     return shutil.which(name) or shutil.which(name, path="/usr/sbin:/sbin")
 
 
+# What the container's xorriso reads back from a --pxe output (run 1 of #1236, comment 5246: the mode file, the disk
+# info as the cd builder writes it, the known SORRY), for the synthetic release.
+READBACK = {
+    "auto-installer-mode.toml": 'mode = "partition"\npartition_label = "proxmox-ais"\n\n[http]\n',
+    "disk-info": "PRODUCT='pve'\nPRODUCTLONG='Proxmox VE'\nRELEASE='9.3'\nISORELEASE='1'\nISONAME='proxmox-ve'\n",
+    "answer": "absent\n",
+    "xorriso.log": "xorriso 1.5.6 : RockRidge filesystem manipulator, libburnia project.\n\n"
+                   "libburn : SORRY : Read start address 882848s larger than number of readable blocks 835840\n",
+}
+
+
 class Engine:
-    """docker run …: plays the release or the assembly recipe, writing what each would leave in /work."""
-    def __init__(self, fail=False, inspected="Product:       Proxmox VE 9.3-1\nAuto-install:  enabled\nFetch mode:    partition\n",
-                 sums=None, size=None):
-        self.fail, self.inspected, self.sums, self.size, self.calls, self.envs = fail, inspected, sums, size, [], []
+    """docker run …: plays the release or the assembly recipe, writing what each would leave in /work. readback: the
+    files the release's xorriso read-back writes, changed (a value) or missing (None)."""
+    def __init__(self, fail=False, readback=None, sums=None, size=None):
+        self.fail, self.sums, self.size, self.calls, self.envs = fail, sums, size, [], []
+        self.readback = {**READBACK, **(readback or {})}
 
     def __call__(self, argv, env=None, **kwargs):
         self.calls.append(argv)
@@ -66,7 +78,14 @@ class Engine:
             lines = self.sums if self.sums is not None else [
                 f"{hashlib.sha256((release / n).read_bytes()).hexdigest()}  {n}" for n in stick.RELEASE_FILES]
             (release / "SHA256SUMS").write_text("\n".join(lines) + "\n")
-            (work / "inspected.txt").write_text(self.inspected)
+            (work / "readback").mkdir()
+            # prepare-iso embeds the first-boot script it was given (/work/first-boot.sh) as /proxmox-first-boot
+            (work / "readback" / "proxmox-first-boot").write_bytes((work / "first-boot.sh").read_bytes())
+            for name, text in self.readback.items():
+                if text is not None:
+                    (work / "readback" / name).write_text(text)
+                else:
+                    (work / "readback" / name).unlink(missing_ok=True)
         else:
             total = int(re.search(r"truncate -s ([0-9]+) stick\.img", script).group(1))
             with open(work / "stick.img", "wb") as image:
@@ -164,8 +183,22 @@ class Recipes(unittest.TestCase):
         self.assertIn("prepare-iso /source/proxmox-ve_9.3-1.iso --fetch-from partition --on-first-boot /work/first-boot.sh "
                       "--pxe --output /work/release --tmp /work", script)
         self.assertIn("mv /work/release/proxmox-ve_9.3-1-auto-from-partition.iso /work/release/pve.iso", script)
-        for absent in ("--answer-file", "validate-answer", "--show-sensitive", "--partition-label"):
+        for absent in ("--answer-file", "validate-answer", "--show-sensitive", "--partition-label", "inspect-iso"):
             self.assertNotIn(absent, script)
+        # The read-back by the container's xorriso at the threshold FAILURE (comment 5246): the known SORRY of a --pxe
+        # image passes, a missing file does not; whether /answer.toml is there is asked apart.
+        steps = script.split(" && ")
+        self.assertIn("xorriso -return_with FAILURE 32 -osirrox on -indev /work/release/pve.iso -extract /auto-installer-mode.toml "
+                      "/work/readback/auto-installer-mode.toml -extract /proxmox-first-boot /work/readback/proxmox-first-boot "
+                      "-extract /.disk/info /work/readback/disk-info 2> /work/readback/xorriso.log", steps)
+        self.assertLess(steps.index("mv /work/release/proxmox-ve_9.3-1-auto-from-partition.iso /work/release/pve.iso"),
+                        [i for i, s in enumerate(steps) if "-extract /.disk/info" in s][0])
+        self.assertIn("if xorriso -return_with FAILURE 32 -osirrox on -indev /work/release/pve.iso -extract /answer.toml "
+                      "/work/readback/answer.toml 2>/dev/null; then echo present; else echo absent; fi > /work/readback/answer", steps)
+        # Every exit hands the run's directory back, before anything is written into it (run 1: a root-owned release left).
+        self.assertEqual(steps[:4], ["trap 'chown -R \"$HOST_IDS\" /work 2>/dev/null || true' EXIT", "trap 'exit 143' TERM",
+                                     "trap 'exit 129' HUP", "trap 'exit 130' INT"])
+        self.assertEqual(subprocess.run(["sh", "-n", "-c", script]).returncode, 0)
         self.assertIn("ca-certificates curl xorriso mtools", script)
         self.assertLess(script.index("sha256sum -c"), script.index("proxmox-auto-install-assistant="))
         self.assertIn("-indev /source/proxmox-ve_9.3-1.iso -extract /efi.img", script)
@@ -247,16 +280,40 @@ class Build(unittest.TestCase):
         self.assertEqual([p.name for p in self.work.iterdir()], ["release"])
 
     def test_release_refusals(self):
+        mode, info = READBACK["auto-installer-mode.toml"], READBACK["disk-info"]
         bad = [(Engine(fail=True), "the assistant failed"),
-               (Engine(inspected="Fetch mode:    iso\n"), "fetch mode partition"),
-               (Engine(inspected="Fetch mode:    partition\nPartition label: other\n"), "fetch mode partition"),
-               (Engine(inspected="Fetch mode:    partition\nAnswer file:\n[global]\n"), "holds an answer file"),
+               (Engine(readback={"auto-installer-mode.toml": mode.replace('"partition"\n', '"iso"\n', 1)}), "fetch mode partition"),
+               (Engine(readback={"auto-installer-mode.toml": mode.replace("proxmox-ais", "other")}), "fetch mode partition"),
+               (Engine(readback={"auto-installer-mode.toml": mode + 'url = "https://example.test/answer"\n'}), "fetch mode partition"),
+               (Engine(readback={"auto-installer-mode.toml": mode + "[other]\n"}), "fetch mode partition"),
+               (Engine(readback={"auto-installer-mode.toml": "mode = partition\n"}), "is not TOML"),
+               (Engine(readback={"disk-info": info.replace("RELEASE='9.3'", "RELEASE='9.2'")}), "not Proxmox VE 9.3-1"),
+               (Engine(readback={"disk-info": info.replace("ISORELEASE='1'", "ISORELEASE='2'")}), "not Proxmox VE 9.3-1"),
+               (Engine(readback={"disk-info": info.replace("PRODUCT='pve'", "PRODUCT='pbs'")}), "not Proxmox VE 9.3-1"),
+               (Engine(readback={"disk-info": info.replace("PRODUCTLONG='Proxmox VE'", "PRODUCTLONG='Proxmox Backup Server'")}),
+                "not Proxmox VE 9.3-1"),
+               (Engine(readback={"proxmox-first-boot": "#!/bin/sh\n# another script\n"}), "first-boot script is not the planned one"),
+               (Engine(readback={"answer": "present\n"}), "holds an answer file"),
+               (Engine(readback={"answer.toml": "[global]\n"}), "holds an answer file"),
+               (Engine(readback={"xorriso.log": READBACK["xorriso.log"] + "libisofs: SORRY : Cannot read file\n"}),
+                "more than the known SORRY"),
+               (Engine(readback={"xorriso.log": "libburn : FAILURE : Cannot read\n"}), "more than the known SORRY"),
                (Engine(sums=["0" * 64 + "  vmlinuz"]), "SHA256SUMS does not list")]
+        bad += [(Engine(readback={name: None}), "not read back in full") for name in READBACK]
+        bad += [(Engine(readback={"proxmox-first-boot": None}), "not read back in full")]
         for engine, words in bad:
             with self.subTest(words=words), self.assertRaises(Refused) as caught:
                 self.release(engine)
             self.assertIn(words, str(caught.exception))
             self.assertEqual(list(self.work.iterdir()), [], "nothing is kept")
+        # A run's directory that cannot be removed (root-owned after an interrupted rootful run): the refusal says so,
+        # never that nothing is kept.
+        from unittest import mock
+        with mock.patch.object(stick.shutil, "rmtree"), self.assertRaises(Refused) as caught:
+            self.release(Engine(readback={"answer": "present\n"}))
+        (left,) = self.work.iterdir()
+        self.assertIn(f"holds an answer file: no release is kept; the run's directory {left} is left", str(caught.exception))
+        shutil.rmtree(left)
         self.source.write_bytes(b"other")
         engine = Engine()
         with self.assertRaises(Refused) as caught:
