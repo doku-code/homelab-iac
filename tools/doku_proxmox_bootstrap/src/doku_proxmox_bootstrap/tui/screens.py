@@ -291,13 +291,19 @@ def approve(session, view):
         return [" Nothing to approve: " + ("; ".join(model.blocking(session)[:3]) or "no plan")]
     targets = [d for d in document["disks"] if d["role"] == "target"]
     lines = []
-    for d in targets:
+    for d in targets:  # every signature kind in full, and what an installation's means (review 5559, finding 2)
         name, value = deployment_input.pin(d)
         lines.append(f" THIS ERASES:  {observed_name(session, d)}  {gib(d['size_bytes'])}  {d['model']}")
         lines.append(f"               (stable id {name}={value})")
-    lines += [f" It confirms this machine, the disk above and plan {short(made['digest'])} only; any later",
-              " change of the plan or the hardware voids it, and everything is checked again",
-              " against a fresh reading of the hardware before the handoff.", ""]
+        kinds = sorted({s["kind"] for s in d["signatures"]})
+        held = textwrap.wrap(", ".join(P(k) for k in kinds), 60) or ["no signature"]
+        lines += [f"               {'holds: ' if i == 0 else '       '}{part}" for i, part in enumerate(held)]
+        if model.installation_kinds(d):
+            lines.append(f"  ! THIS DISK HOLDS AN EXISTING INSTALLATION ({', '.join(model.installation_kinds(d))})")
+    system = session.seen["identity"]["system"]
+    lines += [f" Machine       serial {P(system['serial'] or 'not read')}, UUID {P(system['uuid'] or 'not read')}",
+              f" It confirms this machine, the disk above and plan {short(made['digest'])} only; any later",
+              " change voids it, and all is read and checked again before the handoff."]
     ok, reasons = model.permitted(session, confirmation=False)
     found = session.context.envelope
     if found:
@@ -308,8 +314,11 @@ def approve(session, view):
     if session.confirmed and ok:  # the model never keeps one while something blocks; the drawing checks again
         lines += ["", " CONFIRMED. h hands off to the installation."]
     elif ok:
-        lines += ["            inside the authorized envelope: permitted after confirmation", "",
-                  " Type the host name to confirm, Esc to go back:", f"   > {view.typing}_"]
+        wanted = model.confirmation_text(session)
+        prompt = (f" Type the host name, a space and the disk's short identity {P(wanted.split(' ', 1)[1])}, Esc back:"
+                  if " " in wanted else " Type the host name to confirm, Esc to go back:")
+        lines += ["            inside the authorized envelope: permitted after confirmation", prompt,
+                  f"   > {view.typing}_"]
     else:
         lines += ["", " INSTALLATION NOT PERMITTED:"]
         lines += [f"   ! {r}" for r in reasons]
@@ -368,6 +377,11 @@ def render(session, view, rows, cols):
     height = rows - 9 - len(banner)
     body = body_lines(session, view, cols)
     top = max(0, min(view.scroll, max(0, len(body) - height)))
+    marked = [i for i, line in enumerate(body) if line.startswith(" > ")]
+    if marked and len(body) > height:  # the line under the cursor and the one after it (a disk's serial) stay in view
+        room = height - 1  # the last shown line is the scroll note
+        top = max(0, min(top, marked[0], len(body) - room))
+        top = max(top, marked[0] + 2 - room)
     shown = body[top:top + height]
     if len(body) > height:
         shown = body[top:top + height - 1]

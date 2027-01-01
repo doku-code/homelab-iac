@@ -250,7 +250,8 @@ class Universal(Stick):
         self.assertEqual(code, 0)
         self.assertEqual(self.host.events, ["sync", "poweroff"])
         self.assertIn(f"{media.MARK} bundles: none names this machine: review and report only", said)
-        (kept,) = list((self.data / "observations").iterdir())
+        files = sorted((self.data / "observations").iterdir())
+        (kept,) = [f for f in files if "-console" not in f.name]  # discovery's; the console's readings beside it
         self.assertEqual(json.loads(kept.read_text())["identity"], SEEN["identity"])
         self.assertEqual(stat.S_IMODE(kept.stat().st_mode), 0o600)
         (line,) = [s for s in said if s.startswith(f"{media.MARK} stick {STICK}:")]
@@ -316,7 +317,8 @@ class Flow(Stick):
         _, said = self.boot_once(["q"], at=LATER)
         self.assertIn(f"{media.MARK} boot-step armed: plan {confirmed['digest']}; the machine restarts into the installer, "
                       "once", said)
-        self.assertEqual(self.host.events, ["sync", "reboot"])
+        # the crypt's removal synced before the flag is written, then everything before the restart (review 5559)
+        self.assertEqual(self.host.events, ["sync", "sync", "reboot"])
         self.assertEqual(stick.flag_of(self.env.read_bytes()), "install")
         written = (self.answer / "answer.toml").read_text()
         self.assertIn(SATA, written)
@@ -341,7 +343,8 @@ class Flow(Stick):
         self.assertFalse([s for s in said if "flag" in s], said)
         self.assertEqual(self.env.read_bytes(), grub_cleared(), "GRUB's cleared block is left as it is")
         self.assertFalse((self.answer / "answer.toml").exists())
-        self.assertIn(f"{media.MARK} bundle syn-pve-01: offered (no credential left: review only)", said)
+        self.assertTrue(any(line.startswith(f"{media.MARK} bundles: this machine was installed from this stick already "
+                                            "(used/") for line in said), said)
         self.assertFalse(self.handoff().exists(), "no credential: nothing can be confirmed again")
         self.assertEqual(self.host.events, ["sync", "poweroff"])
 

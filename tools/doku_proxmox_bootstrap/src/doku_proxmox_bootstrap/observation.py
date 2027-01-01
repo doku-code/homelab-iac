@@ -139,7 +139,7 @@ def interfaces(observation, management_mac):
             continue
         mac = card["mac_permanent"]
         if mac is None:
-            if card["mac_current"] == wanted:
+            if wanted is not None and card["mac_current"] == wanted:  # no card chosen yet matches nothing (review 5559)
                 raise Refused(f"{printable(card['name_kernel'])}: its permanent MAC is unknown (the current one may not be the "
                               "card's own): it cannot be the management card")
             continue

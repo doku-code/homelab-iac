@@ -338,6 +338,113 @@ class Console(unittest.TestCase):
         self.assertEqual(screens.footer(state, 4), screens.FOOTERS[4])
 
 
+def holding(kinds, seen=None):
+    """The one-NVMe machine whose NVMe holds signatures of these kinds (synthetic fingerprints)."""
+    seen = one_nvme(seen or SEEN)
+    (nvme,) = [d for d in seen["storage"] if d["name_kernel"] == "nvme0n1"]
+    nvme["signatures"] = [{"device": f"/dev/nvme0n1{'p' + str(i) if i else ''}", "kind": kind,
+                           "fingerprint": f"{i + 1:032x}"} for i, kind in enumerate(kinds)]
+    return seen
+
+
+def screen_text(state, screen, rows=24, cols=80, **view):
+    return "\n".join(screens.render(state, screens.View(screen=screen, **view), rows, cols))
+
+
+class ExistingInstallation(unittest.TestCase):
+    """Review 5559, finding 2: the approval screen names every signature kind of the target, the machine's serial and
+    an existing installation; on site such a disk is confirmed with its short identity as well as the host name."""
+
+    def test_the_approval_screen_at_80x24(self):
+        for kinds, warned in ((["gpt", "pmbr", "vfat", "zfs_member"], "zfs_member"), (["lvm2_member"], "lvm2_member"),
+                              (["gpt", "ext4"], None)):
+            with self.subTest(kinds=kinds):
+                state = chosen(session(holding(kinds)))
+                self.assertEqual(model.blocking(state), [])
+                shown = screen_text(state, 7)
+                self.assertIn("holds: " + ", ".join(sorted(kinds)), shown)
+                self.assertIn(f"serial {SEEN['identity']['system']['serial']}", shown)
+                self.assertNotIn("PgUp/PgDn", shown, "the prompt is in view at 80x24")
+                self.assertIn("   > _", shown)
+                if warned:
+                    self.assertIn(f"! THIS DISK HOLDS AN EXISTING INSTALLATION ({warned})", shown)
+                    self.assertIn(f"the disk's short identity {model.short_identity(model.disk_by_value(state.derived, NVME))}",
+                                  shown)
+                else:
+                    self.assertNotIn("EXISTING INSTALLATION", shown)
+                    self.assertIn("Type the host name to confirm", shown)
+                self.assertTrue(all(len(line) == 80 for line in shown.split("\n")))
+
+    def test_such_a_disk_needs_its_short_identity_typed(self):
+        state = chosen(session(holding(["gpt", "lvm2_member"])))
+        short = model.short_identity(model.disk_by_value(state.derived, NVME))
+        self.assertEqual(len(short), model.SHORT_IDENTITY)
+        self.assertEqual(model.confirmation_text(state), f"{HOST} {short}")
+        self.assertIsNone(model.confirm(state, HOST, NOW).confirmed)
+        self.assertIn("the host name and the disk's short identity", model.confirm(state, HOST, NOW).message)
+        self.assertIsNone(model.confirm(state, f"{HOST} XXXXXX", NOW).confirmed)
+        self.assertEqual(model.confirm(state, f"{HOST} {short}", NOW).confirmed, state.plan["digest"])
+        plain = chosen(session(holding(["gpt", "ext4"])))
+        self.assertEqual(model.confirm(plain, HOST, NOW).confirmed, plain.plan["digest"])
+
+    def test_a_known_machine_types_the_host_name_only(self):
+        from test_tui_model import world
+        state = world()
+        self.assertFalse(model.onsite(state.context))
+        self.assertEqual(model.confirmation_text(state), state.derived["host"]["hostname"])
+
+    def test_the_typed_keys_reach_the_confirmation(self):
+        state = chosen(session(holding(["zfs_member"])))
+        short = model.short_identity(model.disk_by_value(state.derived, NVME))
+        view = screens.View(screen=7)
+        env = type("Env", (), {"clock": staticmethod(lambda: NOW), "void": staticmethod(lambda: None)})()
+        for key in f"{HOST} {short}":
+            state, view, _ = app.handle(state, view, key, env)
+        state, view, _ = app.handle(state, view, "\r", env)
+        self.assertEqual(state.confirmed, state.plan["digest"])
+
+
+class Minors(unittest.TestCase):
+    """Review 5559's minors and the tests it found missing."""
+
+    def test_the_disk_list_follows_the_cursor_at_80x24(self):
+        seen = one_nvme()
+        (nvme,) = [d for d in seen["storage"] if d["name_kernel"] == "nvme0n1"]
+        for n in range(1, 7):
+            extra = copy.deepcopy(nvme)
+            extra["name_kernel"] = f"nvme{n}n1"
+            extra["signatures"] = []
+            extra["udev"].update(ID_SERIAL=f"SYN_NVMe_512_SYN-DISK-01{n:02d}", ID_SERIAL_SHORT=f"SYN-DISK-01{n:02d}",
+                                 ID_WWN=f"eui.00000000000001{n:02d}", ID_PATH=f"pci-0000:0{n}:00.0-nvme-1")
+            seen["storage"].append(extra)
+        state = session(seen)
+        last = len(state.derived["disks"]) - 1
+        shown = screen_text(state, 4, cursor=last)
+        (marked,) = [line for line in shown.split("\n") if line.startswith(" > ")]
+        self.assertIn(screens.observed_name(state, state.derived["disks"][last]), marked)
+        self.assertIn("PgUp/PgDn", shown)
+
+    def test_no_card_chosen_matches_no_card_without_a_mac(self):
+        seen = copy.deepcopy(SEEN)
+        wired = next(c for c in seen["network"] if not c["wireless"])
+        wired["mac_permanent"] = wired["mac_current"] = None
+        cards = observation.interfaces(seen, None)
+        self.assertFalse(any(c["management"] for c in cards))
+
+    def test_a_usb_disk_not_removable_and_a_disk_of_unknown_removability_are_never_targets(self):
+        for field, value, word in (("kind", "usb", "USB"), ("removable", None, "removab")):
+            with self.subTest(field=field):
+                seen = one_nvme()
+                (nvme,) = [d for d in seen["storage"] if d["name_kernel"] == "nvme0n1"]
+                nvme[field] = value
+                if field == "kind":
+                    nvme["removable"] = False
+                state = model.select_target(session(seen), NVME, NOW)
+                self.assertIsNone(state.plan)
+                self.assertIn(word, state.message)
+                self.assertFalse(any(d["role"] == "target" for d in state.derived["disks"]))
+
+
 class OnsiteStick(Stick):
     """The stick's flow with an on-site bundle: the launcher, the console, the boot step."""
 
@@ -373,8 +480,9 @@ class OnsiteStick(Stick):
         self.env.write_bytes(stick.grubenv(False))
         self.host.events.clear()
         _, said = self.boot_once(self.KEYS, at=LATER)
-        self.assertIn(f"{media.MARK} bundle {HOST}: offered for on-site selection (no credential left: review only)",
-                      said)
+        # used/ names this machine: no bundle at all, on-site or known (#1236 review 5559, finding 1, scenario c)
+        self.assertTrue(any(line.startswith(f"{media.MARK} bundles: this machine was installed from this stick "
+                                            "already (used/") for line in said), said)
         self.assertFalse(self.handoff().exists())
         self.assertEqual(self.host.events, ["sync", "poweroff"])
         self.assert_never_said(said)
@@ -420,14 +528,18 @@ class OnsiteStick(Stick):
         self.assertTrue(any(s.startswith(f"{media.MARK} boot-step reason: ") and "expired" in s for s in said), said)
         self.assertIsNone(stick.flag_of(self.env.read_bytes()))
 
+    def other_onsite(self, name):
+        other = intent()
+        other["host"]["hostname"] = other["target"]["name"] = name
+        return self.onsite_bundle(authorization(other), name=name)
+
     def test_the_operator_picks_the_host_by_name(self):
-        for name in ("syn-pve-02", "syn-pve-03"):
-            other = intent()
-            other["host"]["hostname"] = other["target"]["name"] = name
-            self.onsite_bundle(authorization(other), name=name)
-        self.bundle()  # the known machine's bundle (syn-pve-01), which names this machine
+        """Several on-site bundles and none naming this machine: the operator types the host name; anything else is
+        review only."""
+        self.onsite_bundle()
+        self.other_onsite("syn-pve-02")
         for typed, offered in (("syn-pve-02", "syn-pve-02: offered for on-site selection"),
-                               (HOST, f"{HOST}: offered"), ("", None), ("syn-pve-09", None)):
+                               (HOST, f"{HOST}: offered for on-site selection"), ("", None), ("syn-pve-09", None)):
             with self.subTest(typed=typed):
                 self.host.answers = (typed,)
                 _, said = self.boot_once()
@@ -438,6 +550,86 @@ class OnsiteStick(Stick):
                 else:
                     self.assertTrue(any("review and report only" in s for s in said), said)
                 self.host.events.clear()
+
+    def test_a_known_machine_is_never_offered_an_on_site_bundle(self):
+        """A bundle whose input names this machine: its bundle alone, without a question (review 5559, finding 1,
+        scenario a); the same when that bundle is not usable: review only, never an on-site one (scenario b)."""
+        self.other_onsite("syn-pve-02")
+        known = self.bundle()  # syn-pve-01's input names this machine
+        self.host.answers = ("syn-pve-02",)
+        _, said = self.boot_once()
+        self.assertNotIn("ask", self.host.events)
+        self.assertIn(f"{media.MARK} bundles: {HOST} names this machine: no on-site bundle is offered to it", said)
+        self.assertIn(f"{media.MARK} bundle {HOST}: offered", said)
+        self.host.events.clear()
+        (known / "settings.json").write_text("{not json")
+        _, said = self.boot_once()
+        self.assertNotIn("ask", self.host.events)
+        self.assertIn(f"{media.MARK} bundles: {HOST} is not usable: review and report only", said)
+        self.assertFalse(any("offered for on-site selection" in s for s in said), said)
+
+    def test_an_on_site_handoff_booted_on_another_machine_is_refused(self):
+        self.onsite_bundle()
+        self.host.seen = one_nvme()
+        self.boot_once(self.KEYS)
+        other = copy.deepcopy(self.host.seen)
+        other["identity"]["system"]["serial"] = "SYN-OTHER-0009"
+        other["identity"]["system"]["uuid"] = "00000000-0000-4000-8000-000000000999"
+        self.host.seen = other
+        _, said = self.boot_once(["q"], at=LATER)
+        self.assertIn(f"{media.MARK} boot-step refused: nothing was armed and no disk was written", said)
+        self.assertIsNone(stick.flag_of(self.env.read_bytes()))
+        self.assertFalse((self.data / "bundle" / HOST / media.CRYPT_FILE).exists(), "its crypt is removed")
+
+    def test_an_unreadable_on_site_handoff_drops_every_on_site_crypt(self):
+        """Which on-site bundle an unreadable handoff came from is unknown: every on-site crypt goes (review 5559)."""
+        self.onsite_bundle()
+        second = self.other_onsite("syn-pve-02")
+        self.host.seen = one_nvme()
+        self.host.answers = (HOST,)  # two on-site bundles: the host name is asked for
+        self.boot_once(self.KEYS)
+        self.assertTrue(self.handoff().is_dir())
+        (self.handoff() / "input.json").write_text("{not json")
+        _, said = self.boot_once(["q"], at=LATER)
+        self.assertIn(f"{media.MARK} boot-step refused: nothing was armed and no disk was written", said)
+        self.assertFalse((self.data / "bundle" / HOST / media.CRYPT_FILE).exists())
+        self.assertFalse((second / media.CRYPT_FILE).exists())
+
+    def test_a_removable_or_usb_target_in_a_handoff_is_refused_by_the_boot_step(self):
+        for field, value in (("removable", True), ("kind", "usb")):
+            with self.subTest(field=field):
+                self.onsite_bundle()
+                self.host.seen = one_nvme()
+                self.boot_once(self.KEYS)
+                path = self.handoff() / "input.json"
+                handed = json.loads(path.read_text())
+                (target,) = [d for d in handed["disks"] if d["role"] == "target"]
+                target[field] = value
+                path.write_text(json.dumps(handed))
+                _, said = self.boot_once(["q"], at=LATER)
+                self.assertIn(f"{media.MARK} boot-step refused: nothing was armed and no disk was written", said)
+                self.assertIsNone(stick.flag_of(self.env.read_bytes()))
+                shutil.rmtree(self.data / "bundle")
+                for kept in ("refused", "used"):
+                    shutil.rmtree(self.data / kept, ignore_errors=True)
+
+    def test_an_expired_authorizations_crypt_is_dropped(self):
+        directory = self.onsite_bundle(authorization(created=NOW - datetime.timedelta(hours=2), hours=1))
+        _, said = self.boot_once()
+        self.assertFalse((directory / media.CRYPT_FILE).exists())
+        self.assertIn(f"{media.MARK} housekeeping: {HOST}: the authorization expired by this clock; its crypt is "
+                      "removed", said)
+
+    def test_the_inputs_observation_digest_is_a_kept_reading(self):
+        self.onsite_bundle()
+        self.host.seen = one_nvme()
+        wired = next(c for c in self.host.seen["network"] if not c["wireless"])
+        wired["link"].update(carrier=None, speed_mbps=None, state="down")  # only the console's reading has the link
+        self.host.links = {wired["name_kernel"]: {"carrier": True, "speed_mbps": 1000, "before": "down"}}
+        self.boot_once(self.KEYS)
+        handed = json.loads((self.handoff() / "input.json").read_text())
+        kept = {observation.digest(json.loads(p.read_text())) for p in (self.data / "observations").iterdir()}
+        self.assertIn(handed["source"]["observation"]["sha256"], kept)
 
     def test_an_on_site_bundle_holds_no_input(self):
         directory = self.onsite_bundle()

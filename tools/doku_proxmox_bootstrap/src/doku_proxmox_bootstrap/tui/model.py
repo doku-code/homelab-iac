@@ -528,15 +528,43 @@ def permitted(session, confirmation=True):
     return not reasons, reasons
 
 
+# Signature kinds that mean an installed system's storage: an LVM, ZFS or RAID member (#1236 review 5559, finding 2).
+INSTALLED_KINDS = frozenset({"lvm2_member", "zfs_member", *deployment_input.RAID_MEMBERS})
+SHORT_IDENTITY = 6  # the characters of a disk's serial typed with the host name
+
+
+def installation_kinds(disk):
+    """The kinds among the disk's signatures that mean an existing installation (LVM, ZFS or RAID)."""
+    return sorted({s["kind"] for s in disk["signatures"]} & INSTALLED_KINDS)
+
+
+def short_identity(disk):
+    """The last characters of the disk's serial (its stable identity's value when it reports none): what the operator
+    types with the host name when an on-site target holds an installation."""
+    value = disk["udev"].get("ID_SERIAL_SHORT") or deployment_input.pin(disk)[1]
+    return value[-SHORT_IDENTITY:]
+
+
+def confirmation_text(session):
+    """What confirms the plan: the host name; on site, when the target holds an existing installation, a space and
+    that disk's short identity as well (#1236 review 5559, finding 2: the host name is the new host's and does not show
+    the mistake on the wrong machine)."""
+    document = session.derived
+    extra = [short_identity(d) for d in document["disks"] if d["role"] == "target" and installation_kinds(d)] \
+        if onsite(session.context) else []
+    return " ".join([document["host"]["hostname"], *extra])
+
+
 def confirm(session, typed, now=None):
-    """The typed host name confirms this plan's digest, and nothing else; any other text confirms nothing. now: the
-    confirmation's time, which the handoff carries (#1236 review 1, finding 4)."""
+    """The typed text (confirmation_text) confirms this plan's digest, and nothing else; any other text confirms
+    nothing. now: the confirmation's time, which the handoff carries (#1236 review 1, finding 4)."""
     ok, reasons = permitted(session, confirmation=False)
     if not ok:
         return refuse(session, "Nothing can be confirmed: " + "; ".join(reasons[:3]))
-    if typed != session.derived["host"]["hostname"]:
+    if typed != confirmation_text(session):
+        wanted = "the host name and the disk's short identity" if " " in confirmation_text(session) else "the host name"
         return dataclasses.replace(session, confirmed=None,
-                                   message="That is not the host name: nothing is confirmed.")
+                                   message=f"That is not {wanted}: nothing is confirmed.")
     return dataclasses.replace(session, confirmed=session.plan["digest"],
                                confirmed_at=envelope.stamp(now) if now is not None else "",
                                message=f"Confirmed: this machine, the disk marked ERASE and plan "

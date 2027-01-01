@@ -355,6 +355,23 @@ def private(path):
 # ── Housekeeping ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 
+def drop_expired(found, say, now):
+    """The crypt of each bundle whose authorization expired by this clock, neither used nor refused (#1236 review
+    5559); after the boot step, which refuses an expired one with its own reasons. An offline clock that runs ahead
+    only removes a crypt early."""
+    expired = []
+    for d in bundles(found):
+        try:
+            if envelope.parse(read_json(d / "envelope.json")["expires"]) < now and crypt_in(d) is not None:
+                expired.append(d.name)
+        except Exception:  # noqa: BLE001 an unreadable bundle is refused when offered
+            pass
+    if expired:
+        drop_crypt(found, expired, say)
+        say(f"{MARK} housekeeping: {', '.join(expired)}: the authorization expired by this clock; its crypt is "
+            "removed")
+
+
 def housekeeping(found, say):
     """No answer file and no one-time flag survive into a live boot, nor a handoff the console did not finish writing."""
     directory = handoff_dir(found)
@@ -444,21 +461,59 @@ def context_host(context):
     return (context.envelope["intent"] if model.onsite(context) else context.base)["host"]["hostname"]
 
 
+def used_here(found, seen):
+    """The used/ handoffs whose input names the observed machine: it was installed from this stick already."""
+    root = found.data / "used"
+    if not root.is_dir() or root.is_symlink():
+        return []
+    named = []
+    for kept in sorted(root.iterdir()):
+        try:
+            if kept.is_dir() and not kept.is_symlink() and named_by(seen, read_json(kept / "input.json")):
+                named.append(kept.name)
+        except Exception:  # noqa: BLE001 an unreadable one names no machine
+            pass
+    return named
+
+
+def known_here(directories, seen):
+    """The bundles whose input names the observed machine, read on their own: usable or not (#1236 review 5559,
+    finding 1), so a malformed known bundle never leaves the machine to an on-site one."""
+    named = []
+    for directory in directories:
+        try:
+            if named_by(seen, read_json(directory / "input.json")):
+                named.append(directory.name)
+        except Exception:  # noqa: BLE001 no input (an on-site bundle) or an unreadable one
+            pass
+    return named
+
+
 def offered(found, seen, say, ask=None):
-    """The bundle the console uses, or None (then review and report only): those whose input names the observed
-    machine (at most one: two are refused) and every on-site selection's; one of them alone is offered, among more the
-    operator types the host name (ask), and anything else offers none."""
+    """The bundle the console uses, or None (then review and report only). A machine a used/ handoff names was
+    installed from this stick: review only. A machine a bundle's input names, usable or not, is that bundle's alone:
+    no on-site bundle is offered to it (#1236 review 5559, finding 1). Otherwise the on-site selections' bundles: one
+    alone is offered, among more the operator types the host name (ask), and anything else offers none."""
     matches, onsite = [], []
     try:
         directories = bundles(found)
+        installed = used_here(found, seen)
     except Exception as error:  # noqa: BLE001 (review 1, finding 2: a refusal, never a stop)
         say(f"{MARK} bundles: not readable: {reason_of(error)}")
-        directories = []
+        directories, installed = [], []
+    if installed:
+        say(f"{MARK} bundles: this machine was installed from this stick already (used/{installed[0]}): no bundle is "
+            "offered, review and report only")
+        return None
+    known = known_here(directories, seen)
+    if known:
+        say(f"{MARK} bundles: {', '.join(known)} names this machine: no on-site bundle is offered to it")
     for directory in directories:
         try:
             context = bundle_context(directory, found.value)
             if model.onsite(context):
-                onsite.append(context)
+                if not known:
+                    onsite.append(context)
             elif named_by(seen, context.base):
                 matches.append(context)
         except Exception as error:  # noqa: BLE001 one malformed bundle is skipped, the others stay offered
@@ -468,7 +523,8 @@ def offered(found, seen, say, ask=None):
         return None
     usable = matches + onsite
     if not usable:
-        say(f"{MARK} bundles: none names this machine: review and report only")
+        say(f"{MARK} bundles: " + (f"{', '.join(known)} is not usable" if known else "none names this machine")
+            + ": review and report only")
         return None
     if len(usable) == 1:
         chosen = usable[0]
@@ -625,6 +681,25 @@ def handoff_host(directory):
         return None
 
 
+def handoff_binds(directory, fresh):
+    """Whether the handoff's input can be read and names the observed machine."""
+    try:
+        return fresh is not None and named_by(fresh, read_json(directory / "input.json"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def onsite_bundles(found):
+    named = []
+    for d in bundles(found):
+        try:
+            if envelope.is_onsite(read_json(d / "envelope.json")):
+                named.append(d.name)
+        except Exception:  # noqa: BLE001 an unreadable authorization: its crypt goes too
+            named.append(d.name)
+    return named
+
+
 def boot_step(found, host, now, say):
     """True when the installer was armed and the restart asked for, False when the handoff was refused. Any failure of
     the checks is a refusal with its reason (review 1, finding 2). The handoff's host is read first, so its crypt goes
@@ -662,6 +737,7 @@ def arm_and_restart(found, host, now, say, names, made, text):
                 raise Refused("the answer file did not read back as written")
             retire(found, "used", made["digest"], now)
             drop_crypt(found, names, say)
+            host.sync()  # the crypt gone on the stick before the flag exists (#1236 review 5559)
             env = found.boot.joinpath(*GRUBENV)
             write_synced(env, stick.grubenv(True))
             if stick.flag_of(read_file(env)) != "install":
@@ -713,6 +789,10 @@ def refuse_handoff(found, host, now, say, reasons, names, digest, fresh):
                     names.append(d.name)
             except Exception:  # noqa: BLE001 a malformed bundle names no machine
                 pass
+        # An on-site bundle binds no machine: unless the handoff's input is readable and names this machine, which
+        # on-site bundle it came from is unknown, so every on-site crypt goes (#1236 review 5559).
+        if not handoff_binds(handoff_dir(found), fresh):
+            names += onsite_bundles(found)
         drop_crypt(found, names, say)
     except Exception as error:  # noqa: BLE001
         problems.append(f"a crypt could not be removed ({reason_of(error)})")
@@ -751,6 +831,18 @@ def discover(found, host, now, say):
     say(f"{MARK} stick {found.value}: {len(mine)} disk(s), signatures {' '.join(signatures) or 'none'}")
     say(f"{MARK} observation {path.name} kept on the stick")
     return seen
+
+
+def keep_reading(found, reading, now):
+    """The console's re-read, kept on the stick as it is (links included): the handoff's fresh reading is one, so the
+    digest a deployment input carries (source.observation) is that of a kept file (#1236 review 5559)."""
+    base = private(found.data / "observations")
+    path, n = base / f"{stamp(now)}-console.json", 1
+    while path.exists() or path.is_symlink():
+        n += 1
+        path = base / f"{stamp(now)}-console-{n}.json"
+    write_synced(path, (json.dumps(reading, indent=2, sort_keys=True) + "\n").encode())
+    return reading
 
 
 def with_links(seen, links):
@@ -841,6 +933,7 @@ def main(host=None, clock=plan.utcnow, loop=None, say=print, mounts=MOUNTS):
     if handoff_dir(found).exists() or handoff_dir(found).is_symlink():
         if boot_step(found, host, clock(), say):  # armed, and the restart asked for (arm_and_restart)
             return 0
+    drop_expired(found, say, clock())
     read_results(found, say)
     seen = discover(found, host, clock(), say)
     context = offered(found, seen, say, host.ask) or universal_context(found)
@@ -848,8 +941,9 @@ def main(host=None, clock=plan.utcnow, loop=None, say=print, mounts=MOUNTS):
     say(f"{MARK} links, each card up for a moment with IPv6 off and no address: {links_line(links)}")
 
     def observe():  # the console's re-read: the collector, then the links again
-        return with_links(host.collect(), host.read_links())
-    handed = console(found, context, with_links(seen, links), host, clock, loop, say, observe)
+        return keep_reading(found, with_links(host.collect(), host.read_links()), clock())
+    handed = console(found, context, with_links(seen, links), host, clock, loop, say,
+                     observe)
     host.sync()
     if handed:
         say(f"{MARK} handed off: the machine restarts for the boot step")
