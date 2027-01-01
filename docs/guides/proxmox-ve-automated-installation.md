@@ -512,7 +512,11 @@ point 4 as the refused exchange, a target kept out and the undo. In order:
    handoff) and an ext4 left unclean on the other (the VM stopped hard, its journal not replayed). A live boot of the
    universal stick must refuse before any mount; every disk and the stick are compared. The old stick is wiped from
    Debian before the rest (the flow refuses any copy of a stick).
-2. Debian with the stick attached: the observation, the input (the stick one more excluded disk), the plan, the envelope
+2. Debian with the stick attached, under Debian's generic kernel (the tools step installs `linux-image-amd64` and makes
+   it GRUB's default: the genericcloud kernel is built without USB, so the stick would not exist there; the first run,
+   2027-01-01). `media.usb_ready` refuses before the wipe and the observation unless the kernel that booted is not a
+   `-cloud-` one and exactly one removable USB disk is there. Then the observation, the input (the stick one more
+   excluded disk), the plan, the envelope
    (for `ext4` the second 32 GB disk one more candidate, authorized in its second step), the bundle, the machine's stick.
 3. Point 12: a stale plan and an expired envelope, each on a stick of its own built offline with a handoff already on it;
    the boot step itself must refuse each (its reasons in the report), nothing installed, the crypt removed, every disk
@@ -530,7 +534,10 @@ point 4 as the refused exchange, a target kept out and the undo. In order:
 
 The stick's `args` are two fixed templates of their own with `removable=on` (ahead of the boot order for a live boot,
 without a boot index when attached), in the list every stop compares exactly. `report.md` gives each point with the
-checks that show it; the screens are kept as text.
+checks that show it; the screens are kept as text. Each live boot's console is written to `console-<boot>.txt` as it
+arrives (whole lines, through the same filter as the report), so it can be read while the run goes on and survives a
+failure; a control stops at the first awaited line that does not come, naming it and the console's last line, and never
+types a key blind (the second ext4 run, 2027-01-01).
 
 ### On-site selection (#1236, the operator's reprioritization of 2027-01-01; built, offline tests only)
 
