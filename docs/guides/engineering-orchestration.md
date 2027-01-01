@@ -174,7 +174,10 @@ milestones as versions shared from the parent.
   ([options](openproject-cutover-runbook.md#tasks-and-harness-status-after-the-cutover)).
 - `make openproject-export` writes a readable copy of every work package of the hierarchy (fields, relations,
   comments with author and time, attachments' digests) to `.local/openproject-export/`, readable without OpenProject.
-  It replaced Plane's export.
+  It replaced Plane's export. Only the declared projects are in it: it asks for them without their subprojects, so an
+  independent project under a declared one (its work packages) is left out. If the server returns such work packages
+  anyway, they are left out all the same and counted by project in the Markdown header and on the terminal
+  (`left out …`, #1289). One of a project the account cannot read stops the export, with nothing written.
 - **The lead's helper**, `scripts/openproject_lead.py` (test: `tests/openproject-lead.py`), writes and reads one work
   package at a time as the lead's service account: `new` (project, status, priority, subject, description file,
   `--parent`, `--blocked-by`, `--assignee`, `--label`, `--notify`), `note` (a free comment from a file), `status`,

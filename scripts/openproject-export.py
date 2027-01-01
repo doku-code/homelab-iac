@@ -8,7 +8,9 @@ Read-only, as the lead's service account (OPENPROJECT_LEAD_TOKEN, the default) o
 `users.<role>.login`. It reads the hierarchy of services/openproject/structure.yaml (every project must be visible),
 each project's versions, every work package of those projects whatever its status, the relations between them, and
 the statuses, priorities and types (their names), per work package its activities (the comments, with author and time) and its attachments (name, size, digest). The
-names of custom fields come from each project and type's schema, read once.
+names of custom fields come from each project and type's schema, read once. Only the declared projects are asked
+for (without their subprojects); a work package of a project the structure does not declare is left out, counted by
+project in the header and on the terminal (#1289); one of a project the account cannot read refuses the export.
 
 Every page of every collection is read until the answer's `total` is reached; an answer without `total`, a page
 that ends early, a total that changes between pages or a duplicate id stops the run: exit 1 and nothing is written.
@@ -176,12 +178,28 @@ def collect(reader: Reader, config: dict, role: str) -> dict:  # noqa: C901 (one
         # a collection may carry no link titles: the names come from the collections themselves
         names[link] = {e["id"]: e.get("name") for e in reader.whole("names", path)}
 
+    # The project filter adds each project's descendants unless includeSubprojects is false (18.0.1: ProjectFilter's
+    # projects_and_descendants, the query's include_subprojects, by default the setting display_subprojects_work_packages):
+    # only the declared projects are asked for. The answer is checked all the same (#1289): a work package of a project
+    # this account sees but the structure does not declare is left out and said so; one of a project it cannot read
+    # at all refuses the export.
     filters = [{"status": {"operator": "*", "values": []}},
                {"project": {"operator": "=", "values": [str(pid) for pid in project_ids]}}]
-    packages = reader.whole("work packages", "work_packages", {"filters": filters, "sortBy": [["id", "asc"]]})
-    outside = [w.get("id") for w in packages if link_id((w.get("_links") or {}).get("project")) not in project_ids]
-    if outside:
-        raise Incomplete(f"work_packages: the project filter answered work packages outside the hierarchy: {outside[:5]}")
+    answered = reader.whole("work packages", "work_packages",
+                            {"filters": filters, "sortBy": [["id", "asc"]], "includeSubprojects": "false"})
+    known = {p.get("id"): p.get("identifier") for p in visible.values()}
+    packages, left_out, unreadable = [], Counter(), []
+    for wp in answered:
+        pid = link_id((wp.get("_links") or {}).get("project"))
+        if pid in project_ids:
+            packages.append(wp)
+        elif pid in known:
+            left_out[line(known[pid])] += 1
+        else:
+            unreadable.append(wp.get("id"))
+    if unreadable:
+        raise Incomplete(f"work_packages: {len(unreadable)} work package(s) of no project this account can read: "
+                         f"{unreadable[:5]}", "project", answered)
     wp_ids = {w["id"] for w in packages}
 
     schemas: dict[tuple[int, int], dict] = {}
@@ -234,7 +252,17 @@ def collect(reader: Reader, config: dict, role: str) -> dict:  # noqa: C901 (one
                      for v in sorted(versions.values(), key=lambda v: v["id"])],
         "work_packages": out_packages,
         "relations": len(relations),
+        "left_out": {"work_packages": sum(left_out.values()), "projects": dict(sorted(left_out.items()))},
     }
+
+
+def left_out_line(data: dict) -> str | None:
+    """What the export left out (#1289): the work packages of projects the structure does not declare, or None."""
+    left = data.get("left_out") or {}
+    if not left.get("work_packages"):
+        return None
+    return (f"{left['work_packages']} work package(s) of project(s) the structure does not declare: "
+            + ", ".join(f"{name} ({count})" for name, count in left["projects"].items()))
 
 
 # -- writing ---------------------------------------------------------------------------------------------------------
@@ -248,6 +276,7 @@ def markdown(data: dict) -> str:
            f"Read as {md(data['account']['login'])} ({data['account']['role']}){', prefix ' + md(data['prefix']) if data['prefix'] else ''}: "
            f"{counts['projects']} project(s), {counts['versions']} version(s), {counts['work_packages']} work package(s), "
            f"{counts['relations']} relation(s), {counts['comments']} comment(s), {counts['attachments']} attachment(s).",
+           *(["", f"Left out: {md(left_out_line(data))}."] if left_out_line(data) else []),
            "", "Everything below is data from OpenProject: one-line values are escaped, descriptions and comments are "
            "indented blocks. Not a backup: OpenProject's database and bucket are.", "", "## Projects", ""]
     out += [f"- {md(p['identifier'])}: {md(p['name'])} (parent {title(p['parent'])})" for p in data["projects"]]
@@ -374,6 +403,8 @@ def main(argv: list[str] | None = None, client: op.Client | None = None, out=Non
           f"{counts['versions']} version(s), {counts['relations']} relation(s), {counts['comments']} comment(s), "
           f"{counts['attachments']} attachment(s); {reader.client.calls} request(s) = "
           + " + ".join(f"{reader.count[t]} {t}" for t in TERMS), file=out)
+    if left_out_line(data):
+        print(f"openproject-export: left out {left_out_line(data)}", file=out)
     return 0
 
 

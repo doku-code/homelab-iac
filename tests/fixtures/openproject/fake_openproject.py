@@ -123,6 +123,8 @@ class Fake:
         self.mcp_write_then_refuse = False
         self.unreadable_relations = False
         self.activities_without_total = False
+        self.ignores_include_subprojects = False  # a server whose project filter always adds the descendants (#1289)
+        self.hidden_projects: set[int] = set()  # projects left out of the projects list (not visible to the account)
         import yaml   # the endpoint as read live (services/openproject/mcp-18.0.1.yaml); a test may change its copy
         self.mcp_expected = yaml.safe_load((Path(__file__).resolve().parents[3] / "services/openproject/mcp-18.0.1.yaml")
                                            .read_text())
@@ -631,7 +633,7 @@ class Fake:
     def route_projects(self, method, parts, query, payload, flt):
         if len(parts) == 1:
             if method == "GET":
-                return self.collection(list(self.projects.values()), query)
+                return self.collection([p for p in self.projects.values() if p["id"] not in self.hidden_projects], query)
             if method == "POST":
                 if any(p["identifier"] == payload["identifier"] for p in self.projects.values()):
                     return self.error(422, "PropertyConstraintViolation")
@@ -1004,8 +1006,11 @@ class Fake:
                         items = [w for w in items if w.get(key)]
                     elif key.startswith("customField"):
                         items = [w for w in items if w.get(key) in spec["values"]]
-                    elif key == "project":
-                        items = [w for w in items if _id(w["_links"]["project"]) in [str(v) for v in spec["values"]]]
+                    elif key == "project":  # 18.0.1: each project with its descendants, unless includeSubprojects=false
+                        wanted = {str(v) for v in spec["values"]}
+                        if query.get("includeSubprojects") != "false" or self.ignores_include_subprojects:
+                            wanted |= {str(pid) for pid in self.projects if wanted & {str(a) for a in self.ancestors(pid)}}
+                        items = [w for w in items if _id(w["_links"]["project"]) in wanted]
                 return self.collection(items, query)
             if method == "POST":
                 payload = dict(payload)
