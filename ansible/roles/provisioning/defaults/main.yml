@@ -34,3 +34,8 @@ provisioning_live_release: "13.8.0"
 provisioning_collector: "{{ playbook_dir }}/../../tools/doku_proxmox_bootstrap/src/doku_proxmox_bootstrap/collector.py"
 provisioning_receiver_port: 8082
 provisioning_observations: /var/lib/provisioning-observations
+
+# The network installation (#1237, brief 5611): the official installer fetches its answer over HTTPS pinned to this
+# VM's certificate, made here and never copied away; the answer service releases one authorized answer once.
+provisioning_answer_port: 8083
+provisioning_answer_tls: /etc/provisioning-answer

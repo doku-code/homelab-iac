@@ -19,13 +19,43 @@ server {
         proxy_pass http://127.0.0.1:{{ provisioning_receiver_port }};
     }
     location = /health { default_type text/plain; return 200 "ok\n"; }
-    location ~ ^/catalog/(proxmox-ve/[0-9.]+-[0-9]+/(pve\.iso|vmlinuz|initrd\.img|SHA256SUMS)|debian-live/[0-9.]+/(filesystem\.squashfs|vmlinuz|initrd\.img|SHA256SUMS))$ {
+    # The menu's fragment: the authorized entry's host name while an authorization names the booting card (#1237).
+    location ~ ^/authorized/[0-9a-f]{12}\.ipxe$ {
+        limit_except GET { deny all; }
+        proxy_pass http://127.0.0.1:{{ provisioning_answer_port }};
+    }
+    location ~ ^/catalog/(proxmox-ve(-http/[0-9a-f]{16})?/[0-9.]+-[0-9]+/(pve\.iso|vmlinuz|initrd\.img|SHA256SUMS)|debian-live/[0-9.]+/(filesystem\.squashfs|vmlinuz|initrd\.img|SHA256SUMS))$ {
         limit_except GET { deny all; }
         rewrite ^/catalog(/.*)$ $1 break;
         proxy_pass http://127.0.0.1:{{ provisioning_catalog_port }};
         proxy_max_temp_file_size 0;   # the image is streamed, never written to this VM's disk
         proxy_connect_timeout 10s;
         proxy_read_timeout 60s;
+    }
+    location / { return 404; }
+}
+
+# The network installation (#1237): the installer's answer request and its post-installation notice, HTTPS with the
+# certificate made on this VM (the installer pins its fingerprint). No access log: a request line names an authorization.
+server {
+    listen 443 ssl default_server;
+    server_name _;
+    server_tokens off;
+    ssl_certificate {{ provisioning_answer_tls }}/cert.pem;
+    ssl_certificate_key {{ provisioning_answer_tls }}/key.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    access_log off;
+    add_header Cache-Control "no-store";
+
+    location = /answer {
+        limit_except POST { deny all; }
+        client_max_body_size 64k;
+        proxy_pass http://127.0.0.1:{{ provisioning_answer_port }};
+    }
+    location ~ ^/installed/[0-9a-f]{32}$ {
+        limit_except POST { deny all; }
+        client_max_body_size 1m;
+        proxy_pass http://127.0.0.1:{{ provisioning_answer_port }};
     }
     location / { return 404; }
 }

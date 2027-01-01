@@ -8169,7 +8169,7 @@
     {
       "id": "GUIDE-network-provisioning",
       "title": "Network boot for Proxmox installations: infra-provisioning-01",
-      "summary": "The network boot service (TFTP and HTTP, no DHCP): deployment, publishing a Proxmox VE release, the DHCP entry of one machine, what happens when a part is down, and the safe first boot of a machine with an old disk.",
+      "summary": "The network boot service (TFTP and HTTP, no DHCP): deployment, publishing a Proxmox VE release, the DHCP entry of one machine, the authorized network installation (one answer released once), what happens when a part is down, and the safe first boot of a machine with an old disk.",
       "importance": 4,
       "lifecycle": "active",
       "topics": [],
@@ -8178,7 +8178,9 @@
         "terraform/stacks/provisioning",
         "ansible/roles/provisioning",
         "scripts/provisioning-status.py",
-        "scripts/provisioning-publish.sh"
+        "scripts/provisioning-publish.sh",
+        "scripts/provisioning-network.py",
+        "tools/doku_proxmox_bootstrap/src/doku_proxmox_bootstrap/network.py"
       ],
       "last_verified": null,
       "review_after": null,
@@ -8204,6 +8206,7 @@
         "DHCP: one machine at a time",
         "The machine",
         "Hardware discovery",
+        "The authorized network installation",
         "When a part is down",
         "Later"
       ],
@@ -8218,7 +8221,9 @@
           "terraform/stacks/provisioning",
           "ansible/roles/provisioning",
           "scripts/provisioning-status.py",
-          "scripts/provisioning-publish.sh"
+          "scripts/provisioning-publish.sh",
+          "scripts/provisioning-network.py",
+          "tools/doku_proxmox_bootstrap/src/doku_proxmox_bootstrap/network.py"
         ]
       },
       "backrefs": []
