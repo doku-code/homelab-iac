@@ -6,7 +6,7 @@ type: reference
 status: current
 importance: 3
 created: 2026-11-21
-updated: 2026-12-31
+updated: 2027-01-01
 tags: [reference, netbox, inventory, hardware, network]
 related: [ARCH-platform, M013, TASK-030]
 related_decisions: [ADR-016]
@@ -42,9 +42,19 @@ The reviewed plan is the plan applied (ADR-034). `make netbox-plan` saves the pl
 NETBOX_PLAN_DIGEST=sha256:…` writes that file as it is, nothing computed again. It refuses, with nothing written:
 - another digest or an edited file;
 - a plan older than its snapshots allow (24 hours);
-- a plan whose objects changed in NetBox since it was made.
+- a plan whose objects changed in NetBox since it was made;
+- a plan that holds a conflict (`make netbox-plan` refuses it too, with nothing saved).
 
 The 15-minute autosync plans and applies in one run (`netbox-sync.py sync`).
+
+What a host reports about itself only fills what NetBox holds empty (doku-netbox's fill-only rule, ADR-034, since
+doku-netbox 0.6.0): the device's serial number, each port's primary hardware address, and the processor, memory
+modules and disks as inventory items (matched by serial number, then by name). A different value that NetBox holds
+is a conflict, never an operation: another serial number, another primary address on the port, an address recorded
+on another device, a part recorded with another serial or part number. NetBox keeps it until a person corrects NetBox
+or the observation. The autosync writes everything else and prints each conflict, with values shown only as
+fingerprints or shortened addresses. It also keeps the conflicts of its last run in `.local/netbox/sync-conflicts.txt`
+(mode 0600, rewritten on every run, a first line with the time and the count).
 
 A device marked `lifecycle: true` in `services/netbox/inventory.yaml` belongs to the host lifecycle (doku-netbox, ADR-034).
 The reconciliation never writes the fields that lifecycle owns: its status, serial, asset tag, configuration context,
