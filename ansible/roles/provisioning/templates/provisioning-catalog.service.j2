@@ -1,0 +1,22 @@
+# Managed by Ansible (role provisioning): the bucket over HTTP, loopback and read-only. Nothing is fetched at start, so a
+# Garage that is down gives the client an error, never a hung boot of this VM.
+[Unit]
+Description=Network boot image catalogue (Garage, read-only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/provisioning-catalog.env
+Environment=RCLONE_CONFIG=/dev/null
+ExecStart=/usr/bin/rclone serve http boot:{{ provisioning_s3_bucket }} --addr 127.0.0.1:{{ provisioning_catalog_port }} --read-only --vfs-cache-mode off --dir-cache-time 30s --contimeout 10s --timeout 30s --retries 2 --low-level-retries 3 --cache-dir /run/provisioning-catalog
+RuntimeDirectory=provisioning-catalog
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

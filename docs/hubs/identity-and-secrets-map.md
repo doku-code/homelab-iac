@@ -83,6 +83,7 @@ The table lists paths, never values.
 | `/penpot` | `make penpot-admin`, `make penpot-deploy`, `make penpot-persistence-check`, `make penpot-restore-exercise`, `make penpot-secrets`, `make penpot-session-validate`, `make penpot-sessions-configure` |
 | `/phase` | `make phase-configure` |
 | `/postgresql` | `make authentik-deploy`, `make garage-restore-exercise`, `make media-configure`, `make netbox-deploy`, `make observability-configure`, `make openproject-deploy`, `make openproject-secrets`, `make penpot-deploy`, `make penpot-restore-exercise`, `make penpot-secrets`, `make phase-configure`, `make postgresql-backup-configure`, `make postgresql-backup-secrets`, `make postgresql-configure`, `make postgresql-restore-drill`, `make postgresql-upgrade`, `make vaultwarden-configure`, `make vulnerability-lookup-deploy`, `make wiki-deploy`, `make windmill-deploy` |
+| `/provisioning` | `make provisioning-configure`, `make provisioning-publish` |
 | `/pve-management` | `make home-assistant-apply`, `make home-assistant-plan`, `make media-audit`, `make netbox-autosync`, `make netbox-discover`, `make pbs-capacity`, `make pbs-proxmox-plan-api`, `make pve-media-apply`, `make pve-media-plan`, `make pve-media-storage-import`, `make pve-media-storage-plan` |
 | `/renovate` | `make renovate-deploy`, `make renovate-secret` |
 | `/switch` | `make observability-agents` |

@@ -1260,6 +1260,88 @@ kiosk-display-host:
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i ansible/inventories/proxmox-hosts.yml ansible/playbooks/configure-kiosk-display-host.yml --diff \
 	  -e kiosk_display_host_approved=true -e kiosk_display_state=$(KIOSK_DISPLAY_STATE) $(KIOSK_DISPLAY_ANSIBLE_ARGS)
 
+# ─────────────────────────────────────────────
+# Network boot for the physical Proxmox hosts (#1107; guide docs/guides/network-provisioning.md): infra-provisioning-01 on
+# pve-core, TFTP and HTTP only. Order of a first deployment (the bucket and its two keys first: garage-buckets-apply):
+#   make provisioning-plan PROVISIONING_ALLOCATION_REVIEWED=yes PROVISIONING_NEW_STATE=yes MGMT_INPUT_SOURCE=…
+#   make provisioning-apply PROVISIONING_APPLY_APPROVED=yes PROVISIONING_PLAN_SHA256=<printed by the plan> MGMT_INPUT_SOURCE=…
+#   make provisioning-hostkeys
+#   scripts/secrets.py run /provisioning -- make provisioning-configure PROVISIONING_CONFIGURE_APPROVED=yes
+#   scripts/secrets.py run /provisioning -- make provisioning-publish PROVISIONING_PUBLISH_APPROVED=yes; make provisioning-status
+# ─────────────────────────────────────────────
+PROVISIONING_DIR := terraform/stacks/provisioning
+PROVISIONING_PLAN := provisioning.tfplan
+# The official release prepared by doku_proxmox_bootstrap's release stage (guide), with its SHA256SUMS and release.json.
+PROVISIONING_RELEASE_DIR ?= .local/proxmox-install/pxe/release
+PROVISIONING_LIVE_DIR ?= .local/proxmox-install/pxe/live
+PROVISIONING_LIVE_ISO ?= .local/proxmox-install/iso/debian-live-13.8.0-amd64-standard.iso
+
+.PHONY: provisioning-check provisioning-plan provisioning-apply provisioning-hostkeys provisioning-configure provisioning-live-release provisioning-publish provisioning-status provisioning-observations
+
+provisioning-check:
+	@set -euo pipefail; $(call TOFU_CHECK_CACHE,provisioning); d="$(DEPLOY_RUNNER_CHECK_DATA)/provisioning"; mkdir -p "$$d"; \
+	$(TOFU) -chdir=$(PROVISIONING_DIR) fmt -check -recursive; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(PROVISIONING_DIR) init -backend=false -input=false -lockfile=readonly -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(PROVISIONING_DIR) validate -no-color >/dev/null; \
+	TF_DATA_DIR="$$d" $(TOFU) -chdir=$(PROVISIONING_DIR) test -no-color | tail -n 1
+	$(ANSIBLE) ansible/playbooks/configure-provisioning.yml --syntax-check -i localhost,
+	$(VENV)/bin/python tests/provisioning.py
+
+provisioning-plan:
+	@test "$(PROVISIONING_ALLOCATION_REVIEWED)" = yes || (echo "Confirm the allocation in terraform.tfvars (VM 357, 192.168.0.57; free in NetBox), then set PROVISIONING_ALLOCATION_REVIEWED=yes" >&2; exit 1)
+	$(MGMT_REQUIRE_SOURCE)
+	@test -f "$(PROVISIONING_DIR)/terraform.tfvars" || (echo "Create the private $(PROVISIONING_DIR)/terraform.tfvars from terraform.tfvars.example" >&2; exit 1)
+	@test -f "$(PROVISIONING_DIR)/terraform.tfstate" || test "$(PROVISIONING_NEW_STATE)" = yes || (echo "No $(PROVISIONING_DIR)/terraform.tfstate here. Only the first creation starts from an empty state (PROVISIONING_NEW_STATE=yes); otherwise copy the state from where it was applied" >&2; exit 1)
+	@test ! -e "$(PROVISIONING_DIR)/$(PROVISIONING_PLAN)" || mv -f "$(PROVISIONING_DIR)/$(PROVISIONING_PLAN)" "$(PROVISIONING_DIR)/provisioning.previous.tfplan"
+	$(TOFU) -chdir=$(PROVISIONING_DIR) init -input=false -lockfile=readonly
+	$(call MGMT_RUN,$(TOFU) -chdir=$(PROVISIONING_DIR) plan -input=false -out=$(PROVISIONING_PLAN))
+	$(call NETBOX_ALLOCATION,provisioning,$(PROVISIONING_PLAN))
+	@shasum -a 256 "$(PROVISIONING_DIR)/$(PROVISIONING_PLAN)"
+
+# Mutates the doku-lab cluster (infra-provisioning-01 on pve-core): only with explicit approval of the exact saved plan.
+provisioning-apply:
+	@test "$(PROVISIONING_APPLY_APPROVED)" = yes || (echo "Explicit approval of the exact saved plan required: PROVISIONING_APPLY_APPROVED=yes" >&2; exit 1)
+	$(call PLAN_SHA256_REQUIRED,PROVISIONING_PLAN_SHA256)
+	$(MGMT_REQUIRE_SOURCE)
+	@printf '%s  %s\n' '$(call PLAN_SHA256_OF,PROVISIONING_PLAN_SHA256)' '$(PROVISIONING_DIR)/$(PROVISIONING_PLAN)' | shasum -a 256 -c
+	$(call MGMT_RUN,$(TOFU) -chdir=$(PROVISIONING_DIR) apply -input=false $(PROVISIONING_PLAN))
+	@mv -f "$(PROVISIONING_DIR)/$(PROVISIONING_PLAN)" "$(PROVISIONING_DIR)/provisioning.applied.tfplan"
+	@chmod 0600 "$(PROVISIONING_DIR)/terraform.tfstate"
+	@echo "State updated locally: $(PROVISIONING_DIR)/terraform.tfstate (this workstation only, never in Git)"
+
+provisioning-hostkeys:
+	$(call PIN_GUEST_HOSTKEYS,$(PROVISIONING_DIR),.all.children.provisioning.hosts)
+
+provisioning-configure:
+	@test "$(PROVISIONING_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the network boot VM with PROVISIONING_CONFIGURE_APPROVED=yes" >&2; exit 1)
+	@test -n "$${BOOT_IMAGES_READ_SECRET_ACCESS_KEY:-}" || { echo "Run through scripts/secrets.py run /provisioning -- make provisioning-configure ... (the bucket's read-only key)" >&2; exit 1; }
+	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
+	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/provisioning-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	$(TOFU) -chdir=$(PROVISIONING_DIR) output -json ansible_inventory > "$$inventory"; \
+	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-provisioning.yml --diff $(PROVISIONING_ANSIBLE_ARGS)
+
+# Copies the prepared official release into the catalogue, checked on both sides; a published release is never changed.
+provisioning-publish:
+	@test "$(PROVISIONING_PUBLISH_APPROVED)" = yes || (echo "Approve publishing the boot files to the catalogue with PROVISIONING_PUBLISH_APPROVED=yes" >&2; exit 1)
+	@scripts/provisioning-publish.sh "$(PROVISIONING_RELEASE_DIR)"
+	@scripts/provisioning-publish.sh "$(PROVISIONING_LIVE_DIR)"
+
+# The discovery's live system out of the pinned Debian image, for the network; reads and writes .local/ only.
+provisioning-live-release:
+	@PYTHON=$(VENV)/bin/python scripts/provisioning-live-release.sh "$(PROVISIONING_LIVE_ISO)" "$(PROVISIONING_LIVE_DIR)"
+
+# Read-only: what a machine would fetch, over TFTP and HTTP, and that the checksums are those of the local releases.
+provisioning-status:
+	@address="$$($(TOFU) -chdir=$(PROVISIONING_DIR) output -json addresses | jq -r '.[]')"; \
+	$(VENV)/bin/python scripts/provisioning-status.py --full "$$address" "$(PROVISIONING_RELEASE_DIR)" && \
+	$(VENV)/bin/python scripts/provisioning-status.py --full --variable live "$$address" "$(PROVISIONING_LIVE_DIR)"
+
+# The observations machines sent in discovery, to .local/ (private), each checked. Claims from the LAN, not facts.
+provisioning-observations:
+	@PYTHON=$(VENV)/bin/python scripts/provisioning-observations.sh \
+	  "debian@$$($(TOFU) -chdir=$(PROVISIONING_DIR) output -json addresses | jq -r '.[]')" .local/proxmox-install/observations
+
 # Approval of a runner plan happens here, over SSH, never in a Forgejo job (whose logs are public and whose
 # code any branch can change). Review shows the saved plan from the runner itself; approve writes the
 # root-owned approval file the wrapper requires before `apply`.

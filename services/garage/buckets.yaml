@@ -6,7 +6,8 @@
 #
 #   admin_url  Garage's admin API on the NAS (LAN only, not routed); GARAGE_ADMIN_URL overrides it
 #   layout     the single node's role, written once when the cluster has no layout yet: zone and capacity in bytes
-#              (the data dataset's quota, 120 GiB; Garage counts in SI units and only uses it to place partitions)
+#              (written once, never changed: 120 GiB, the data dataset's cap then; that cap is 256 GiB since 2027-01-01,
+#              services/truenas/storage.yaml. Garage only uses the figure to place partitions)
 #   keys       name -> store: the store path its secret goes to, as <PREFIX>_ACCESS_KEY_ID and
 #              <PREFIX>_SECRET_ACCESS_KEY (prefix: the key's name in upper case, '-' as '_')
 #   buckets    name (its global alias) -> grants: key name -> the permissions it gets (read, write, owner);
@@ -46,6 +47,9 @@ keys:
   #   doku-pg-backup-read   the restore drill and a restore onto new members' copy: read
   doku-pg-backup: {store: /postgresql}
   doku-pg-backup-read: {store: /postgresql}
+  # Network boot's installers (#1107): one key uploads from the workstation, one only reads, on infra-provisioning-01.
+  boot-images: {store: /provisioning}
+  boot-images-read: {store: /provisioning}
 
 buckets:
   garage-selftest-a:
@@ -87,3 +91,12 @@ buckets:
       doku-pg-backup-read: [read]
     quota:
       max_size: 42949672960
+  # Network boot (#1107, docs/guides/network-provisioning.md): official installers, made again from their downloads.
+  # In Garage's copy on backup-pool like every bucket (the operator's decision of 2027-01-01; that copy has 256 GiB,
+  # services/truenas/storage.yaml). 80 GiB, about forty Proxmox VE releases: it caps a runaway.
+  boot-images:
+    grants:
+      boot-images: [read, write]
+      boot-images-read: [read]
+    quota:
+      max_size: 85899345920

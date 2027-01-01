@@ -1,0 +1,31 @@
+# Managed by Ansible (role provisioning): public boot files for the LAN. Nothing here may be secret: no answer file,
+# no password, no key. The menu is on this VM's own disk; /catalog is Garage's bucket, read-only.
+server {
+    listen 80 default_server;
+    server_name _;
+    server_tokens off;
+    root {{ provisioning_www_root }};
+    autoindex off;
+    default_type application/octet-stream;
+    add_header Cache-Control "no-store";
+
+
+    location = /boot.ipxe { limit_except GET { deny all; } default_type text/plain; }
+    location ~ ^/discovery/(hook|collector\.py|send\.py)$ { limit_except GET { deny all; } default_type text/plain; }
+    # The one thing a machine may send: its hardware observation, 1 MiB at most, kept for a person (no reading back).
+    location = /observations {
+        limit_except POST { deny all; }
+        client_max_body_size 1m;
+        proxy_pass http://127.0.0.1:{{ provisioning_receiver_port }};
+    }
+    location = /health { default_type text/plain; return 200 "ok\n"; }
+    location ~ ^/catalog/(proxmox-ve/[0-9.]+-[0-9]+/(pve\.iso|vmlinuz|initrd\.img|SHA256SUMS)|debian-live/[0-9.]+/(filesystem\.squashfs|vmlinuz|initrd\.img|SHA256SUMS))$ {
+        limit_except GET { deny all; }
+        rewrite ^/catalog(/.*)$ $1 break;
+        proxy_pass http://127.0.0.1:{{ provisioning_catalog_port }};
+        proxy_max_temp_file_size 0;   # the image is streamed, never written to this VM's disk
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 60s;
+    }
+    location / { return 404; }
+}

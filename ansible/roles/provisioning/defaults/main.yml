@@ -1,0 +1,36 @@
+---
+# Network boot for the physical Proxmox hosts (#1107; guide docs/guides/network-provisioning.md): UEFI firmware fetches
+# iPXE over TFTP, iPXE fetches the menu and the installer over HTTP. No DHCP server here, ever: pfSense answers DHCP and
+# names this host to the designated machines only. Nothing served here is secret.
+provisioning_address: "{{ ansible_host }}"
+provisioning_lan: 192.168.0.0/24
+
+# The project's own release (https://github.com/ipxe/ipxe/releases/tag/v2.0.0, 2026-03-06; the digest GitHub lists,
+# checked against the download on 2027-01-01). snponly.efi drives the card through the firmware that started it.
+provisioning_ipxe_version: v2.0.0
+provisioning_ipxe_url: "https://github.com/ipxe/ipxe/releases/download/{{ provisioning_ipxe_version }}/ipxeboot.tar.gz"
+provisioning_ipxe_sha256: 01a526d4cc791fc30362259c609d6c506cc64a7bdff51b9a5eb788354e17eee1
+provisioning_ipxe_files: [snponly.efi, ipxe.efi]
+
+provisioning_tftp_root: /srv/tftp
+provisioning_tftp_ports: "50000:50099"   # the data side of a TFTP transfer, so that the firewall can name it
+provisioning_www_root: /srv/provisioning
+
+# The image catalogue: Garage's bucket boot-images (services/garage/buckets.yaml), read with a key that can only read it,
+# over the LAN address so that a boot needs neither k3s nor the edge proxies. rclone signs the requests, on loopback;
+# nginx hands out the named files. The menu is on this VM and does not need Garage.
+provisioning_s3_endpoint: http://192.168.0.13:30188
+provisioning_s3_bucket: boot-images
+provisioning_s3_access_key_id: "{{ lookup('ansible.builtin.env', 'BOOT_IMAGES_READ_ACCESS_KEY_ID') }}"
+provisioning_s3_secret_access_key: "{{ lookup('ansible.builtin.env', 'BOOT_IMAGES_READ_SECRET_ACCESS_KEY') }}"
+provisioning_catalog_port: 8081
+
+# What the menu offers: a release published by `make provisioning-publish` (catalogue path proxmox-ve/<release>).
+provisioning_proxmox_release: "9.3-1"
+
+# Hardware discovery: the pinned stock Debian live system (services/proxmox-install/settings.yaml, live), whole in memory,
+# and the collector of tools/doku_proxmox_bootstrap. What a machine sends is untrusted and waits for a person.
+provisioning_live_release: "13.8.0"
+provisioning_collector: "{{ playbook_dir }}/../../tools/doku_proxmox_bootstrap/src/doku_proxmox_bootstrap/collector.py"
+provisioning_receiver_port: 8082
+provisioning_observations: /var/lib/provisioning-observations

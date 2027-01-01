@@ -1,0 +1,56 @@
+#!ipxe
+# Managed by Ansible (role provisioning). No entry erases anything by itself: the installer asks for the disk and for a
+# last confirmation. No automated installation here. The menu waits for a person: no entry starts alone, so that a
+# machine whose old disk must not start on this network stays here.
+set catalog http://{{ provisioning_address }}/catalog/proxmox-ve/{{ provisioning_proxmox_release }}
+set live http://{{ provisioning_address }}/catalog/debian-live/{{ provisioning_live_release }}
+set params ro ramdisk_size=16777216 rw quiet
+
+:menu
+menu DokuLab network boot   ${manufacturer} ${product}   ${netX/mac}   ${netX/ip}
+item --gap Nothing starts by itself. Nothing is erased from this menu.
+item discovery Hardware discovery: reads this machine, writes nothing
+item local     Leave: back to the firmware, which may start this machine's own disk
+item graphical Proxmox VE {{ provisioning_proxmox_release }}: official installer, graphical
+item text      Proxmox VE {{ provisioning_proxmox_release }}: official installer, text
+item restart   Restart
+item off       Power off
+choose --default discovery target && goto ${target} || goto menu
+
+# The stock Debian live system, whole in memory (fetch=): it does not look at the local disks for itself.
+:discovery
+echo Loading the discovery system (1.4 GB)
+imgfree
+kernel ${live}/vmlinuz boot=live components BOOTIF=01-${netX/mac:hexhyp} fetch=${live}/filesystem.squashfs hooks=http://{{ provisioning_address }}/discovery/hook noeject initrd=initrd.img || goto failed
+initrd ${live}/initrd.img || goto failed
+boot || goto failed
+
+:graphical
+set mode splash=silent
+goto installer
+:text
+set mode splash=silent proxtui
+goto installer
+
+:installer
+echo Loading Proxmox VE {{ provisioning_proxmox_release }} (1.8 GB, one or two minutes at 1 Gbit/s)
+imgfree
+kernel ${catalog}/vmlinuz ${params} ${mode} initrd=initrd.img || goto failed
+initrd ${catalog}/initrd.img || goto failed
+initrd ${catalog}/pve.iso proxmox.iso || goto failed
+boot || goto failed
+
+:failed
+imgfree
+echo It could not be loaded (is Garage up?). Nothing was changed.
+prompt Press a key for the menu
+goto menu
+
+:restart
+reboot || goto menu
+
+:off
+poweroff || goto menu
+
+:local
+exit 1

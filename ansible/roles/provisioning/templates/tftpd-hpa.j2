@@ -1,0 +1,5 @@
+# Managed by Ansible (role provisioning): read-only, from one directory.
+TFTP_USERNAME="tftp"
+TFTP_DIRECTORY="{{ provisioning_tftp_root }}"
+TFTP_ADDRESS=":69"
+TFTP_OPTIONS="--secure --ipv4 --port-range {{ provisioning_tftp_ports }}"

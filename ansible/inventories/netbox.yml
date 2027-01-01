@@ -21,6 +21,7 @@ groups:
   validation_guest: role == 'validation-guest'
   agent_compute: role == 'agent-compute'
   kiosk: role == 'kiosk'
+  provisioning: role == 'provisioning'
   k3s_cluster: role == 'k3s-server'
   storage: role == 'storage'
   postgresql: role == 'postgresql'

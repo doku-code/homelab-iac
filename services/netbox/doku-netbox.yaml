@@ -85,6 +85,9 @@ roles:
 - name: Kiosk
   slug: kiosk
   color: 607d8b
+- name: Provisioning
+  slug: provisioning
+  color: 009688
 - name: Admin workstation
   slug: admin-workstation
   color: 00bcd4
@@ -177,7 +180,7 @@ ranges:
   description: Storage VMs (VMIDs 350-353)
 - start: 192.168.0.54
   end: 192.168.0.59
-  description: 'Infrastructure services outside k3s (ADR-020; VMIDs 354-359): .54 single sign-on, .55 observability; .56 the rack display''s kiosk (#465)'
+  description: 'Infrastructure services outside k3s (ADR-020; VMIDs 354-359): .54 single sign-on, .55 observability; .56 the rack display''s kiosk (#465); .57 network boot (#1107)'
 - start: 192.168.0.60
   end: 192.168.0.69
   role: postgresql
@@ -375,6 +378,24 @@ config_contexts:
       minimum:
         cores: 2
         memory_mb: 2048
+        disk_gb: 16
+- name: role-provisioning
+  description: 'Provisioning rules of the network boot VM (terraform/stacks/provisioning, #1107)'
+  roles:
+  - provisioning
+  data:
+    provisioning:
+      opentofu_root: terraform/stacks/provisioning
+      ansible_group: provisioning
+      vmid_range:
+      - 357
+      - 357
+      proxmox_hosts:
+      - pve-core
+      - pve-compute
+      minimum:
+        cores: 2
+        memory_mb: 1024
         disk_gb: 16
 - name: role-secrets
   description: Provisioning rules of the secret store's VM (terraform/stacks/phase)
@@ -1259,6 +1280,11 @@ iac:
     group: kiosk
     role: kiosk
     platform: debian-13
+  - root: provisioning
+    group: provisioning
+    role: provisioning
+    platform: debian-13
+    unapplied: true
   - root: k3s
     group: k3s_cluster
     role: k3s-server
