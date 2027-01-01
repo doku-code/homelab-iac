@@ -478,6 +478,8 @@ machine into the boot step, which reads everything again and either arms the ins
   that does not present itself as removable USB (an SSD in a USB enclosure) does not start the live system. The flow
   refuses before any mount of its own when its disk is not removable USB, when the partition it started from is not the
   one GRUB passed (`doku.partuuid=`), or when another disk carries one of the stick's labels or identities.
+- It also passes `nonetworking`: otherwise live-boot configures every wired card for DHCP, and the machine is on the
+  network before discovery. Cards stay down; the flow raises each one briefly, without an address, to read its link.
 - The launcher checks itself and the package against `SHA256SUMS`. That protects against an incomplete or corrupted
   copy, not against someone who can write the stick. Physical custody of the stick is the operator's.
 - A stick is sensitive from the confirmation until its next live boot (the answer with its crypt is on it). Removing the

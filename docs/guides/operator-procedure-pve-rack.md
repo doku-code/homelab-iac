@@ -26,9 +26,12 @@ How to read it:
 - **[S..]** points to the source list at the end.
 - "The lead" is the coordinating agent session on `agent-compute-01`.
 
-**To install now, use [Install Proxmox by hand from the official stick](operator-manual-proxmox-install.md)** (2027-01-01). It replaces phases C, E, F and K below for the
+**To install now, use [Install Proxmox VE by hand from the official ISO](operator-manual-proxmox-install.md)** (2027-01-01). It replaces phases C, E, F and K below for the
 first installation: the address is 192.168.0.12, the password is in Phase, and nothing on the old SSD is still needed
 (evacuated and removed from the cluster on 2026-12-30, #1100).
+
+**Keep its network cable out until the new installer's first screen shows.** Its old system was a member of the production
+cluster and was removed from it: it must never start on the cluster's network again.
 
 ## Overview
 

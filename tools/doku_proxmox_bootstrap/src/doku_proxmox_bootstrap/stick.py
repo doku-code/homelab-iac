@@ -68,7 +68,10 @@ FIRST_MIB = 1  # the GPT before the first partition, and its backup after the la
 # mounts, or replays the journal of, a target machine's own partitions; the lead's reading of live-boot, comment 5499);
 # a medium that is not removable USB does not start. doku.partuuid=: the PROVLIVE partition GRUB started from, compared
 # by media.identify (review 1, finding 1).
-MEDIA_PARAMETERS = ("live-media=removable-usb", "systemd.run=/run/live/findiso/doku/launch",
+# nonetworking: live-boot writes no /etc/network/interfaces. Without it every wired card is "allow-hotplug, inet dhcp"
+# and up before the launcher runs: frames on the network, and a link media.read_links may not read (run 5, 28 frames;
+# 9990-netbase.sh of live-boot 20250815 read in the pinned image, whose own file names no card).
+MEDIA_PARAMETERS = ("live-media=removable-usb", "nonetworking", "systemd.run=/run/live/findiso/doku/launch",
                     "systemd.run_success_action=none", "systemd.run_failure_action=none", "doku.partuuid=$doku_partuuid")
 MEDIA_DIR = "doku"  # on PROVLIVE, beside the live image: launch, SHA256SUMS, pkg/doku_proxmox_bootstrap
 STICK_CONTRACT = "doku.provisioning-stick/1"  # PROVDATA/stick.json: what first boot looks for before it writes
