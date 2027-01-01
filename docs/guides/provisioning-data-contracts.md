@@ -58,7 +58,14 @@ envelope), a candidate kept out, and the management card among those allowed. An
 `derived_refusals` and named as a change for the controller, which makes a new envelope; the derived input then goes
 through `deployment_input.check` and `plan.build` unchanged, so every refusal of those still applies. The producer
 refuses a candidate that is removable or of unknown removability, on USB, holds a signature it does not approve, or
-that the input's own checks would refuse as the target. **An envelope that opens more than the authorized plan** (a
+that the input's own checks would refuse as the target. **A profile of more than one disk** (a mirror; the lead's
+decision, #1236 comment 5526): the envelope authorizes exactly the base plan's target set, checked once as a set, and
+the producer refuses any extra candidate; on the console a target may be kept out and the keeping undone, but no
+member is exchanged (a mirror's targets are changed on the controller, with a new plan and a new authorization). This
+is purely additive: the schema and its version are unchanged, every envelope that could be made before (one-disk
+profiles only: a two-disk input was refused, each candidate checked as the one target) is made and read exactly as
+before, and an envelope never serves an input or a plan of another profile (it binds both by digest).
+**An envelope that opens more than the authorized plan** (a
 candidate the plan keeps, a card other than its management card) is made in two steps (review 1, finding 5): the first
 prints one `MAY BE ERASED` line per such candidate (size, model, stable identity) and one per extra card, then the
 envelope's digest, and writes nothing usable (`envelope-pending.json` is not an envelope); the second writes
@@ -132,7 +139,9 @@ with the doku-netbox pin).
   binds, each refusal, a candidate the input's checks would refuse), its stage (behind the gate, written at mode 0600),
   its reader (an altered or widened envelope, another input or device, the clock before the creation and after the
   expiry, another major) and the derived-input check (the three opened choices accepted and still checked; each other
-  difference named as a change for the controller; approvals only from the envelope).
+  difference named as a change for the controller; approvals only from the envelope); the mirror (the target set,
+  an extra candidate refused, the set checked once, a one-disk envelope and a two-disk plan or input never mixed, in
+  both directions). `test_tui_model.py`'s Mirror: no member exchanged on the console, keep-out and undo.
 - `tests/proxmox-install-validate.py`: the installation run writes its `doku.installation-result/1` after its last
   check, from the producer, with every installation check: `passed`, or `failed` with the failing check (the installer
   writing the kept or the Debian disk, the kept disk changed at the end, another machine's UUID, a report naming another

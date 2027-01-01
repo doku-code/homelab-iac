@@ -20,7 +20,7 @@ sys.path.insert(0, str(HERE))
 
 from doku_proxmox_bootstrap import Refused, cli, envelope, observation, validation  # noqa: E402
 from doku_proxmox_bootstrap.tui import model  # noqa: E402
-from test_envelope import base_plan  # noqa: E402
+from test_envelope import MIRROR_SETTINGS, base_plan, mirror_envelope  # noqa: E402
 from test_generator import FIXTURE, NOW, PASSWORD, SETTINGS, hashed  # noqa: E402
 
 SEEN = json.loads((HERE / "fixtures/hardware-observation.json").read_text())
@@ -306,3 +306,38 @@ class Handoff(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Mirror(unittest.TestCase):
+    """A mirror on the console (#1236 comment 5526): the set confirmed as the envelope authorizes it; a member is never
+    exchanged (the refusal says where that is done); a target kept out and the undo."""
+
+    def setUp(self):
+        base = base_input(profile="mirror-zfs")
+        approvals = [s["fingerprint"] for d in SEEN["storage"] if d["name_kernel"] in ("nvme0n1", "sda")
+                     for s in d["signatures"]]
+        base["disks"] = observation.disks(SEEN, [NVME, SATA], approvals)
+        _, made = mirror_envelope(base)
+        context = model.Context(settings=MIRROR_SETTINGS, first_boot=cli.FIRST_BOOT.read_bytes(), base=base,
+                                envelope=made, password_hash=hashed(base), stick=STICK)
+        self.session = model.start(context, SEEN, NOW)
+
+    def test_the_set_as_authorized(self):
+        self.assertIsNotNone(self.session.plan, blocking(self.session))
+        self.assertEqual(blocking(self.session), "")
+
+    def test_a_member_is_never_exchanged(self):
+        for value in (SATA, NVME):
+            refused = model.select_target(self.session, value, NOW)
+            self.assertIn("installs on 2 disks: A mirror's targets are changed on the controller, with a new plan and "
+                          "a new authorization, never exchanged here", refused.message)
+            self.assertEqual(refused.plan, self.session.plan)
+            self.assertEqual(refused.derived, self.session.derived)
+
+    def test_keep_out_and_undo(self):
+        kept = model.keep_out(self.session, SATA, NOW)
+        self.assertIsNone(kept.plan)
+        self.assertIn("selects 1", blocking(kept))
+        self.assertIn("installs on 2 disks", model.select_target(kept, SATA, NOW).message, "no way back but u")
+        back = model.undo(kept, NOW)
+        self.assertEqual(back.plan["digest"], self.session.plan["digest"])

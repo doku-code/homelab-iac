@@ -508,7 +508,8 @@ keyboard only and without colour, at least 80x24 (below it says so), usable over
 shows the machine as observed (memory modules per slot, the management engine's state where seen, each disk's
 existing filesystems on the details view), the approved intent (the `[controller]` fields: a change there is a
 request written into the session report, and offline the screen says plainly that this installation needs a new
-bundle), and the local choices the envelope opens: the target among its candidate disks, a candidate kept out, the
+bundle), and the local choices the envelope opens: the target among its candidate disks (for a mirror, the set the
+plan authorized: a member is kept out or the keeping undone, never exchanged, #1236 comment 5526), a candidate kept out, the
 management card among those allowed (NetBox records which card holds the address: the installation result carries it
 and the reconciliation shows it as a line to review). Each change recomputes the plan and its digest and voids an
 earlier confirmation; typing the host name confirms that one digest; the handoff reads the hardware again (the

@@ -158,7 +158,8 @@ def agreement(document, seen, context):
 HARDWARE = ("identity", "storage", "network")
 # Left out of that comparison (#1235 review 2, N4, the lead's decision): what changes by itself and identifies nothing,
 # the negotiated PCIe link speed of a disk or a card (power saving lowers it) and a network card's negotiated speed.
-# Identity, sizes, signatures, which cards exist, their addresses and the management card's link state all stay in it.
+# Identity, sizes, signatures, which cards exist and their addresses stay in it; inside one boot a card's link state too
+# (across boots it is left out, #1236 comment 5510: model.stable).
 NEGOTIATED = {"storage": (("link", "speed_neg"),), "network": (("pci_link", "speed_neg"), ("link", "speed_mbps"))}
 
 
@@ -320,6 +321,11 @@ def select_target(session, value, now):
         return refuse(session, f"{value}: not a disk of the input.")
     if is_stick(context, session.seen, disk):
         return refuse(session, "That is the provisioning stick: never a target.")
+    profile = context.settings["deployment_profiles"].get(derived["profile"], {})
+    if profile.get("disks", 1) > 1:  # the set is the envelope's (#1236 comment 5526): k and u only
+        return refuse(session, f"Profile {derived['profile']} installs on {profile['disks']} disks: "
+                               f"{envelope.MIRROR_FIXED[0].upper() + envelope.MIRROR_FIXED[1:]}. k keeps a target out, "
+                               "u undoes it.")
     candidate = envelope.candidate_of(context.envelope, disk)
     if candidate is None:
         return refuse(session, f"{value}: not a candidate of the envelope. A different disk is a change for the "
