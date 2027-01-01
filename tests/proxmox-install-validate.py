@@ -597,7 +597,7 @@ class InstallProxmox:
     def __init__(self, world):
         self.world, self.status = world, "running"
         self.others = {}  # other VMs of the cluster: vmid -> config
-        self.local_free = 27 * 1024 ** 3  # `local` on pve-lab (the lead, 2027-01-01)
+        self.local_free = 26 * 1024 ** 3  # `local` on pve-lab as last reported (26.0 GiB, #1236 comment 5410)
 
     def vms(self):
         return [{"vmid": vmid, "node": "pve-lab"} for vmid in self.others]
@@ -2182,7 +2182,7 @@ def test_nvme_host_scripts():
     bash = shutil.which("bash")
     lease = UP["lease"]
     assert pv.NVME_ARGS.count("{path}") == 1 and set(re.findall(r"\{(\w+)\}", pv.NVME_ARGS)) == {"path", "slot"}
-    assert "serial=DOKUSYN-NVME-{slot}" in pv.NVME_ARGS and pv.NVME_SLOTS == {1: 16 * 1024 ** 3, 2: 4 * 1024 ** 3}
+    assert "serial=DOKUSYN-NVME-{slot}" in pv.NVME_ARGS and pv.NVME_SLOTS == {1: 15 * 1024 ** 3, 2: 2 * 1024 ** 3}
     refused = {
         "boot-nvme": [["902", lease, "other"], ["100", lease, "debian"], ["902", "x", "debian"], ["902", lease, "debian;x"]],
         "make-nvme": [["100", lease], ["902", "x"], ["902;x", lease]],
@@ -2714,13 +2714,14 @@ def test_protection_package_parts():
             assert name in made["deployment_profiles"] and name not in raw["deployment_profiles"]
         assert made["deployment_profiles"][pv.MIRROR]["zfs"] == {"raid": "raid1"} and pv.bootstrap.check_settings(made)
         # The NVMe cases' profile: the site's validation profile but for its minimum, which slot 1 meets, and the room
-        # on the validation host's `local` (27 GiB free, the lead, 2027-01-01) holds both images and the margin.
+        # on the validation host's `local` (26.0 GiB free, comment 5410) holds both images, a stick and the margin.
         nvme, site = made["deployment_profiles"][pv.NVME], raw["deployment_profiles"][pv.EXT4]
         assert {k: v for k, v in nvme.items() if k not in ("description", "min_size_bytes")} == \
             {k: v for k, v in site.items() if k not in ("description", "min_size_bytes")}
         assert nvme["min_size_bytes"] <= pv.NVME_SLOTS[1] < site["min_size_bytes"]
         assert nvme["min_size_bytes"] >= 2 * nvme["lvm"]["swapsize"] * 1024 ** 3, "the installer's swap at most half the disk"
-        assert sum(pv.NVME_SLOTS.values()) + pv.UPLOAD_MARGIN <= 24 * 1024 ** 3
+        assert sum(pv.NVME_SLOTS.values()) + pv.UPLOAD_MARGIN == 19 * 1024 ** 3
+        assert pv.NVME_SLOTS[1] >= 16000000000 and pv.NVME_SLOTS[1] >= 2 * nvme["lvm"]["swapsize"] * 1024 ** 3
         assert [pv.PROTECT_CASES[c]["profile"] for c in ("nvme", "order")] == [pv.NVME, pv.NVME]
         for name in (pv.MIRROR, pv.NVME):
             try:
@@ -3109,7 +3110,7 @@ def test_the_storage_protection_runs():
         run_need = sum(pv.NVME_SLOTS.values()) + pv.UPLOAD_MARGIN
         w.proxmox.local_free = run_need  # the images and the margin, not the stick
         code, result = protection(w, "nvme")
-        assert code == dv.EXIT_GUARD and "local on pve-lab has 22.0 GiB free; the NVMe images, a stick and 2 GiB need" in \
+        assert code == dv.EXIT_GUARD and "local on pve-lab has 19.0 GiB free; the NVMe images, a stick and 2 GiB need" in \
             result["error"] and not w.events, result.get("error")
     for free in (None, "27"):
         with install_world(ProtectWorld) as w:

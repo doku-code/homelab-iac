@@ -431,7 +431,7 @@ RAM minimum, removing the stick early, a real machine (the assessment's experime
 
 The storage-protection cases (#1236 increment 2, built, not run yet) use the `storage-protection` machine (two 32 GB
 targets, two 4 GB disks to keep) and two NVMe disks, which Proxmox cannot give a VM: each is a sparse raw image on
-`local` (16 GiB, the NVMe cases' target; 4 GiB, a disk to keep; before the lease the run asks for both images, a stick and 2 GiB free on `local`, about 26 GiB), root's only, named for the VM, attached by one fixed
+`local` (15 GiB, 16.1 GB, the NVMe cases' target, at or above their profile's 16 GB minimum; 2 GiB, a disk to keep, with an ext4 file system; before the lease the run asks for both images, a stick and 2 GiB free on `local`, about 23.4 GiB), root's only, named for the VM, attached by one fixed
 QEMU `args` template per slot with a synthetic serial. The host scripts attach them only to a machine with those disks,
 refuse to make them when either exists or `local` has less free than both images' whole size and 2 GiB, read the
 `args` back before every start, and accept at every stop exactly one of six combinations (the stick, the stick with

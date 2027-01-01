@@ -745,8 +745,8 @@ def shared_check(seen, key, value):
 # - the two-disk ZFS mirror, until a machine's plan confirms a layout;
 # - the NVMe cases' smaller minimum: `validation` keeps the minimum of the site profile it stands for (the VM run
 #   proves what that profile installs), an NVMe image of that size may not fit the validation host's storage, and
-#   the installer itself only needs the swap to be at most half the disk. 16 GB: the runner's 16 GiB NVMe target,
-#   with room for the root volume; never more than `validation`'s own minimum.
+#   the installer itself only needs the swap to be at most half the disk. 16 GB: at most the run's 15 GiB (16.1 GB) NVMe
+#   target, with room for the root volume; never more than `validation`'s own minimum.
 MIRROR_PROFILE, NVME_PROFILE = deployment_input.VALIDATION_ONLY_PROFILES
 NVME_MIN_BYTES = 16000000000
 

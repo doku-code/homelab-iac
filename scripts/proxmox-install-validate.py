@@ -227,14 +227,15 @@ stick_args() { printf '%s' "STICK_ARGS"; }
 # The NVMe disks of the storage-protection machine (#1236 increment 2; the lead's decision 2, comment 5322): Proxmox has
 # no NVMe bus for a VM disk, so two fixed QEMU `args` templates, one per slot, under the stick's rules. Each image is a
 # sparse raw file on `local`, root's only, named for the VM id and the slot; the scripts derive its path and check it
-# by pattern; the serials are synthetic and fixed. Slot 1 is the NVMe case's target (16 GiB, for the NVMe cases'
-# own profile, validation.NVME_PROFILE: both images and the margin fit the validation host's `local`), slot 2 a disk
-# to leave alone. The "order" case gives slot 2's device first, so that the kernel
+# by pattern; the serials are synthetic and fixed. Slot 1 is the NVMe case's target (15 GiB, 16.1 GB: at or above
+# the NVMe cases' own profile's 16 GB minimum, validation.NVME_PROFILE), slot 2 a disk to leave alone (2 GiB: an ext4
+# file system and its marker), so that both images, a stick and the margin fit the validation host's `local` (26.0 GiB
+# free, #1236 comment 5410). The "order" case gives slot 2's device first, so that the kernel
 # enumerates the two the other way round (the lead, 2027-01-01: a fifth fixed combination, no reordering of disks). Only
 # a VM with the storage-protection machine's disks (scsi4) gets them; the free space is checked for the images' whole
 # size, and put-stick counts their unwritten part as taken, so they cannot fill `local` however much of them is written.
 NVME_MACHINE = "storage-protection"
-NVME_SLOTS = {1: 16 * 1024 ** 3, 2: 4 * 1024 ** 3}  # bytes (slot 1: validation.NVME_PROFILE's target)
+NVME_SLOTS = {1: 15 * 1024 ** 3, 2: 2 * 1024 ** 3}  # bytes (slot 1: validation.NVME_PROFILE's target)
 NVME_ARGS = "-drive file={path},if=none,id=dokunvme{slot},format=raw -device nvme,serial=DOKUSYN-NVME-{slot},drive=dokunvme{slot}"
 # The "ambiguous" case (the lead, 2027-01-01): slot 2 reports the short serial QEMU gives the SCSI disk scsi2, the key a
 # mirror's second target is named by, so that one filter value matches two observed disks of different buses.
