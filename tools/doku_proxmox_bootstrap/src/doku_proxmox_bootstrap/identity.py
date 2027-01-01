@@ -155,15 +155,17 @@ def shown(identity, tail):
 def recognizes(seen, identity, cards=()):
     """Whether the observed machine may be the one an identity (and its input's cards) names: one value in common, of
     either form, whatever form the machine shows now. Raw values, none of components()'s refusals: a machine installed
-    once stays known when a firmware reset leaves placeholders, or the reverse (#1294 review 5612, finding 1). Every
-    observed permanent address counts against the input's cards and wired_macs; the usable system serial and UUID,
+    once stays known when a firmware reset leaves placeholders, or the reverse (#1294 review 5612, finding 1). The
+    permanent address of every observed wired card on the PCI bus counts against the input's cards and wired_macs (a USB
+    adapter moves between machines: review 5623, A); the usable system serial and UUID,
     every memory module's and fixed disk's serial against the identity's. Nothing here is ever an identity."""
     def each(read):
         try:
             return {v for v in read() if v}
         except (KeyError, TypeError, AttributeError, IndexError):
             return set()
-    macs = each(lambda: [c.get("mac_permanent") for c in seen["network"]]) - {"00:00:00:00:00:00"}
+    macs = each(lambda: [c.get("mac_permanent") for c in seen["network"]
+                         if c.get("wireless") is False and c.get("pci_slot")]) - {"00:00:00:00:00:00"}
     serial = each(lambda: [identity_value(seen["identity"]["system"]["serial"])])
     uuid = each(lambda: [uuid_value(seen["identity"]["system"]["uuid"])])
     memory = each(lambda: [plain(m.get("serial")) for m in seen["memory"]["modules"] or []])

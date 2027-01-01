@@ -6,7 +6,7 @@ type: architecture
 status: draft
 importance: 3
 created: 2026-12-31
-updated: 2026-12-31
+updated: 2027-01-01
 tags: [architecture, provisioning, proxmox, installation, authorization]
 component: proxmox-install
 related: [ADR-035, INV-single-provisioning-stick-feasibility-of-one-usb-medium-for, GUIDE-provisioning-data-contracts, GUIDE-proxmox-ve-automated-installation, REF-proxmox-ve-9-3-automated-installation, ADR-034, ADR-004]
@@ -15,6 +15,10 @@ related_implementations: [tools/doku_proxmox_bootstrap]
 ---
 
 # Connected provisioning design
+
+> **Not built.** [ADR-036](../decisions/ADR-036-bare-metal-provisioning-uses-the-official-proxmox-network-in.md) took a simpler
+> path; what runs is in [network provisioning](../guides/network-provisioning.md). The official tooling's matrix and the threat
+> cases below remain useful.
 
 A draft that goes with [ADR-035](../decisions/ADR-035-connected-provisioning-the-official-installer-fetches-its-an.md)
 (proposed): nothing here is built before the operator accepts it.

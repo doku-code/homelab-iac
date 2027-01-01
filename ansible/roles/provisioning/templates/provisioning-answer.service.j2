@@ -1,0 +1,22 @@
+# Managed by Ansible (role provisioning): releases one authorized answer once to the official installer (#1237);
+# loopback, behind nginx. Its state (authorizations, the answers not yet sent, the notices) stays in its own directory.
+[Unit]
+Description=Network installation answer service
+
+[Service]
+ExecStart=/usr/bin/python3 -I -B /usr/local/lib/provisioning-answer.py serve {{ provisioning_answer_port }} /var/lib/provisioning-answer
+DynamicUser=yes
+User=provisioning-answer
+StateDirectory=provisioning-answer
+StateDirectoryMode=0700
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+MemoryMax=128M
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

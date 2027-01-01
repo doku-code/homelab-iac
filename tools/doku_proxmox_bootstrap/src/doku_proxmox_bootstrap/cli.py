@@ -4,7 +4,9 @@
   python -m doku_proxmox_bootstrap check-input --settings S --input I
   python -m doku_proxmox_bootstrap plan        --settings S --input I --workdir W
   python -m doku_proxmox_bootstrap iso         --settings S --input I --workdir W --source-iso ISO --authorized-digest D
-  python -m doku_proxmox_bootstrap release     --settings S --workdir R --source-iso ISO
+  python -m doku_proxmox_bootstrap release     --settings S --workdir R --source-iso ISO [--answer-url U --cert-fingerprint F]
+  python -m doku_proxmox_bootstrap network-authorize --settings S --input I --workdir W --authorized-digest D
+                                               --observation O --server A --cert-fingerprint F [--valid-minutes M]
   python -m doku_proxmox_bootstrap stick       --settings S --input I --workdir W --release R/release --live-iso L
                                                --authorized-digest D [--serial-console]
   python -m doku_proxmox_bootstrap envelope    --settings S --input I --workdir W --authorized-digest D --decision REF
@@ -31,7 +33,12 @@ reference names (`secrets.root_password.key`; the caller injects it from Phase) 
 plan.json and plan.txt; iso refuses unless D is the digest the operator authorized and it is the digest of plan.json
 and of the plan the same inputs give now (unaltered, not expired), then writes the ISO and manifest.json.
 release prepares one Proxmox VE release for the single stick (#1236; no secret, once per release and first-boot
-script) into R/release; stick checks the plan as iso does and writes W/<target>-stick.img, the stick with this plan's
+script) into R/release; with --answer-url and --cert-fingerprint, the network installation's release instead (#1237:
+the installer fetches its answer from U over HTTPS pinned to F; no secret, one for every machine).
+network-authorize, behind the iso stage's gate, writes W/network-authorization.json, the bundle the provisioning VM's
+answer service opens (network.py): the plan's answer with a throw-away password's crypt and the notice section,
+validated by the assistant, for the machine the observation O shows (at most 24 hours old, agreeing with the input),
+valid M minutes (default 60, at most 240) from now; sensitive, removed once sent. stick checks the plan as iso does and writes W/<target>-stick.img, the stick with this plan's
 answer and its one-time flag, and its manifest (stick.py). envelope is the controller side's, behind the same gate as
 stick: it writes W/envelope.json, the doku.authorization-envelope/1 of the operator's decision REF for this input
 (envelope.py): the input's target the first candidate, --candidate adds a disk of the input with every fingerprint it
@@ -60,7 +67,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import Refused, answer, collector, deployment_input, envelope, hardware, iso, observation, plan, stick, validation
+from . import Refused, answer, collector, deployment_input, envelope, hardware, iso, network, observation, plan, stick, validation
 from . import identity as machine
 
 FIRST_BOOT = Path(__file__).resolve().parent / "first-boot.sh"
@@ -262,9 +269,29 @@ def command_release(args, run=subprocess.run):
     if "stick" not in settings:
         raise Refused("settings.stick: the single stick's loader pins are missing")
     workdir = private_dir(args.workdir)
-    path, record = stick.build_release(settings, workdir, args.source_iso, FIRST_BOOT.read_bytes(), engine_of(args), run)
+    if (args.answer_url is None) != (args.cert_fingerprint is None):
+        raise Refused("--answer-url and --cert-fingerprint go together (the network installation's release)")
+    fetch = {"url": args.answer_url, "cert_fingerprint": args.cert_fingerprint} if args.answer_url else None
+    path, record = stick.build_release(settings, workdir, args.source_iso, FIRST_BOOT.read_bytes(), engine_of(args), run,
+                                       fetch=fetch)
     print(f"{path}: Proxmox VE {record['source_iso']['release']} for the single stick; "
           + ", ".join(f"{name} {v['sha256'][:12]}" for name, v in sorted(record["files"].items())))
+
+
+def command_network_authorize(args, run=subprocess.run):
+    settings, document, text, _, verified, workdir, engine, env = authorized(args)
+    made = network.authorization(document, verified, text, deployment_input.load(args.observation), settings,
+                                 plan.utcnow(), server=args.server, fingerprint=args.cert_fingerprint,
+                                 valid=datetime.timedelta(minutes=args.valid_minutes))
+    network.validate(made["answer"], settings, workdir, engine, run, env)
+    path = workdir / "network-authorization.json"
+    iso.write_private(path, (json.dumps(made, indent=2, sort_keys=True) + "\n").encode())
+    record = made["authorization"]
+    print(f"{path}: authorization {record['id']} for {record['device']}, plan {record['plan_digest']}, valid until "
+          f"{record['expires']}; selected by {len(record['match']['macs'])} card(s)"
+          + "".join(f" and the {k.replace('system_', 'system ')}" for k in ("system_serial", "system_uuid")
+                    if k in record["match"])
+          + "; sensitive: send it, then remove it")
 
 
 def command_stick(args, run=subprocess.run):
@@ -601,6 +628,16 @@ def parser():
     s.add_argument("--workdir", required=True, type=Path)
     s.add_argument("--source-iso", required=True, type=Path)
     s.add_argument("--engine", help="the container engine (default: docker, else podman)")
+    s.add_argument("--answer-url", help="the network installation's answer address (https://<VM>/answer)")
+    s.add_argument("--cert-fingerprint", help="the answer service's certificate SHA-256 fingerprint")
+    s = sub.add_parser("network-authorize")
+    for name in ("--settings", "--input", "--workdir", "--observation"):
+        s.add_argument(name, required=True, type=Path)
+    s.add_argument("--authorized-digest", help="the plan digest the operator authorized (required)")
+    s.add_argument("--server", required=True, help="the provisioning VM's address")
+    s.add_argument("--cert-fingerprint", required=True, help="its certificate's SHA-256 fingerprint")
+    s.add_argument("--valid-minutes", type=int, default=60)
+    s.add_argument("--engine", help="the container engine (default: docker, else podman)")
     s = sub.add_parser("tui")
     s.add_argument("--settings", required=True, type=Path)
     s.add_argument("--observation", required=True, type=Path)
@@ -626,6 +663,8 @@ def main(argv=None, run=subprocess.run):
             command_iso(args, run)
         elif args.command == "release":
             command_release(args, run)
+        elif args.command == "network-authorize":
+            command_network_authorize(args, run)
         elif args.command == "envelope":
             command_envelope(args)
         elif args.command == "bundle":

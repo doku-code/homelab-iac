@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
 """Network boot (#1107), offline: what the menu may start, what the server serves, and how a release is published.
 
-- The menu: no entry starts alone, no automated installation, the default entry only reads the machine.
+- The menu: no entry starts alone, the default entry only reads the machine; the automated installation's entry only
+  when the answer service names the booting card, never the default (#1237).
 - iPXE's first script returns to the firmware when the server does not answer.
 - The server: no DHCP anywhere in the role, HTTP serves only the named boot files, the firewall admits the LAN only, the
   catalogue's key only reads its bucket and appears in no served file.
 - The publishing script, against a stub of curl and Garage: publishes once, SHA256SUMS last; refuses altered files,
   other checksums for a published release and bad names; the key is never printed.
+- The answer service (#1237), its functions called directly (no port opened): the answer released once, to the plan's
+  machine, while its authorization is open; every refusal the same text; the notice kept once, from the same machine;
+  the menu's fragment; nothing of the answer or an identifier in full in its journal; a bundle that carries a plain
+  password or outlives four hours refused.
 - The mutating Make targets refuse without their approval.
 Nothing here reaches a host or a network.
 """
+import contextlib
+import datetime
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -31,8 +39,9 @@ import reaper  # noqa: E402
 
 ROLE = ROOT / "ansible/roles/provisioning"
 DEFAULTS = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
+PIN = ":".join(["AB"] * 32)
 VARS = {**DEFAULTS, "provisioning_address": "192.0.2.57", "provisioning_s3_access_key_id": "synthetic-id",
-        "provisioning_s3_secret_access_key": "synthetic-secret"}
+        "provisioning_s3_secret_access_key": "synthetic-secret", "provisioning_answer_fingerprint": PIN}
 
 
 def render(name):
@@ -49,9 +58,17 @@ def test_menu():
     assert menu.startswith("#!ipxe\n")
     (choose,) = re.findall(r"^choose .*$", menu, re.M)
     assert "--default discovery" in choose and "--timeout" not in choose, choose
-    assert "proxmox-start-auto-installer" not in menu and "answer" not in menu.lower()
-    labels, items = set(re.findall(r"^:(\w+)$", menu, re.M)), re.findall(r"^item (?!--gap)(\w+)", menu, re.M)
-    assert items[0] == "discovery" and set(items) <= labels, (items, labels)
+    # The automated installation: only in its own section, its item only while the service named this card.
+    sections = dict(re.findall(r"^:(\w+)\n(.*?)(?=^:|\Z)", menu, re.M | re.S))
+    assert [s for s, body in sections.items() if "proxmox-start-auto-installer" in body] == ["authorized"]
+    assert menu.count("proxmox-start-auto-installer") == 1 and "answer" not in menu.lower()
+    assert "${network}/pve.iso proxmox.iso" in sections["authorized"] and "${catalog}" not in sections["authorized"]
+    assert f"/catalog/proxmox-ve-http/{'ab' * 8}/9.3-1" in menu, "the release pinned to this VM's certificate"
+    assert "clear authorized\nchain --autofree http://192.0.2.57/authorized/${netX/mac:hexraw}.ipxe || clear authorized" in menu
+    (entry,) = [line for line in menu.splitlines() if re.search(r"item authorized\b", line)]
+    assert entry.startswith("isset ${authorized} && item authorized Install Proxmox VE as authorized"), entry
+    labels, items = set(re.findall(r"^:(\w+)$", menu, re.M)), re.findall(r"^(?:isset \S+ && )?item (?!--gap)(\w+)", menu, re.M)
+    assert items[0] == "discovery" and items[-1] == "authorized" and set(items) <= labels, (items, labels)
     (live,) = re.findall(r"^kernel \$\{live\}/vmlinuz (.*?) \|\|", menu, re.M)
     assert "fetch=${live}/filesystem.squashfs" in live and "hooks=http://192.0.2.57/discovery/hook" in live, "whole in memory, our hook"
     assert not re.search(r"\b(persistence|swap|findiso|toram|live-media)\b", live), "nothing that looks at a local disk"
@@ -70,15 +87,25 @@ def test_server():
     firewall = code(render("firewall.nft.j2"))
     assert "policy drop" in firewall
     assert all("ip saddr 192.168.0.0/24" in line for line in firewall.splitlines() if "dport" in line)
+    assert "tcp dport { 22, 80, 443 } accept" in firewall
     nginx = code(render("nginx.conf.j2"))
-    (files, allowed) = re.findall(r"location ~ (\S+) \{", nginx)
+    assert all(re.fullmatch(r'\s*location ~ "[^"]+" \{.*', line) for line in nginx.splitlines() if "location ~" in line), \
+        "an unquoted brace ends nginx's regular expression"
+    (files, fragment, allowed, notice) = re.findall(r'location ~ "([^"]+)" \{', nginx)
     assert re.search(files, "/discovery/hook") and not re.search(files, "/discovery/other")
-    assert nginx.count("limit_except GET { deny all; }") == 3 and nginx.count("limit_except POST { deny all; }") == 1
+    assert re.search(fragment, "/authorized/0000005e0053.ipxe") and not re.search(fragment, "/authorized/00:00.ipxe")
+    assert re.search(notice, "/installed/" + "0" * 32) and not re.search(notice, "/installed/" + "0" * 31)
+    assert nginx.count("limit_except GET { deny all; }") == 4 and nginx.count("limit_except POST { deny all; }") == 3
+    plain, tls = nginx.split("listen 443 ssl", 1)
+    assert "/answer" not in plain and "/installed/" not in plain and "/authorized/" not in tls, "the answer over HTTPS only"
+    assert "access_log off;" in tls and "ssl_certificate_key /etc/provisioning-answer/key.pem;" in tls
     assert "client_max_body_size 1m;" in nginx
     for path, served in (("/catalog/proxmox-ve/9.3-1/pve.iso", True), ("/catalog/proxmox-ve/9.3-1/vmlinuz", True),
                          ("/catalog/debian-live/13.8.0/filesystem.squashfs", True), ("/catalog/debian-live/13.8.0/release.json", False),
                          ("/catalog/proxmox-ve/9.3-1/answer.toml", False), ("/catalog/proxmox-ve/../x/pve.iso", False),
-                         ("/catalog/proxmox-ve/9.3-1/release.json", False)):
+                         ("/catalog/proxmox-ve/9.3-1/release.json", False),
+                         (f"/catalog/proxmox-ve-http/{'ab' * 8}/9.3-1/pve.iso", True),
+                         ("/catalog/proxmox-ve-http/xyz/9.3-1/pve.iso", False)):
         assert bool(re.search(allowed, path)) == served, path
     assert "location / { return 404; }" in nginx and "autoindex off" in nginx
     assert "proxy_pass http://127.0.0.1:8081;" in nginx and "proxy_max_temp_file_size 0;" in nginx
@@ -91,6 +118,14 @@ def test_server():
     bucket = yaml.safe_load((ROOT / "services/garage/buckets.yaml").read_text())["buckets"][DEFAULTS["provisioning_s3_bucket"]]
     assert bucket["grants"]["boot-images-read"] == ["read"] and "BOOT_IMAGES_READ_" in DEFAULTS["provisioning_s3_secret_access_key"]
     assert re.fullmatch(r"[0-9a-f]{64}", DEFAULTS["provisioning_ipxe_sha256"])
+    answer_unit = code(render("provisioning-answer.service.j2"))
+    assert "DynamicUser=yes" in answer_unit and "serve 8083 " in answer_unit and "StateDirectory=provisioning-answer" in answer_unit
+    wrapper = (ROLE / "files/provisioning-authorization").read_text()
+    subprocess.run(["sh", "-n"], input=wrapper, text=True, check=True)
+    assert "-p User=provisioning-answer -p StateDirectory=provisioning-answer" in wrapper
+    key = tasks["Make the answer service's key and certificate"]["ansible.builtin.command"]
+    assert "subjectAltName=IP:{{ provisioning_address }}" in key["cmd"] and key["creates"].endswith("/key.pem")
+    assert tasks["Keep the key to root"]["ansible.builtin.file"]["mode"] == "0600"
 
 
 # Stands for curl and Garage: signed requests only, the key on standard input, content refused when its SHA-256 differs.
@@ -103,7 +138,7 @@ def after(name):
 assert after("--config") == "-" and after("--aws-sigv4") == "aws:amz:garage:s3", args
 assert sys.stdin.read() == 'user = "synthetic-id:synthetic-secret"\\n' and "synthetic" not in " ".join(args)
 url = args[-1]
-assert url.startswith("http://garage.invalid/boot-images/proxmox-ve/9.3-1/"), url
+assert url.startswith(os.environ["STUB_PREFIX"]), url
 stored = box / "objects" / url.rsplit("/", 1)[1]
 if after("--upload-file"):
     body = Path(after("--upload-file")).read_bytes()
@@ -136,12 +171,14 @@ def test_publish():
             for file, data in files.items():
                 (release / file).write_bytes(changed.get(file, data))
             (release / "SHA256SUMS").write_text("".join(f"{hashlib.sha256((release / n).read_bytes()).hexdigest()}  {n}\n" for n in files))
-            (release / "release.json").write_text(json.dumps({"source_iso": {"release": name}}))
+            (release / "release.json").write_text(json.dumps({"source_iso": {"release": name}, **fetch}))
 
-        def publish():
+        fetch = {}
+
+        def publish(prefix="http://garage.invalid/boot-images/proxmox-ve/9.3-1/"):
             (box / "order").write_text("")
             done = subprocess.run([str(ROOT / "scripts/provisioning-publish.sh"), str(release)], capture_output=True, text=True, timeout=60,
-                                  env={"PATH": f"{box}/bin:{os.environ['PATH']}", "STUB_BOX": str(box),
+                                  env={"PATH": f"{box}/bin:{os.environ['PATH']}", "STUB_BOX": str(box), "STUB_PREFIX": prefix,
                                        "PROVISIONING_S3_ENDPOINT": "http://garage.invalid",
                                        "BOOT_IMAGES_ACCESS_KEY_ID": "synthetic-id", "BOOT_IMAGES_SECRET_ACCESS_KEY": "synthetic-secret"})
             assert "synthetic-secret" not in done.stdout + done.stderr
@@ -163,6 +200,16 @@ def test_publish():
         prepare(vmlinuz=b"another")
         done, order = publish()
         assert done.returncode == 3 and (objects / "vmlinuz").read_bytes() == b"kernel" and not order, done.stderr
+        # The network installation's release: under its certificate pin, so another certificate is another path.
+        for stored in objects.iterdir():
+            stored.unlink()
+        fetch = {"fetch": {"mode": "http", "url": "https://192.0.2.57/answer", "cert_fingerprint": PIN}}
+        prepare()
+        done, order = publish(f"http://garage.invalid/boot-images/proxmox-ve-http/{'ab' * 8}/9.3-1/")
+        assert done.returncode == 0 and order == ["vmlinuz", "initrd.img", "pve.iso", "SHA256SUMS"], done.stderr
+        fetch = {"fetch": {"mode": "http", "cert_fingerprint": "AB:CD"}}
+        prepare()
+        assert publish()[0].returncode == 2, "a network release without a whole pin is not published"
 
 
 def test_discovery():
@@ -193,21 +240,173 @@ def test_discovery():
     assert not re.search(r"\b(mount|mkfs|dd|wipefs|sfdisk|sgdisk|parted|vgchange)\b", hook), "it touches no disk"
     assert "TTYPath=/dev/tty8" in hook and "show(8)" in sent, "the result has a screen no login clears"
     subprocess.run(["sh", "-n"], input=hook, text=True, check=True)
-    for name in ("send.py", "provisioning-receiver.py"):
+    for name in ("send.py", "provisioning-receiver.py", "provisioning-answer.py"):
         compile((ROLE / "files" / name).read_text(), name, "exec")
+
+
+def service():
+    spec = importlib.util.spec_from_file_location("provisioning_answer", ROLE / "files/provisioning-answer.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+CARD, OTHER_CARD, USB_CARD = "00:00:5e:00:53:01", "00:00:5e:00:53:02", "00:00:5e:00:53:03"
+ANSWER_TEXT = """[global]
+keyboard = "en-us"
+root-password-hashed = "$6$throwaway$xyz"
+
+[post-installation-webhook]
+url = "https://192.0.2.57/installed/{id}"
+cert-fingerprint = "{pin}"
+"""
+
+
+def bundle(now, record_id="1" * 32, minutes=60, text=None, **match):
+    text = (text or ANSWER_TEXT).format(id=record_id, pin=PIN)
+    stamp = lambda moment: moment.strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+    return {"answer": text, "authorization": {
+        "schema": "doku.network-authorization/1", "id": record_id, "device": "syn-pve-01",
+        "match": {"macs": [CARD, OTHER_CARD], **match}, "iso": {"release": "9.3", "isorelease": "1"},
+        "plan_digest": "d" * 64, "answer_sha256": hashlib.sha256(text.encode()).hexdigest(),
+        "created": stamp(now), "expires": stamp(now + datetime.timedelta(minutes=minutes))}}
+
+
+def request(macs=(CARD, OTHER_CARD, USB_CARD), serial="SYN-SYS-0001", release="9.3", nested=True):
+    """What the official installer posts (pve-installer's AnswerFetchData): its sysinfo, nested or flattened."""
+    sysinfo = {"product": {"product": "pve"}, "iso": {"release": release, "isorelease": "1"},
+               "dmi": {"system": {"serial": serial, "uuid": "00000000-0000-4000-8000-0000000000ab"}},
+               "network_interfaces": [{"link": f"eth{i}", "mac": m.upper()} for i, m in enumerate(macs)]}
+    return json.dumps({"schema": {"major": 1}, "sysinfo": sysinfo} if nested else sysinfo).encode()
+
+
+def notice(macs=(CARD, OTHER_CARD), form="-"):
+    """What proxmox-post-hook of the pinned 9.3-1 ISO posts: kebab-case keys (form "_" is the wrong one)."""
+    key = lambda name: name.replace("_", form)  # noqa: E731
+    return json.dumps({"fqdn": "syn-pve-01.example.test", key("machine_id"): "0" * 32,
+                       "dmi": {"system": {"serial": "SYN-SYS-0001"}},
+                       key("network_interfaces"): [{"mac": m, key("is_management"): m == CARD, key("udev_properties"): {}}
+                                                   for m in macs],
+                       key("ssh_public_host_keys"): {"ed25519": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISYNTHETIC root@syn"}}).encode()
+
+
+def test_answer_service():
+    svc, now = service(), datetime.datetime(2027, 1, 1, 12, 0, tzinfo=datetime.timezone.utc)
+    journal = io.StringIO()
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(journal):
+        state = Path(tmp)
+        refused = (403, "text/plain", svc.REFUSED)
+        assert svc.answer(state, request(), now) == refused, "no authorization"
+        assert svc.menu(state, CARD.replace(":", ""), now) == b"#!ipxe\n", "the menu as before"
+        print(svc.admin_open(state, bundle(now), now), file=sys.stderr)
+        assert svc.menu(state, CARD.replace(":", ""), now) == b"#!ipxe\nset authorized syn-pve-01\n"
+        assert svc.menu(state, "0000005e0099", now) == b"#!ipxe\n", "another machine's card"
+        assert svc.menu(state, CARD.replace(":", ""), now + datetime.timedelta(hours=2)) == b"#!ipxe\n", "expired"
+        for other in (request(macs=(CARD, USB_CARD)), request(release="9.2"), b"[]", b"{"):
+            assert svc.answer(state, other, now) == refused, other[:60]
+        assert svc.answer(state, request(), now + datetime.timedelta(minutes=61)) == refused, "expired"
+        with contextlib.suppress(SystemExit):
+            svc.admin_open(state, bundle(now, "2" * 32), now)
+            raise AssertionError("a second open authorization for the same machine")
+        assert svc.installed(state, "1" * 32, notice(), now)[0] == 403, "no notice before the answer"
+        code_, kind, text = svc.answer(state, request(nested=False), now)
+        assert (code_, kind) == (200, "application/toml") and text == bundle(now)["answer"].encode()
+        record = json.loads((state / "authorizations" / f"{'1' * 32}.json").read_text())
+        assert record["state"] == "used" and not list((state / "answers").iterdir()), "used, the answer gone"
+        assert svc.answer(state, request(), now) == refused, "a second request"
+        assert svc.menu(state, CARD.replace(":", ""), now) == b"#!ipxe\n", "used: the entry goes"
+        assert svc.installed(state, "1" * 32, notice(macs=(USB_CARD,)), now)[0] == 403, "another machine's notice"
+        assert svc.installed(state, "1" * 32, notice(form="_"), now)[0] == 403, "the notice in the answer request's form"
+        assert svc.answer(state, request().replace(b"network_interfaces", b"network-interfaces"), now) == refused
+        assert svc.installed(state, "1" * 32, notice(), now) == (200, b"recorded\n")
+        assert svc.installed(state, "1" * 32, notice(), now)[0] == 403, "the notice once"
+        assert json.loads(svc.admin_notice(state, "1" * 32))["ssh-public-host-keys"]
+        assert "closed" in svc.admin_list(state, now)
+        # A notice the operator does not trust: revoked, it is no longer given (nor a used one's, which has none).
+        svc.admin_revoke(state, "1" * 32, now)
+        for record_id in ("1" * 32, "9" * 32):
+            try:
+                svc.admin_notice(state, record_id)
+                raise AssertionError("a revoked or unknown authorization's notice")
+            except SystemExit as refusal:
+                assert "no notice is given" in str(refusal), refusal
+        # A revoked authorization answers nothing; a serial the plan names must be posted.
+        print(svc.admin_open(state, bundle(now, "3" * 32, system_serial="SYN-SYS-0001"), now), file=sys.stderr)
+        assert svc.answer(state, request(serial=None), now) == svc.answer(state, request(serial="SYN-SYS-0002"), now) == refused
+        svc.admin_revoke(state, "3" * 32, now)
+        assert svc.answer(state, request(), now) == refused and not list((state / "answers").iterdir())
+        # Bundles the service refuses to open.
+        for bad, reason in ((bundle(now, "4" * 32, text=ANSWER_TEXT.replace("root-password-hashed", "root-password")), "plain password"),
+                            (bundle(now, "4" * 32, minutes=241), "longer than"),
+                            (bundle(now, "4" * 32, text=ANSWER_TEXT.replace("{id}", "5" * 32)), "notice"),
+                            ({**bundle(now, "4" * 32), "answer": "other"}, "not the one")):
+            try:
+                svc.admin_open(state, bad, now)
+                raise AssertionError(reason)
+            except SystemExit as refusal:
+                assert reason in str(refusal), (reason, refusal)
+    logged = journal.getvalue()
+    assert "refused: 0 open authorizations" in logged and "answered: authorization 11111111… for syn-pve-01" in logged
+    for secret in ("$6$throwaway", "1" * 32, "SYN-SYS-0001", CARD, CARD.upper(), PIN):
+        assert secret not in logged.replace("opened " + "1" * 32, "").replace("opened " + "3" * 32, ""), secret
+
+
+def test_workstation():
+    """scripts/provisioning-network.py with ssh and the package's stage stubbed: the pin read on the VM, the bundle sent
+    on standard input and removed whatever happens; the notice's host keys, for the input's host only."""
+    spec = importlib.util.spec_from_file_location("provisioning_network", ROOT / "scripts/provisioning-network.py")
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    with tempfile.TemporaryDirectory() as tmp:
+        script.WORK = Path(tmp)
+        (Path(tmp) / "syn-pve-01").mkdir()
+        document = {"target": {"name": "syn-pve-01"}, "host": {"hostname": "syn-pve-01", "domain": "example.test"}}
+        (Path(tmp) / "syn-pve-01/deployment-input.json").write_text(json.dumps(document))
+        calls = []
+
+        def run(argv, input=None, **kwargs):
+            calls.append((argv, input))
+            out = PIN + "\n" if argv[-1] == "/etc/provisioning-answer/fingerprint" else "opened 1111 for syn-pve-01\n"
+            return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+
+        def stage(argv, code=0):
+            assert argv[argv.index("--cert-fingerprint") + 1] == PIN and argv[argv.index("--server") + 1] == "192.0.2.57"
+            (Path(tmp) / "syn-pve-01/network-authorization.json").write_text('{"bundle": true}')
+            return code
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert script.authorize("debian@192.0.2.57", "syn-pve-01", "d" * 64, None, 60, run, stage) == 0
+        assert calls[-1] == (script.SSH + ["debian@192.0.2.57", "--", *script.ADMIN, "open"], '{"bundle": true}')
+        assert "StrictHostKeyChecking=yes" in script.SSH and "BatchMode=yes" in script.SSH
+        assert not (Path(tmp) / "syn-pve-01/network-authorization.json").exists(), "the bundle is removed once sent"
+        assert script.authorize("debian@192.0.2.57", "syn-pve-01", "d" * 64, None, 60, run, lambda a: stage(a, 1)) == 1
+        assert not (Path(tmp) / "syn-pve-01/network-authorization.json").exists(), "and when the stage refused"
+        keys = {"ed25519": "ssh-ed25519 AAAAC3Nza root@syn", "rsa": "ssh-rsa AAAA; rm -rf x"}
+        assert script.host_keys({"fqdn": "syn-pve-01.example.test", "ssh-public-host-keys": keys}, document) == ["ssh-ed25519 AAAAC3Nza"]
+        assert script.host_keys(json.loads(notice()), document), "the service's synthetic notice, as the installer posts it"
+        for notice_ in ({"fqdn": "other.example.test", "ssh-public-host-keys": keys}, {"fqdn": "syn-pve-01.example.test"},
+                        {"fqdn": "syn-pve-01.example.test", "ssh_public_host_keys": keys}):
+            try:
+                script.host_keys(notice_, document)
+                raise AssertionError(notice_)
+            except SystemExit:
+                pass
+    playbook = yaml.safe_load((ROOT / "ansible/playbooks/set-proxmox-root-password.yml").read_text())[0]
+    assert all(task.get("no_log") is True for task in playbook["tasks"]), "the password is never logged"
 
 
 def test_make_targets():
     for target, variable in (("provisioning-plan", "PROVISIONING_ALLOCATION_REVIEWED"), ("provisioning-apply", "PROVISIONING_APPLY_APPROVED"),
                              ("provisioning-configure", "PROVISIONING_CONFIGURE_APPROVED"),
-                             ("provisioning-publish", "PROVISIONING_PUBLISH_APPROVED")):
+                             ("provisioning-publish", "PROVISIONING_PUBLISH_APPROVED"),
+                             ("provisioning-authorize", "PROVISIONING_AUTHORIZE_APPROVED"),
+                             ("proxmox-install-root-password", "PROXMOX_ROOT_PASSWORD_APPROVED")):
         env = {k: v for k, v in os.environ.items() if not k.startswith("PROVISIONING_")}
         done = reaper.run(["make", "--no-print-directory", "-C", str(ROOT), target], capture_output=True, text=True, env=env, timeout=120)
         assert done.returncode != 0 and variable in done.stderr, (target, done.stderr[-300:])
 
 
 if __name__ == "__main__":
-    for test in (test_menu, test_server, test_discovery, test_publish, test_make_targets):
+    for test in (test_menu, test_server, test_discovery, test_publish, test_answer_service, test_workstation, test_make_targets):
         test()
         print(f"ok {test.__name__}")
     print("provisioning: all checks passed")

@@ -463,9 +463,13 @@ def maybe_named_by(seen, base):
     module, or placeholders after a firmware reset, do not make a known machine a new one."""
     try:
         theirs = base["target"]["identity"]
-        cards = [c["mac"] for c in base["network"]["interfaces"]]
+        theirs = theirs if isinstance(theirs, dict) else {}
     except (KeyError, TypeError):
-        return False
+        theirs = {}
+    try:  # read apart: an input whose cards cannot be read still names its machine by its identity (review 5623, C)
+        cards = [c["mac"] for c in base["network"]["interfaces"] if isinstance(c.get("mac"), str)]
+    except (KeyError, TypeError, AttributeError):
+        cards = []
     return machine.recognizes(seen, theirs, cards)
 
 
