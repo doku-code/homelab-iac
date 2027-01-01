@@ -226,11 +226,13 @@ stick_args() { printf '%s' "STICK_ARGS"; }
 # The NVMe disks of the storage-protection machine (#1236 increment 2; the lead's decision 2, comment 5322): Proxmox has
 # no NVMe bus for a VM disk, so two fixed QEMU `args` templates, one per slot, under the stick's rules. Each image is a
 # sparse raw file on `local`, root's only, named for the VM id and the slot; the scripts derive its path and check it
-# by pattern; the serials are synthetic and fixed. Slot 1 is the NVMe case's target, slot 2 a disk to leave alone. Only
+# by pattern; the serials are synthetic and fixed. Slot 1 is the NVMe case's target (32 GiB: the validation profile's
+# 32 GB minimum), slot 2 a disk to leave alone. The "order" case gives slot 2's device first, so that the kernel
+# enumerates the two the other way round (the lead, 2027-01-01: a fifth fixed combination, no reordering of disks). Only
 # a VM with the storage-protection machine's disks (scsi4) gets them; the free space is checked for the images' whole
 # size, so they cannot fill `local` however much of them is written.
 NVME_MACHINE = "storage-protection"
-NVME_SLOTS = {1: 16 * 1024 ** 3, 2: 4 * 1024 ** 3}  # bytes
+NVME_SLOTS = {1: 32 * 1024 ** 3, 2: 4 * 1024 ** 3}  # bytes
 NVME_ARGS = "-drive file={path},if=none,id=dokunvme{slot},format=raw -device nvme,serial=DOKUSYN-NVME-{slot},drive=dokunvme{slot}"
 NVME_BOOT = ",bootindex=1"  # slot 1 ahead of the configuration's order: the installed system of the NVMe case
 NVME_PATH = r"""
@@ -241,13 +243,16 @@ nvme_path() {
   printf '%s' "$p"
 }
 nvme_args() { printf '%s' "NVME_ARGS"; }
+nvme_reversed() { printf '%s' "NVME_REVERSED"; }
 nvme_stored() {
   [ -f "$1" ] && [ ! -L "$1" ] || { echo "refused: $1 is not a stored NVMe image" >&2; exit 2; }
   [ "$(stat -c '%u %a' -- "$1")" = "0 600" ] || { echo "refused: $1 is not root's only" >&2; exit 2; }
 }
-""".replace("NVME_ARGS", NVME_ARGS.format(path="$1", slot=1) + "$3 " + NVME_ARGS.format(path="$2", slot=2))
+""".replace("NVME_ARGS", NVME_ARGS.format(path="$1", slot=1) + "$3 " + NVME_ARGS.format(path="$2", slot=2)).replace(
+    "NVME_REVERSED", NVME_ARGS.format(path="$2", slot=2) + " " + NVME_ARGS.format(path="$1", slot=1))
 # The `args` a VM of the range may carry, exactly: the stick alone, the stick with both NVMe disks, both NVMe disks
-# (Debian's boot), both with slot 1 booting first (the installed system of the NVMe case). Nothing else. Called as a
+# (Debian's boot), both with slot 1 booting first (the installed system of the NVMe case), both with slot 2 given first
+# (Debian's boot in the order case). Nothing else. Called as a
 # statement, not in a command substitution (where bash drops `set -e`): a path refused stops the script.
 ALLOWED_ARGS = r"""
 allowed_args() {
@@ -260,7 +265,7 @@ allowed_args() {
     s="$(stick_args "$p")"
     allowed+="$s"$'\n'"$s $(nvme_args "$p1" "$p2" "")"$'\n'
   done
-  allowed+="$(nvme_args "$p1" "$p2" "")"$'\n'"$(nvme_args "$p1" "$p2" "NVME_BOOT")"$'\n'
+  allowed+="$(nvme_args "$p1" "$p2" "")"$'\n'"$(nvme_args "$p1" "$p2" "NVME_BOOT")"$'\n'"$(nvme_reversed "$p1" "$p2")"$'\n'
 }
 """.replace("NVME_BOOT", NVME_BOOT)
 # Every stop and detach removes the stick's `args` when they are exactly this VM's stick, and refuses any other `args`.
@@ -456,9 +461,10 @@ HOST_UNSTICK = OWN_VM + OWNED + UNSTICK + r"""echo done
 
 # This lease's VM, stopped, without a CD-ROM and without `args`, booted with both NVMe disks attached: `debian` from
 # scsi0 (the preparation and the listings before and after), `installed` with slot 1 ahead of scsi0 (the installed
-# system of the NVMe case). `args` are read back before the start.
+# system of the NVMe case), `reversed` from scsi0 with slot 2's device given first (the order case's observation).
+# `args` are read back before the start.
 HOST_BOOT_NVME = OWN_VM + r"""mode="$3"
-[[ "$mode" =~ ^(debian|installed)$ ]] || { echo "refused" >&2; exit 2; }
+[[ "$mode" =~ ^(debian|installed|reversed)$ ]] || { echo "refused" >&2; exit 2; }
 """ + OWNED + r"""test "$(qm status "$vmid")" = "status: stopped" || { echo "refused: VM $vmid is not stopped" >&2; exit 2; }
 config="$(qm config "$vmid")"
 grep -q '^scsi4:' <<<"$config" || { echo "refused: VM $vmid is not a storage-protection machine" >&2; exit 2; }
@@ -469,7 +475,7 @@ p2="$(nvme_path 2)"
 nvme_stored "$p1"
 nvme_stored "$p2"
 if [ "$mode" = installed ]; then boot="NVME_BOOT"; else boot=""; fi
-args="$(nvme_args "$p1" "$p2" "$boot")"
+if [ "$mode" = reversed ]; then args="$(nvme_reversed "$p1" "$p2")"; else args="$(nvme_args "$p1" "$p2" "$boot")"; fi
 qm set "$vmid" --args "$args" >/dev/null
 seen="$(qm config "$vmid" | sed -n 's/^args: //p')"
 [ "$seen" = "$args" ] || { echo "refused: VM $vmid has args '$seen', not its NVMe disks': not started" >&2; exit 3; }
@@ -493,6 +499,17 @@ avail="$(df --output=avail -B1 -- "$dir" | tail -n 1 | tr -d ' ')"
 echo made
 """.replace("NVME_TOTAL", str(sum(NVME_SLOTS.values()))).replace("UPLOAD_MARGIN", str(UPLOAD_MARGIN)).replace(
     "NVME_SIZE_1", str(NVME_SLOTS[1])).replace("NVME_SIZE_2", str(NVME_SLOTS[2]))
+
+# The SHA-256 of one of this VM's NVMe images (slot 1 or 2), whole or of its first `bytes`, with the VM stopped: the
+# image's path derived and checked as every NVMe script does.
+HOST_SHA256_NVME = r"""set -euo pipefail
+vmid="$1"; n="$2"; bytes="${3:-}"
+[[ "$vmid" =~ ^90[1-4]$ && "$n" =~ ^[12]$ && ( -z "$bytes" || "$bytes" =~ ^[1-9][0-9]{0,11}$ ) ]] || { echo "refused: $vmid $n" >&2; exit 2; }
+test "$(qm status "$vmid")" = "status: stopped" || { echo "refused: VM $vmid is not stopped" >&2; exit 2; }
+""" + NVME_PATH + r"""path="$(nvme_path "$n")"
+nvme_stored "$path"
+if [ -n "$bytes" ]; then head -c "$bytes" -- "$path" | sha256sum | cut -d' ' -f1; else sha256sum -- "$path" | cut -d' ' -f1; fi
+"""
 
 # This VM's NVMe images off `local`; each removal tried even when another fails; `done` only when none failed.
 HOST_FREE_NVME = r"""set -euo pipefail
@@ -556,7 +573,7 @@ HOST_SCRIPTS = {"sha256": HOST_SHA256, "image": HOST_IMAGE, "boot-image": HOST_B
                 "boot-disk": HOST_BOOT_DISK, "powerdown": HOST_POWERDOWN, "screen": HOST_SCREEN,
                 "put-stick": HOST_PUT_STICK, "boot-stick": HOST_BOOT_STICK, "unstick": HOST_UNSTICK,
                 "free-stick": HOST_FREE_STICK, "stick-leftovers": HOST_STICK_LEFTOVERS, "boot-nvme": HOST_BOOT_NVME,
-                "make-nvme": HOST_MAKE_NVME, "free-nvme": HOST_FREE_NVME}
+                "make-nvme": HOST_MAKE_NVME, "free-nvme": HOST_FREE_NVME, "sha256-nvme": HOST_SHA256_NVME}
 UPLOADS = ("put-iso", "put-stick")  # the scripts that read a file on standard input
 
 

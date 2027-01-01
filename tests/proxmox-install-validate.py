@@ -2168,11 +2168,12 @@ def test_nvme_host_scripts():
     bash = shutil.which("bash")
     lease = UP["lease"]
     assert pv.NVME_ARGS.count("{path}") == 1 and set(re.findall(r"\{(\w+)\}", pv.NVME_ARGS)) == {"path", "slot"}
-    assert "serial=DOKUSYN-NVME-{slot}" in pv.NVME_ARGS and pv.NVME_SLOTS == {1: 16 * 1024 ** 3, 2: 4 * 1024 ** 3}
+    assert "serial=DOKUSYN-NVME-{slot}" in pv.NVME_ARGS and pv.NVME_SLOTS == {1: 32 * 1024 ** 3, 2: 4 * 1024 ** 3}
     refused = {
         "boot-nvme": [["902", lease, "other"], ["100", lease, "debian"], ["902", "x", "debian"], ["902", lease, "debian;x"]],
         "make-nvme": [["100", lease], ["902", "x"], ["902;x", lease]],
         "free-nvme": [["100"], ["902x"], ["90"]],
+        "sha256-nvme": [["100", "1"], ["902", "3"], ["902", "1", "0"], ["902", "1", "x"], ["902", "1;x"]],
         "boot-stick": [["902", lease, "install", "other"], ["902", lease, "install", "nvme;x"]],
     }
     for name, argvs in refused.items():
@@ -2218,6 +2219,7 @@ def test_nvme_host_scripts():
         nvme = {n: f"doku-validation-902-nvme-{n}.img" for n in (1, 2)}
         stick = "doku-validation-902-stick-install.img"
         path = lambda name: f"{state}/local/{name}"  # noqa: E731
+        reversed_ = pv.NVME_ARGS.format(path=path(nvme[2]), slot=2) + " " + pv.NVME_ARGS.format(path=path(nvme[1]), slot=1)
         both = lambda boot="", vm="902": (pv.NVME_ARGS.format(path=path(f"doku-validation-{vm}-nvme-1.img"), slot=1) + boot + " "  # noqa: E731
                                           + pv.NVME_ARGS.format(path=path(f"doku-validation-{vm}-nvme-2.img"), slot=2))
         stored = tuple((name, 0o600) for name in nvme.values())
@@ -2246,9 +2248,9 @@ def test_nvme_host_scripts():
         assert code == 0, err
 
         # boot-nvme: both disks by the fixed templates, read back, then the order scsi0 and the start.
-        for mode, boot in (("debian", ""), ("installed", pv.NVME_BOOT)):
+        for mode, args in (("debian", both()), ("installed", both(pv.NVME_BOOT)), ("reversed", reversed_)):
             code, out, err, log, files = host("boot-nvme", "902", lease, mode, local=stored)
-            assert code == 0 and log[-5:] == [f"qm set 902 --args {both(boot)}", "qm config 902", "qm set 902 --boot order=scsi0",
+            assert code == 0 and log[-5:] == [f"qm set 902 --args {args}", "qm config 902", "qm set 902 --boot order=scsi0",
                                               "qm config 902", "qm start 902"], (mode, err, log)
         cdrom = PROTECT_CONFIG + "sata0: local:iso/doku-validation-902-install.iso,media=cdrom\n"
         for kwargs, words in (({}, "not a stored NVMe image"), ({"local": stored[:1]}, "not a stored NVMe image"),
@@ -2277,13 +2279,15 @@ def test_nvme_host_scripts():
         assert code == 0 and f"qm set 902 --args {pv.STICK_ARGS.format(path=path(stick))}" in log, "without nvme: the stick alone"
 
         # Every stop removes exactly one allowed combination; any other `args` are refused and stay.
-        for allowed in (both(), both(pv.NVME_BOOT), with_stick, pv.STICK_ARGS.format(path=path(stick))):
+        assert reversed_.index("DOKUSYN-NVME-2") < reversed_.index("DOKUSYN-NVME-1") and reversed_ != both()
+        for allowed in (both(), both(pv.NVME_BOOT), reversed_, with_stick, pv.STICK_ARGS.format(path=path(stick))):
             for script, status in (("stop", "running"), ("detach", "stopped"), ("unstick", "running")):
                 code, out, err, log, files = host(script, "902", lease, config=PROTECT_CONFIG + f"args: {allowed}\n", status=status)
                 assert code == 0 and "qm set 902 --delete args" in log and "args:" not in (state / "config").read_text(), (script, allowed, err)
         for other in (both(vm="903"), both(pv.NVME_BOOT).replace("dokunvme1,bootindex=1", "dokunvme1") + ",bootindex=1",
                       both() + " " + pv.STICK_ARGS.format(path=path(stick)), pv.NVME_ARGS.format(path=path(nvme[1]), slot=1),
-                      both().replace("serial=DOKUSYN-NVME-2", "serial=OTHER"), both() + " -device foo"):
+                      both().replace("serial=DOKUSYN-NVME-2", "serial=OTHER"), both() + " -device foo",
+                      pv.STICK_ARGS.format(path=path(stick)) + " " + reversed_, reversed_ + pv.NVME_BOOT):
             code, out, err, log, files = host("stop", "902", lease, config=PROTECT_CONFIG + f"args: {other}\n", status="running")
             assert code == 2 and "not this run's stick" in err and "qm set 902 --delete args" not in log, (other, err)
         code, out, err, log, files = host("boot-disk", "902", lease, "scsi1", config=PROTECT_CONFIG + f"args: {both()}\n")
@@ -2296,6 +2300,16 @@ def test_nvme_host_scripts():
                 code, out, err, log, files = host(script, *args, local=stored, path_answer=answer, config=config, status="running" if script == "stop" else "stopped")
                 assert code == 2 and "refused" in err and not started(log) and files == sorted(nvme.values()), (script, answer, err, log)
                 assert not [line for line in log if line.startswith("pvesm free")], (script, answer)
+
+        # sha256-nvme: an image's digest, whole or of its head, with the VM stopped; a link or a running VM refused.
+        for args in (("902", "1"), ("902", "2", "1")):
+            code, out, err, log, files = host("sha256-nvme", *args, local=stored)
+            assert code == 0 and out == hashlib.sha256(b"x").hexdigest() + "\n", (args, out, err)
+        for kwargs, words in (({"local": stored, "status": "running"}, "not stopped"),
+                              ({"local": stored[1:], "links": ((nvme[1], elsewhere),)}, "not a stored NVMe image"),
+                              ({"local": stored, "path_answer": f"{state}/local/doku-validation-903-nvme-1.img"}, "nvme path")):
+            code, out, err, log, files = host("sha256-nvme", "902", "1", **kwargs)
+            assert code == 2 and words in err and not out, (kwargs, err)
 
         # free-nvme: this VM's two images; another VM's stay; a failed removal is never `done`.
         other = ("doku-validation-903-nvme-1.img", 0o600)
