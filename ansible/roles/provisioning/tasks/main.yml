@@ -1,0 +1,147 @@
+---
+- name: Install the packages
+  ansible.builtin.apt:
+    name: [nginx-light, tftpd-hpa, nfs-common, nftables]
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Write the firewall
+  ansible.builtin.template:
+    src: firewall.nft.j2
+    dest: /etc/nftables.conf
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/nft -c -f %s
+  notify: Load the firewall
+
+- name: Enable the firewall
+  ansible.builtin.systemd_service:
+    name: nftables
+    enabled: true
+    state: started
+
+- name: Create the directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ provisioning_tftp_root }}"
+    - "{{ provisioning_www_root }}"
+    - "{{ provisioning_catalog }}"
+    - /opt/ipxe
+    - "/opt/ipxe/{{ provisioning_ipxe_version }}"
+
+- name: Download the iPXE release
+  ansible.builtin.get_url:
+    url: "{{ provisioning_ipxe_url }}"
+    dest: "/opt/ipxe/{{ provisioning_ipxe_version }}/ipxeboot.tar.gz"
+    checksum: "sha256:{{ provisioning_ipxe_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Unpack its UEFI x86_64 loaders
+  ansible.builtin.unarchive:
+    src: "/opt/ipxe/{{ provisioning_ipxe_version }}/ipxeboot.tar.gz"
+    dest: "/opt/ipxe/{{ provisioning_ipxe_version }}"
+    remote_src: true
+    include: "{{ provisioning_ipxe_files | map('regex_replace', '^', 'ipxeboot/x86_64/') | list }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Put the loaders where TFTP serves them
+  ansible.builtin.copy:
+    src: "/opt/ipxe/{{ provisioning_ipxe_version }}/ipxeboot/x86_64/{{ item }}"
+    dest: "{{ provisioning_tftp_root }}/{{ item }}"
+    remote_src: true
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ provisioning_ipxe_files }}"
+
+# iPXE runs autoexec.ipxe from where it was loaded before it looks at the DHCP answer's file name, which is iPXE again:
+# no loop, and DHCP needs no condition on the client's class.
+- name: Write iPXE's first script
+  ansible.builtin.template:
+    src: autoexec.ipxe.j2
+    dest: "{{ provisioning_tftp_root }}/autoexec.ipxe"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Write the boot menu
+  ansible.builtin.template:
+    src: boot.ipxe.j2
+    dest: "{{ provisioning_www_root }}/boot.ipxe"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Configure the TFTP server
+  ansible.builtin.template:
+    src: tftpd-hpa.j2
+    dest: /etc/default/tftpd-hpa
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart the TFTP server
+
+- name: Configure nginx
+  ansible.builtin.template:
+    src: nginx.conf.j2
+    dest: /etc/nginx/sites-available/provisioning
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx
+
+- name: Serve only this site
+  ansible.builtin.file:
+    src: "{{ item.src | default(omit) }}"
+    path: "{{ item.path }}"
+    state: "{{ item.state }}"
+  loop:
+    - {path: /etc/nginx/sites-enabled/provisioning, src: /etc/nginx/sites-available/provisioning, state: link}
+    - {path: /etc/nginx/sites-enabled/default, state: absent}
+  notify: Reload nginx
+
+- name: Check nginx's configuration
+  ansible.builtin.command: /usr/sbin/nginx -t
+  changed_when: false
+
+# soft and read-only: a TrueNAS that does not answer gives the client an error after about 30 s, never a hung service,
+# and the boot of this VM does not wait for it (nofail, automount).
+- name: Mount the image catalogue on demand, read-only
+  ansible.posix.mount:
+    src: "{{ provisioning_nfs_source }}"
+    path: "{{ provisioning_catalog }}"
+    fstype: nfs4
+    opts: ro,soft,timeo=100,retrans=2,nosuid,nodev,noexec,nofail,_netdev,noauto,x-systemd.automount,x-systemd.mount-timeout=20
+    state: present
+  register: provisioning_mount
+
+- name: Start the automount
+  ansible.builtin.systemd_service:
+    name: "{{ provisioning_catalog | regex_replace('^/', '') | replace('/', '-') }}.automount"
+    state: "{{ 'restarted' if provisioning_mount is changed else 'started' }}"
+    daemon_reload: true
+
+- name: Install the publishing command
+  ansible.builtin.template:
+    src: provisioning-publish.sh.j2
+    dest: /usr/local/sbin/provisioning-publish
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Enable the services
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop: [tftpd-hpa, nginx]

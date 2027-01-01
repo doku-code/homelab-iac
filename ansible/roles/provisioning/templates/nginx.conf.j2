@@ -1,0 +1,21 @@
+# Managed by Ansible (role provisioning): public boot files for the LAN. Nothing here may be secret: no answer file,
+# no password, no key. The menu is on this VM's own disk; /catalog is TrueNAS, mounted read-only.
+server {
+    listen 80 default_server;
+    server_name _;
+    server_tokens off;
+    root {{ provisioning_www_root }};
+    autoindex off;
+    default_type application/octet-stream;
+    add_header Cache-Control "no-store";
+
+    if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+
+    location = /boot.ipxe { default_type text/plain; }
+    location = /health { default_type text/plain; return 200 "ok\n"; }
+    location ~ ^/catalog/proxmox-ve/[0-9.]+-[0-9]+/(vmlinuz|initrd\.img|pve\.iso|SHA256SUMS)$ {
+        rewrite ^/catalog(/.*)$ $1 break;
+        root {{ provisioning_catalog }};
+    }
+    location / { return 404; }
+}

@@ -1,0 +1,9 @@
+#!ipxe
+# Managed by Ansible (role provisioning).
+dhcp || goto failed
+chain --autofree http://{{ provisioning_address }}/boot.ipxe || goto failed
+:failed
+echo The provisioning server {{ provisioning_address }} did not answer. Nothing was changed.
+echo Press a key to return to the firmware.
+prompt
+exit 1

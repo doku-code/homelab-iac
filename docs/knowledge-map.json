@@ -8167,6 +8167,62 @@
       ]
     },
     {
+      "id": "GUIDE-network-provisioning",
+      "title": "Network boot for Proxmox installations: infra-provisioning-01",
+      "summary": "The network boot service (TFTP and HTTP, no DHCP): deployment, publishing a Proxmox VE release, the DHCP entry of one machine, what happens when a part is down, and the safe first boot of a machine with an old disk.",
+      "importance": 4,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [
+        "terraform/stacks/provisioning",
+        "ansible/roles/provisioning",
+        "scripts/provisioning-status.py",
+        "scripts/provisioning-publish.sh"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/network-provisioning.md",
+      "tags": [
+        "guide",
+        "proxmox",
+        "bare-metal",
+        "pxe"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Network boot for Proxmox installations",
+        "Deploy",
+        "Publish a Proxmox VE release",
+        "DHCP: one machine at a time",
+        "The machine",
+        "When a part is down",
+        "Later"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-operator-manual-proxmox-install",
+          "GUIDE-proxmox-ve-automated-installation",
+          "GUIDE-operator-procedure-pve-rack",
+          "GUIDE-operator-procedure-p340-amt"
+        ],
+        "source_paths": [
+          "terraform/stacks/provisioning",
+          "ansible/roles/provisioning",
+          "scripts/provisioning-status.py",
+          "scripts/provisioning-publish.sh"
+        ]
+      },
+      "backrefs": []
+    },
+    {
       "id": "GUIDE-openproject",
       "title": "OpenProject Community Edition: deployment, secrets, data services, live checklist, backup scope and rollback",
       "summary": "OpenProject 18.0.1 CE on k3s via Argo CD: shared PostgreSQL, Garage, Phase secrets, Authentik identity over LDAPS (ADR-017 exception), live checklist, backup, rollback (TASK-092)",
@@ -8751,7 +8807,12 @@
           "GUIDE-operator-media-preparation-mac"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "GUIDE-network-provisioning",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "GUIDE-operator-media-preparation-mac",
@@ -8900,6 +8961,10 @@
       },
       "backrefs": [
         {
+          "from": "GUIDE-network-provisioning",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-operator-manual-proxmox-install",
           "field": "related"
         },
@@ -8970,6 +9035,10 @@
         ]
       },
       "backrefs": [
+        {
+          "from": "GUIDE-network-provisioning",
+          "field": "related"
+        },
         {
           "from": "GUIDE-operator-manual-proxmox-install",
           "field": "related"
@@ -10449,6 +10518,10 @@
         },
         {
           "from": "ARCH-connected-provisioning-design",
+          "field": "related"
+        },
+        {
+          "from": "GUIDE-network-provisioning",
           "field": "related"
         },
         {
@@ -27950,6 +28023,7 @@
       "GUIDE-map-services",
       "GUIDE-media-stack",
       "GUIDE-name-resolution-on-guests",
+      "GUIDE-network-provisioning",
       "GUIDE-openproject",
       "GUIDE-openproject-cutover-runbook",
       "GUIDE-openproject-migration",
@@ -28365,6 +28439,7 @@
       "TASK-093"
     ],
     "bare-metal": [
+      "GUIDE-network-provisioning",
       "GUIDE-operator-manual-proxmox-install",
       "GUIDE-operator-media-preparation-mac",
       "GUIDE-operator-procedure-p340-amt",
@@ -28757,6 +28832,7 @@
       "GUIDE-kiosk-vm",
       "GUIDE-media-stack",
       "GUIDE-name-resolution-on-guests",
+      "GUIDE-network-provisioning",
       "GUIDE-openproject",
       "GUIDE-openproject-cutover-runbook",
       "GUIDE-openproject-migration",
@@ -29438,6 +29514,7 @@
       "ARCH-kiosk-display",
       "GUIDE-kiosk-vm",
       "GUIDE-map-infrastructure",
+      "GUIDE-network-provisioning",
       "GUIDE-operator-manual-proxmox-install",
       "GUIDE-operator-media-preparation-mac",
       "GUIDE-operator-procedure-p340-amt",
@@ -29489,6 +29566,9 @@
       "TASK-007",
       "TASK-008",
       "TASK-040"
+    ],
+    "pxe": [
+      "GUIDE-network-provisioning"
     ],
     "rabbitmq": [
       "ADR-023",

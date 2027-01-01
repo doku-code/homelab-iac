@@ -1,0 +1,42 @@
+#!ipxe
+# Managed by Ansible (role provisioning). No entry erases anything by itself: the installer asks for the disk and for a
+# last confirmation. No automated installation here. The menu waits for a person: no entry starts alone, so that a
+# machine whose old disk must not start on this network stays here.
+set catalog http://{{ provisioning_address }}/catalog/proxmox-ve/{{ provisioning_proxmox_release }}
+set params ro ramdisk_size=16777216 rw quiet
+
+:menu
+menu DokuLab network boot   ${manufacturer} ${product}   ${net0/mac}   ${net0/ip}
+item --gap Nothing starts by itself. Nothing is erased from this menu.
+item local     Leave: back to the firmware, which may start this machine's own disk
+item graphical Proxmox VE {{ provisioning_proxmox_release }}: official installer, graphical
+item text      Proxmox VE {{ provisioning_proxmox_release }}: official installer, text
+item off       Power off
+choose --default local target && goto ${target} || goto menu
+
+:graphical
+set mode splash=silent
+goto installer
+:text
+set mode splash=silent proxtui
+goto installer
+
+:installer
+echo Loading Proxmox VE {{ provisioning_proxmox_release }} (1.8 GB, one or two minutes at 1 Gbit/s)
+imgfree
+kernel ${catalog}/vmlinuz ${params} ${mode} initrd=initrd.img || goto failed
+initrd ${catalog}/initrd.img || goto failed
+initrd ${catalog}/pve.iso proxmox.iso || goto failed
+boot || goto failed
+
+:failed
+imgfree
+echo The installer could not be loaded (is TrueNAS up?). Nothing was changed.
+prompt Press a key for the menu
+goto menu
+
+:off
+poweroff || goto menu
+
+:local
+exit 1

@@ -197,6 +197,16 @@ datasets:
     volblocksize: 16K          # a VM's system disk: TrueNAS's default, suited to small random writes
     compression: LZ4
 
+  # Network boot's image catalogue (#1107, the operator's decision of 2027-01-01): the installers infra-provisioning-01
+  # serves. Everything in it is made again from official downloads: no snapshot, no backup copy. 30 GiB is about
+  # fifteen Proxmox VE releases (1.8 GiB each) or fewer with live images beside them.
+  - name: fast-pool/provisioning
+    type: filesystem
+    quota: 30GiB
+    recordsize: 1M             # large files, written once and read whole
+    compression: LZ4
+    comments: Network boot images, reproducible (#1107)
+
 nfs:
   # The four Proxmox hosts mount it as an NFS storage (pve-infra's .12 left with it, #1115). Proxmox writes as root, so root stays root (maproot);
   # mapall would squash every user and break the ownership of uploaded images.
@@ -220,6 +230,16 @@ nfs:
     ro: false
     enabled: true
     comment: Copy of Penpot's assets, k3s nodes only (#685)
+
+  # infra-provisioning-01 alone (terraform/stacks/provisioning). It serves from a read-only mount; only its publishing
+  # command mounts the share for writing, as root (ansible/roles/provisioning, provisioning-publish).
+  - path: /mnt/fast-pool/provisioning
+    hosts: [192.168.0.57]
+    maproot_user: root
+    maproot_group: root
+    ro: false
+    enabled: true
+    comment: Network boot images, infra-provisioning-01 only (#1107)
 
 # Datasets this file does not manage, read only so that a snapshot task below may name them: Forgejo's, made by its
 # TrueNAS app (fast-pool/apps, outside this file) and on tank (a pool this file does not name). They must exist;

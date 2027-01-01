@@ -130,6 +130,7 @@ classes:
       - {group: authentik}
       - {group: observability}
       - {group: kiosk}
+      - {group: provisioning}
     mechanism: unattended-upgrades
     source: the Debian cloud image's default, if it ships and enables it; no role configures it
     verified: false

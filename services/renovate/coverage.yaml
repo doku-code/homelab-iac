@@ -676,12 +676,12 @@ components:
   constraint: >-
     one pull request for every root (group "bpg/proxmox provider"); a plan of each root before apply (operator
     approval for a replace)
-- component: doku-tofu-modules (headless-vm, lxc-container; authentik, ci-runner, ci-runner-pool, deploy-runner, disposable-vm, dns, edge, k3s, media, observability, phase, postgresql, storage, validation-guest, vaultwarden, kiosk, agent-compute) and its provider
+- component: doku-tofu-modules (headless-vm, lxc-container; authentik, ci-runner, ci-runner-pool, deploy-runner, disposable-vm, dns, edge, k3s, media, observability, phase, postgresql, storage, validation-guest, vaultwarden, kiosk, agent-compute, provisioning) and its provider
   runs: workstation (OpenTofu)
   file: terraform/stacks/deploy-runner/main.tf
   pin: 'doku-tofu-modules\.git//modules/headless-vm\?ref=[0-9a-f]+" # (?P<version>v\S+)'
   dep: [git.doku-lab.net/doku-automation/doku-tofu-modules, proxmox]
-  covers: [terraform/stacks/authentik/*.tf, terraform/stacks/ci-runner/*.tf, terraform/stacks/ci-runner-pool/*.tf, terraform/stacks/disposable-vm/*.tf, terraform/stacks/dns/*.tf, terraform/stacks/edge/*.tf, terraform/stacks/k3s/*.tf, terraform/stacks/media/*.tf, terraform/stacks/observability/*.tf, terraform/stacks/phase/*.tf, terraform/stacks/postgresql/*.tf, terraform/stacks/storage/*.tf, terraform/stacks/vaultwarden/*.tf, terraform/stacks/deploy-runner/versions.tf, terraform/stacks/validation-guest/*.tf, terraform/stacks/kiosk/*.tf, terraform/stacks/agent-compute/*.tf]
+  covers: [terraform/stacks/authentik/*.tf, terraform/stacks/ci-runner/*.tf, terraform/stacks/ci-runner-pool/*.tf, terraform/stacks/disposable-vm/*.tf, terraform/stacks/dns/*.tf, terraform/stacks/edge/*.tf, terraform/stacks/k3s/*.tf, terraform/stacks/media/*.tf, terraform/stacks/observability/*.tf, terraform/stacks/phase/*.tf, terraform/stacks/postgresql/*.tf, terraform/stacks/storage/*.tf, terraform/stacks/vaultwarden/*.tf, terraform/stacks/deploy-runner/versions.tf, terraform/stacks/validation-guest/*.tf, terraform/stacks/kiosk/*.tf, terraform/stacks/provisioning/*.tf, terraform/stacks/agent-compute/*.tf]
   class: missing coverage
   reason: >-
     the module is pinned by commit (`?ref=<sha> # vX.Y.Z`), which Renovate's terraform manager refuses
@@ -740,6 +740,14 @@ components:
   reason: >-
     the same image, tag and digest as the PBS installer's row above (tests/proxmox-install.py requires them equal), in
     a plain YAML file the kubernetes manager does not read; closed together with that row
+- component: iPXE (UEFI network boot loader)
+  runs: infra-provisioning-01 (TFTP)
+  file: ansible/roles/provisioning/defaults/main.yml
+  pin: 'provisioning_ipxe_version: (?P<version>v\S+)'
+  class: missing coverage
+  reason: >-
+    a release archive pinned by version and SHA-256 in an Ansible role; no manager reads the pair, and a new loader is
+    tried on a disposable VM first. Releases are rare (v2.0.0, 2026-03)
 - component: Proxmox Backup Server VM
   runs: TrueNAS VM
   file: services/truenas/vms/pbs.yaml
