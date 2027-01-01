@@ -58,6 +58,22 @@ def pin(disk):
     raise Refused("a disk has no udev identity")  # unreachable after the schema (minProperties)
 
 
+def filters(document):
+    """(disk, property, value) of each target, as the answer file selects it (answer.render, the plan's binding). One
+    target: its pin. Two, a ZFS mirror (filter-match any, #1236): the first target by its pin, the second by the first
+    key of PIN_ORDER it has that the first does not use, since an answer file holds one value per key. Refused when the
+    second has no such key."""
+    found, used = [], set()
+    for disk in (d for d in document["disks"] if d["role"] == "target"):
+        name = next((n for n in PIN_ORDER if n in disk["udev"] and n not in used), None)
+        if name is None:
+            raise Refused(f"target {pin(disk)[1]!r}: no identity of {PIN_ORDER} that another target's filter does not "
+                          "already use: one answer file cannot name both disks")
+        used.add(name)
+        found.append((disk, name, disk["udev"][name]))
+    return found
+
+
 def meaning(document, profile):
     """What the schema cannot say: one target identity, no ambiguity, nothing installed over a live or unapproved disk."""
     errors = []
@@ -113,6 +129,13 @@ def meaning(document, profile):
     if len(targets) != profile["disks"]:
         errors.append(f"disks: profile {document['profile']} installs on {profile['disks']} disk(s), the input "
                       f"selects {len(targets)}")
+    # Each target's filter (its key and value) must match that disk and no other of the input: with filter-match any
+    # the installer takes every disk one filter matches, so a second match is a disk written that was not chosen.
+    try:
+        keyed = {id(disk): (name, value) for disk, name, value in filters(document)}
+    except Refused as refusal:
+        errors.append(f"disks: {refusal}")
+        keyed = {id(d): pin(d) for d in targets}
     for index, disk in enumerate(disks):
         where = f"disks[{index}]"
         for name, value in disk["udev"].items():
@@ -146,7 +169,7 @@ def meaning(document, profile):
             errors.append(f"{where}: the target holds {len(unapproved)} signature(s) not approved for destruction ({kinds})")
         if disk["size_bytes"] < profile["min_size_bytes"]:
             errors.append(f"{where}: {disk['size_bytes']} bytes, the profile needs at least {profile['min_size_bytes']}")
-        name, value = pin(disk)
+        name, value = keyed[id(disk)]
         twins = [i for i, other in enumerate(disks) if i != index and other["udev"].get(name) == value]
         if twins:
             errors.append(f"{where}: {name} {value!r} is also the {name} of disks{twins}: the filter would match both")
@@ -154,6 +177,13 @@ def meaning(document, profile):
         errors.append(f"discrepancies: {len(document['discrepancies'])} between NetBox and the observation: resolved in "
                       "NetBox (reconcile) before an installer is made")
     return errors
+
+
+# The storage-protection runs' own profiles (validation.MIRROR_PROFILE, validation.NVME_PROFILE) are for a validation
+# machine only: refused for an input whose domain is not the validation runs' reserved one (the review of #1236
+# increment 2, round 2, finding 5).
+VALIDATION_ONLY_PROFILES = ("validation-mirror-zfs", "validation-nvme-ext4")
+VALIDATION_DOMAIN = "validation.invalid"
 
 
 def check(document, profiles, release):
@@ -164,6 +194,9 @@ def check(document, profiles, release):
         raise Refused("deployment input refused:\n  " + "\n  ".join(errors))
     if document["profile"] not in profiles:
         raise Refused(f"deployment input refused: unknown profile {document['profile']!r} (known: {sorted(profiles)})")
+    if document["profile"] in VALIDATION_ONLY_PROFILES and document["host"]["domain"] != VALIDATION_DOMAIN:
+        raise Refused(f"deployment input refused: {document['profile']} is a validation profile, for a machine of the "
+                      f"domain {VALIDATION_DOMAIN} only")
     if document["os"]["release"] != release:
         raise Refused(f"deployment input refused: it asks for Proxmox VE {document['os']['release']}, the pinned ISO "
                       f"is {release}")

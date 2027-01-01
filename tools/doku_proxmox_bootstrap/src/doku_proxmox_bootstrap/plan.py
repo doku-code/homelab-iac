@@ -13,7 +13,7 @@ import hashlib
 import json
 
 from . import Refused, __version__, contracts
-from .deployment_input import digest as input_digest, pin
+from .deployment_input import digest as input_digest, filters, pin
 from .iso import STAGING, assistant_script
 
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
@@ -39,7 +39,7 @@ def bound(document):
         "netbox_device_id": document["source"]["netbox"]["device_id"],
         "asset_tag": target["asset_tag"],
         "system_identity": dict(sorted(target["identity"].items())),
-        "target_disks": [dict(zip(("property", "value"), pin(d))) for d in disks if d["role"] == "target"],
+        "target_disks": [{"property": name, "value": value} for _, name, value in filters(document)],
         "excluded_disks": [dict(zip(("property", "value"), pin(d))) for d in disks if d["role"] == "excluded"],
         "management_mac": card["mac"],
     }
@@ -150,10 +150,8 @@ def text(document, plan, settings, profile):
              "Hardware discrepancies",
              "  none (an input with discrepancies is refused before planning)",
              "Target installation disks (everything on them is destroyed)"]
-    for d in document["disks"]:
-        if d["role"] == "target":
-            prop, value = pin(d)
-            lines.append(f"  {d['kind']} {d['model']}, {d['size_bytes']} bytes, selected by {prop}={value}")
+    for d, prop, value in filters(document):
+        lines.append(f"  {d['kind']} {d['model']}, {d['size_bytes']} bytes, selected by {prop}={value}")
     lines.append("Disks explicitly excluded from installation (not selected by the answer file)")
     excluded = [d for d in document["disks"] if d["role"] == "excluded"]
     for d in excluded:
@@ -192,7 +190,9 @@ def text(document, plan, settings, profile):
               "NetBox resources created or modified",
               "  none by this plan (the reconcile stage lists its own)",
               "Expected changes",
-              "  the target disk is repartitioned and Proxmox VE installed on it; the excluded disks are not selected;",
+              ("  the two target disks are repartitioned as one ZFS mirror and Proxmox VE installed on it; the excluded"
+               " disks are not selected;" if profile["disks"] == 2 else
+               "  the target disk is repartitioned and Proxmox VE installed on it; the excluded disks are not selected;"),
               "  the machine powers off when done" if profile["reboot_mode"] == "power-off" else "  the machine reboots when done",
               f"  no cluster join (intended cluster: {t['intended_cluster'] or 'none'}; enrollment is a separate, authorized step)",
               "Known limitations",
@@ -201,6 +201,8 @@ def text(document, plan, settings, profile):
               "  until the target-side gate (#1107 step 3) or a new observation",
               "  whether a wrong card stops the installer before or after partitioning is not verified",
               "  the installer is assumed to overwrite existing signatures on the target without asking",
+              *(["  ZFS takes every disk a filter matches (filter-match any): that it takes exactly these two is assumed",
+                 "  until a validation run shows it (#1236)"] if profile["disks"] == 2 else []),
               "  the media never checks the system serial or UUID: if the pinned disk were moved to another machine,",
               "  only the card's MAC filter would stand between it and an installation there; the asset check is the",
               "  operator's (step 1 below) until the target-side gate",

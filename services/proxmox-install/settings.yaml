@@ -81,8 +81,9 @@ hardware_profiles:
     deployment_profiles: [rack-utility]
 
 # Deployment profiles (what is installed and for what): the role, standalone or cluster member, the storage, the end of
-# the installation. One disk each: a mirror needs two exact disk identities, which one answer file cannot name; it waits
-# for the target-side gate (#1107 step 3). reboot_mode power-off: the stick would otherwise boot the automatic installer
+# the installation. One disk each here: the package also installs a two-disk ZFS mirror (two udev keys, filter-match
+# any; #1236), which lives in the validation run's settings only until a machine's plan confirms a layout (the lead,
+# #1236 comment 5322). reboot_mode power-off: the stick would otherwise boot the automatic installer
 # again; the operator removes it, then powers the machine on. The deployment input names one (its `profile`), and its
 # intended cluster must agree with `cluster`. `member` installs the same standalone system: joining the cluster stays a
 # separate, approved operation, and nothing generated contains a cluster command (tests/proxmox-install.py,

@@ -332,8 +332,19 @@ No VM run installs ZFS yet (the post-installation read expects an LVM volume gro
 prerequisite of the first P340 installation (phase B).
 
 Each installs on one disk of at least 32 GB and powers off when done: the stick would otherwise boot the automatic
-installer again. A mirror needs two exact identities, which one answer file cannot name (one value per filter key, no
-alternation; `disk-list` names devices): it waits for the gate of step 3.
+installer again. The package also installs one multi-disk shape, a two-disk ZFS mirror (`disks: 2`, `zfs.raid: raid1`;
+#1236): an answer file holds one value per filter key, so the first target is named by its first identity key
+(`ID_SERIAL`) and the second by the next key it has that the first does not use (`ID_SERIAL_SHORT`, else `ID_WWN`),
+with `filter-match = "any"`; the input is refused unless each filter matches exactly one disk of the input, and when the
+second target has no such key. That the installer then takes exactly these two disks is an assumption until a
+validation run shows it, and the plan says so. The mirror is a validation profile only (`validation-mirror-zfs`, made by
+`validation.validation_profiles`), not one of the site's, until a machine's plan confirms a layout (the lead, #1236
+comment 5322). So is `validation-nvme-ext4`, the storage-protection NVMe cases' profile: `validation` with a 16 GB
+minimum, because `validation` keeps rack-utility's 32 GB and an NVMe image of that size does not fit the validation
+host's `local` (the installer itself only needs the swap to be at most half the disk). Whatever settings file a stage
+is given, it refuses a profile on two disks that is not the validation mirror, and a profile of either name that is not
+exactly what that name makes from `validation` (`validation.check_validation_only`); an input naming either is
+refused unless its domain is `validation.invalid`, the validation machines' own.
 
 **`member` joins nothing.** A member profile installs the same standalone system as a standalone one: joining the
 cluster stays a separate, approved operation. The answer file and the first-boot script contain no cluster command
@@ -417,6 +428,34 @@ stick's size, its loaders' versions and the console lines each control showed; t
 line naming a password or holding a crypt hash, as those lines do. The run is the lead's, on `pve-lab`,
 after a security review of its host scripts. Not proven by it: Secure Boot and a TPM, power cuts around the flag, the
 RAM minimum, removing the stick early, a real machine (the assessment's experiments 3 to 9).
+
+The storage-protection cases (#1236 increment 2, built, not run yet) use the `storage-protection` machine (two 32 GB
+targets, two 4 GB disks to keep) and two NVMe disks, which Proxmox cannot give a VM: each is a sparse raw image on
+`local` (16 GiB, the NVMe cases' target; 4 GiB, a disk to keep; before the lease the run asks for both images, a stick and 2 GiB free on `local`, about 26 GiB), root's only, named for the VM, attached by one fixed
+QEMU `args` template per slot with a synthetic serial. The host scripts attach them only to a machine with those disks,
+refuse to make them when either exists or `local` has less free than both images' whole size and 2 GiB, read the
+`args` back before every start, and accept at every stop exactly one of six combinations (the stick, the stick with
+both disks, both disks, both with the first booting first, both with the second given first for the "order" case, both
+with the second reporting the short serial QEMU gives `scsi2` for the "ambiguous" case), refusing any other; the
+leftovers read names the images too.
+
+`make proxmox-install-validate-storage-protection PROXMOX_PROTECTION_GROUP=<group>` (`PROXMOX_VALIDATION_APPROVED=yes`)
+runs one group of the cases on one VM at a time: `refusals` (a pool `rpool` or `dokuforeign` beside the mirror, a
+volume group `pve` beside ext4: each refused at the input stage for the signature of the disk kept out, nothing made
+after the input), `mirror`, `rpool-beside-ext4` and `pve-beside-zfs` (each on its own VM, so on blank targets), and
+`nvme` (the NVMe target, the "order" case observed with the NVMe disks in the other order and installed with them in
+the first, and the "ambiguous" case: a mirror whose second target's `ID_SERIAL_SHORT` an NVMe disk also reports,
+refused at the input stage; when the VM's observation shows no such collision, the report says "not provable on this
+VM" with what was seen). From the VM's Debian system the run installs lvm2 and, where a pool is made or listed, ZFS
+built by DKMS from contrib of the VM's own release (its time in the report), so that Debian's own boots activate no
+volume group and import no pool; it makes the foreign metadata, observes, and lists every disk's partition table,
+signatures (`blkid -p`), importable pools (listed, never imported) and volume groups (read-only) before and after each
+case. A refused case shows both that the refusing stage ran and that the protected disks are unchanged: every disk's
+SHA-256 with the VM stopped before and after the refusal, every disk's listing and the kept pool or volume group
+compared after it (the operator's requirement of negative tests). An installed case compares every disk that is no
+target (the Debian disk and the 4 GiB ones whole, a larger one by its first 64 MiB) and its listing, and checks the mirror (one `rpool`, a mirror on exactly the two targets), the
+kept pool or volume group (same name, same disk); the report gives the kept disk's listing in full for
+`rpool-beside-ext4` and `pve-beside-zfs`. Not run yet: the host scripts and this run get a security review first.
 
 ## The console on the machine (#1235, to be proven on a VM)
 

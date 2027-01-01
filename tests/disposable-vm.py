@@ -187,11 +187,14 @@ def test_machines():
     # The root's own table is the policy's: the same machines, the same disks.
     main_tf = (ROOT / "terraform/stacks/disposable-vm/main.tf").read_text()
     variables = (ROOT / "terraform/stacks/disposable-vm/variables.tf").read_text()
-    assert 'contains(["standard", "live-discovery", "installer", "single-stick"], var.machine)' in variables
-    assert set(dv.MACHINES) == {"standard", "live-discovery", "installer", "single-stick"}
+    assert 'contains(["standard", "live-discovery", "installer", "single-stick", "storage-protection"], var.machine)' in variables
+    assert set(dv.MACHINES) == {"standard", "live-discovery", "installer", "single-stick", "storage-protection"}
     assert '[{ interface = "scsi1", size = 8 }, { interface = "scsi2", size = 1 }]' in main_tf
     assert '[{ interface = "scsi1", size = 32 }, { interface = "scsi2", size = 4 }]' in main_tf
-    assert 'memory     = local.stick ? 8192 : local.installer ? 4096 : local.sizes[var.size].memory' in main_tf
+    assert 'memory     = local.stick || local.protect ? 8192 : local.installer ? 4096 : local.sizes[var.size].memory' in main_tf
+    assert ('local.protect ? [{ interface = "scsi1", size = 32 }, { interface = "scsi2", size = 32 }, { interface = "scsi3", size = 4 }, '
+            '{ interface = "scsi4", size = 4 }] : []') in main_tf
+    assert 'uefi       = local.live || local.installer || local.protect' in main_tf
     assert 'installer  = var.machine == "installer" || local.stick' in main_tf
     # up: a live-discovery VM is planned with its machine, stored with its lease; a small one is refused before any lease.
     with world() as w:
@@ -267,6 +270,55 @@ def test_single_stick_machine():
         assert code == 0, result
         stored = json.loads((lease_dir(w) / "lease.json").read_text())
         assert (stored["machine"], stored["size"]) == ("single-stick", "medium")
+
+
+def test_storage_protection_machine():
+    """#1236 increment 2: the storage-protection machine (UEFI, 8 GiB, two 32 GB targets, two 4 GB kept disks) is
+    accepted for its own lease only; the single-stick plan is refused for it on its disks alone, and the reverse."""
+    protect = fixture("root-plan-storage-protection.json")
+    lease = {**LEASE, "machine": "storage-protection", "size": "medium"}
+    assert dv.plan_violations(protect, lease, "create") == [], dv.plan_violations(protect, lease, "create")
+    stick = fixture("root-plan-single-stick.json")
+    for plan, other in ((protect, {**lease, "machine": "single-stick"}), (stick, lease)):
+        problems = dv.plan_violations(plan, other, "create")
+        assert [p.split(": ", 1)[1].split(" ")[0] for p in problems] == ["disks"], problems
+    assert dv.MACHINES["storage-protection"]["disks"] == {"scsi0": None, "scsi1": 32, "scsi2": 32, "scsi3": 4, "scsi4": 4}
+    assert dv.memory_mib("storage-protection", "medium") == 8192
+    dv.check_lease(lease)
+    try:
+        dv.check_lease({**lease, "size": "small"})
+        raise AssertionError("accepted a small storage-protection lease")
+    except dv.Failure as error:
+        assert error.code == dv.EXIT_GUARD
+    with world() as w:
+        w.proxmox.free = 8192 * 1024 ** 2  # 8 GiB, but not the headroom too
+        code, result = run(w, "up", "--owner", "fixture-owner", "--size", "medium", "--machine", "storage-protection")
+        assert code == dv.EXIT_GUARD and "needs" in result["error"] and not w.commands("doku-netbox"), result
+    # The thin pool local-lvm (review of #1236 increment 2, finding 5): the machine's disks in full (16 + 32 + 32 + 4 +
+    # 4 GiB and the EFI disk) and the headroom free, or refused before the lease; not read, refused too.
+    assert dv.disk_bytes("storage-protection", "medium") == 89 * 1024 ** 3
+    assert dv.disk_bytes("standard", "small") == 8 * 1024 ** 3
+    need = dv.disk_bytes("storage-protection", "medium") + dv.DISK_HEADROOM
+    for free, words in ((need - 1, "local-lvm on pve-lab has 97.0 GiB free, needs 97.0 GiB"),
+                        (None, "the free space of local-lvm on pve-lab was not read"),
+                        ("97", "the free space of local-lvm on pve-lab was not read"),
+                        (True, "the free space of local-lvm on pve-lab was not read")):
+        with world() as w:
+            w.proxmox.free, w.proxmox.pool_free = 16 * 1024 ** 3, free
+            code, result = run(w, "up", "--owner", "fixture-owner", "--size", "medium", "--machine", "storage-protection")
+            assert code == dv.EXIT_GUARD and words in result["error"] and not w.commands("doku-netbox"), (free, result)
+    with world() as w:
+        w.proxmox.free, w.proxmox.pool_free = 16 * 1024 ** 3, need
+        w.up_plan = protect
+        code, result = run(w, "up", "--owner", "fixture-owner", "--size", "medium", "--machine", "storage-protection")
+        assert code == 0 and result["checks"]["preflight"]["free_disk"] is True, result
+    with world() as w:
+        w.proxmox.free = 16 * 1024 ** 3
+        w.up_plan = protect
+        code, result = run(w, "up", "--owner", "fixture-owner", "--size", "medium", "--machine", "storage-protection")
+        assert code == 0, result
+        stored = json.loads((lease_dir(w) / "lease.json").read_text())
+        assert (stored["machine"], stored["size"]) == ("storage-protection", "medium")
 
 
 def test_lease_validation():
@@ -354,6 +406,7 @@ class FakeProxmox:
     def __init__(self):
         self.online = True
         self.free = 8 * 1024 ** 3
+        self.pool_free = 500 * 1024 ** 3  # the thin pool local-lvm
         self.images = ["media:import/debian-13-genericcloud-amd64-20261116-2664.qcow2", "media:import/haos_ova-18.4.qcow2"]
         # A copy left on node-local storage: never used, even when media is unusable.
         self.local_images = ["local:import/debian-13-genericcloud-amd64-20261116-2664.qcow2"]
@@ -390,7 +443,7 @@ class FakeProxmox:
 
     def storages(self, node):
         return [{"storage": "local", "content": "import,iso", "active": 1, "shared": 0},
-                {"storage": "local-lvm", "content": "images,rootdir", "active": 1, "shared": 0}] + ([self.media] if self.media else [])
+                {"storage": "local-lvm", "content": "images,rootdir", "active": 1, "shared": 0, "avail": self.pool_free}] + ([self.media] if self.media else [])
 
     def storage_content(self, node, storage, content=None):
         if storage == "media":
@@ -1271,7 +1324,7 @@ def test_slot_tables():
 
 
 def main():
-    for test in (test_plan_guard, test_root_plan, test_machines, test_installer_machine, test_single_stick_machine, test_lease_validation, test_cloud_init_status, test_child_environment, test_up_and_down, test_up_refusals_and_failures,
+    for test in (test_plan_guard, test_root_plan, test_machines, test_installer_machine, test_single_stick_machine, test_storage_protection_machine, test_lease_validation, test_cloud_init_status, test_child_environment, test_up_and_down, test_up_refusals_and_failures,
                  test_down_refusals, test_lock, test_entry_point, test_make_guards, test_playbook_and_ci, test_slot_tables):
         test()
         print(f"ok {test.__name__}")

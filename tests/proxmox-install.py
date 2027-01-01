@@ -25,7 +25,7 @@ import scratch  # noqa: E402
 
 scratch.install()
 
-from doku_proxmox_bootstrap import Refused, cli, collector, hardware, iso  # noqa: E402
+from doku_proxmox_bootstrap import Refused, cli, collector, hardware, iso, validation as validation_module  # noqa: E402
 
 SETTINGS = ROOT / "services/proxmox-install/settings.yaml"
 REFERENCE = ROOT / "docs/reference/external/proxmox-ve-9-3-automated-installation.md"
@@ -74,7 +74,13 @@ def settings():
         pin = values["stick"][name]
         assert f"/{package}/{package}_{pin['version']}_amd64.deb" in pin["url"], f"stick.{name}: the URL names its version"
         assert "deb13" in pin["version"], f"stick.{name}: Debian 13's package"
-    assert all(p["disks"] == 1 and p["reboot_mode"] == "power-off" for p in values["deployment_profiles"].values())
+    # One disk each at the site: the two-disk ZFS mirror lives in the validation run's settings only (validation.
+    # validation_profiles), until a machine's plan confirms a layout (#1236 comment 5322).
+    assert all(p["disks"] == 1 and p["reboot_mode"] == "power-off" for p in values["deployment_profiles"].values()), \
+        "a site profile on more than one disk is a decision not taken (#1236 comment 5322)"
+    assert validation_module.MIRROR_PROFILE not in values["deployment_profiles"]
+    assert validation_module.NVME_PROFILE not in values["deployment_profiles"]
+    assert validation_module.validation_profiles(values)[validation_module.MIRROR_PROFILE]["disks"] == 2
     # Hardware profiles apart from deployment profiles (#1189; the operator, #1099 comment 5007): each host to be
     # installed has the one its NetBox device type selects; the three P340 share one, with AMT, and one deployment
     # profile, a future cluster member; pve-rack (the former pve-infra, renamed through the lifecycle's repurpose, #1104)

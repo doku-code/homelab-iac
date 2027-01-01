@@ -3,7 +3,7 @@
 verify; and the reverse.
 
 Usage (through the Make targets, which wrap it in `doku-secrets run ... -- ...`):
-  disposable-vm.py up   --owner WHO [--size small|medium] [--machine standard|live-discovery|installer|single-stick] [--ttl 24h] [--keep-on-failure]
+  disposable-vm.py up   --owner WHO [--size small|medium] [--machine standard|live-discovery|installer|single-stick|storage-protection] [--ttl 24h] [--keep-on-failure]
   disposable-vm.py down --name lab-disp-0N [--owner WHO]
   disposable-vm.py list
 
@@ -58,7 +58,9 @@ SIZES = {"small": {"cores": 1, "memory_mib": 1024, "disk_gb": 8}, "medium": {"co
 # size's). live-discovery (#1107 step 3): UEFI, an 8 GB disk the run prepares as an old Proxmox VE disk, a 1 GB stick;
 # installer (#1107 step 3): UEFI, 4 GiB, a 32 GB installation target and a 4 GB disk that must survive; single-stick
 # (#1236): the installer's disks with 8 GiB, for the installer image held in memory (the run attaches its stick image
-# as a USB disk itself). All three scripts/proxmox-install-validate.py.
+# as a USB disk itself); storage-protection (#1236 increment 2, comment 5317): the single stick's machine with two 32 GB
+# targets (a ZFS mirror) and two 4 GB disks that must survive (the run attaches its NVMe disks by `args` itself). All
+# four scripts/proxmox-install-validate.py.
 MACHINES = {
     "standard": {"bios": "seabios", "efi_disks": 0, "disks": {"scsi0": None}, "memory_mib": None, "sizes": ("small", "medium")},
     "live-discovery": {"bios": "ovmf", "efi_disks": 1, "disks": {"scsi0": None, "scsi1": 8, "scsi2": 1}, "memory_mib": None,
@@ -67,6 +69,8 @@ MACHINES = {
                   "sizes": ("medium",)},
     "single-stick": {"bios": "ovmf", "efi_disks": 1, "disks": {"scsi0": None, "scsi1": 32, "scsi2": 4}, "memory_mib": 8192,
                      "sizes": ("medium",)},
+    "storage-protection": {"bios": "ovmf", "efi_disks": 1, "disks": {"scsi0": None, "scsi1": 32, "scsi2": 32, "scsi3": 4, "scsi4": 4},
+                           "memory_mib": 8192, "sizes": ("medium",)},
 }
 VM_DATASTORE = "local-lvm"
 
@@ -74,6 +78,13 @@ VM_DATASTORE = "local-lvm"
 def memory_mib(machine, size):
     """The memory a machine of a size gets: the machine's own, else the size's."""
     return MACHINES[machine]["memory_mib"] or SIZES[size]["memory_mib"]
+
+
+def disk_bytes(machine, size):
+    """A machine's disks of a size in full, counted in GiB (what the root asks for), its EFI disks at 1 GiB each."""
+    shape = MACHINES[machine]
+    gib = sum(SIZES[size]["disk_gb"] if gb is None else gb for gb in shape["disks"].values()) + shape["efi_disks"]
+    return gib * 1024 ** 3
 
 
 OWNER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}\Z")
@@ -97,6 +108,9 @@ NETBOX_CONFIG = ROOT / "services/netbox/doku-netbox.yaml"
 MAX_TTL = "7d"  # leases.max_ttl of that file: a longer --ttl is refused here, before anything runs
 SERVICES = ["qemu-guest-agent", "systemd-timesyncd", "alloy", "ssh"]
 MEMORY_HEADROOM = 1024 ** 3  # free memory the node keeps after the VM starts
+# What the thin pool VM_DATASTORE keeps free beyond a machine's disks written in full, for the guests beside it (the
+# review of #1236 increment 2, finding 5): the disks are thin, so their whole size is the most the VM can take.
+DISK_HEADROOM = 8 * 1024 ** 3
 METRICS_WAIT = 180
 SCRAPE_INTERVAL = 60  # alloy_agent_scrape_interval
 SSH_USER = "debian"
@@ -427,6 +441,16 @@ class Workflow:
         if free < need:
             raise Failure(EXIT_GUARD, f"{NODE} has {free // 1024 ** 2} MiB free, needs {need // 1024 ** 2} MiB")
         checks["free_memory"] = True
+        pool = next((s for s in self.d.proxmox.storages(NODE) if s.get("storage") == VM_DATASTORE), None)
+        avail = pool.get("avail") if pool and pool.get("active") else None
+        need = disk_bytes(machine, size) + DISK_HEADROOM
+        if not isinstance(avail, int) or isinstance(avail, bool):
+            raise Failure(EXIT_GUARD, f"the free space of {VM_DATASTORE} on {NODE} was not read (not active, or no avail)")
+        if avail < need:
+            raise Failure(EXIT_GUARD, f"{VM_DATASTORE} on {NODE} has {avail / 1024 ** 3:.1f} GiB free, needs "
+                                      f"{need / 1024 ** 3:.1f} GiB (the machine's disks in full and "
+                                      f"{DISK_HEADROOM // 1024 ** 3} GiB for the guests beside it)")
+        checks["free_disk"] = True
         media = next((s for s in self.d.proxmox.storages(NODE) if s.get("storage") == MEDIA_DATASTORE), None)
         if not media or not media.get("active") or not media.get("shared") or "import" not in (media.get("content") or "").split(","):
             raise Failure(EXIT_GUARD, f"storage {MEDIA_DATASTORE} is not active and shared with content import on {NODE} "
