@@ -32,7 +32,6 @@ the host name is typed on the machine's console, and then only the one disk chos
 """
 import argparse
 import datetime
-import hashlib
 import importlib.util
 import ipaddress
 import json
@@ -53,6 +52,7 @@ import doku_proxmox_bootstrap.cli as bootstrap  # noqa: E402
 import doku_proxmox_bootstrap.deployment_input as inputs  # noqa: E402
 import doku_proxmox_bootstrap.envelope as authorizations  # noqa: E402
 import doku_proxmox_bootstrap.stick as sticks  # noqa: E402
+from doku_proxmox_bootstrap.iso import sha256_file  # noqa: E402
 
 SETTINGS = ROOT / "services/proxmox-install/settings.yaml"
 INVENTORY = ROOT / "services/netbox/inventory.yaml"
@@ -284,14 +284,6 @@ def runner_env(environ):
 def shown(path):
     path = Path(path)
     return str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else str(path)
-
-
-def sha256_file(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as stream:
-        for block in iter(lambda: stream.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def site_helpers():
