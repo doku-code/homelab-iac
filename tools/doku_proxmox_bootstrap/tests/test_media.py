@@ -4,9 +4,11 @@ A fake live system (FakeHost) stands for the commands; three directories stand f
 The console is driven by keys through app.handle, as an operator would: one change of the proposed target among the
 envelope's candidates before the confirmation (point 4). Each boot of the stick is one call of media.main.
 """
+import contextlib
 import copy
 import curses
 import datetime
+import io
 import json
 import os
 import shutil
@@ -15,6 +17,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -713,8 +716,8 @@ class AfterTheFirstWrite(Stick):
         self.host.reboot = failing
         with self.assertRaises(Refused) as caught:
             self.boot_once(["q"], at=LATER)
-        self.assertIn("the restart failed (systemctl reboot failed (exit 1)); the flag was cleared and the answer file "
-                      "removed, both read back: nothing is armed", str(caught.exception))
+        self.assertIn("the boot step failed after its first write (systemctl reboot failed (exit 1)); the flag was "
+                      "cleared and the answer file removed, both read back: nothing is armed", str(caught.exception))
         self.assertEqual(stick.flag_of(self.env.read_bytes()), None)
         self.assertFalse((self.answer / "answer.toml").exists())
 
@@ -732,6 +735,72 @@ class AfterTheFirstWrite(Stick):
         self.assertEqual(stick.flag_of(self.env.read_bytes()), None)
         self.assertFalse((self.answer / "answer.toml").exists())
         self.assertNotIn("reboot", self.host.events)
+
+    def test_the_print_after_the_flag_fails(self):
+        """Review 2, finding 1: the terminal gone at the line that says the stick is armed."""
+        self.confirmed()
+        said = []
+
+        def gone(line):
+            if "boot-step armed" in line:
+                raise OSError(5, "Input/output error")
+            said.append(line)
+        with self.assertRaises(Refused) as caught:
+            media.main(host=self.host, clock=lambda: LATER, loop=driven(["q"]), say=gone, mounts=self.root)
+        self.assertIn("the boot step failed after its first write (OSError: [Errno 5] Input/output error)",
+                      str(caught.exception))
+        self.assertIn("nothing is armed", str(caught.exception))
+        self.assertEqual(stick.flag_of(self.env.read_bytes()), None)
+        self.assertFalse((self.answer / "answer.toml").exists())
+        self.assertNotIn("reboot", self.host.events)
+
+    def test_a_signal_between_the_flag_and_the_restart(self):
+        """Review 2, finding 1: SIGHUP and SIGTERM are ignored from the first write on: the restart still comes."""
+        self.confirmed()
+        host, seen = self.host, {}
+        real_sync = host.sync
+
+        def hang_up():
+            real_sync()
+            if stick.flag_of(self.env.read_bytes()) == "install":
+                os.kill(os.getpid(), signal.SIGHUP)
+                os.kill(os.getpid(), signal.SIGTERM)
+
+        def reboot():
+            seen["handlers"] = (signal.getsignal(signal.SIGHUP), signal.getsignal(signal.SIGTERM))
+            host.events.append("reboot")
+        host.sync, host.reboot = hang_up, reboot
+        for number in (signal.SIGHUP, signal.SIGTERM):  # known handlers, whatever an earlier test left
+            self.addCleanup(signal.signal, number, signal.getsignal(number))
+            signal.signal(number, signal.SIG_DFL)
+        before = (signal.SIG_DFL, signal.SIG_DFL)
+        code, said = self.boot_once(["q"], at=LATER)
+        self.assertEqual(code, 0)
+        self.assertEqual(seen["handlers"], (signal.SIG_IGN, signal.SIG_IGN))
+        self.assertEqual(host.events[-1], "reboot")
+        self.assertEqual(stick.flag_of(self.env.read_bytes()), "install")
+        self.assertEqual((signal.getsignal(signal.SIGHUP), signal.getsignal(signal.SIGTERM)), before)
+
+    def test_a_failure_before_the_handoff_is_retired(self):
+        """Review 2, finding 6: the answer file cannot be written: the handoff is moved aside and the crypt removed too,
+        so no boot within the 15 minutes arms without a new confirmation."""
+        self.confirmed()
+        real = media.write_synced
+
+        def full(path, data):
+            if path.name == "answer.toml":
+                raise OSError(28, "No space left on device")
+            real(path, data)
+        with unittest.mock.patch.object(media, "write_synced", full):
+            with self.assertRaises(Refused) as caught:
+                self.boot_once(["q"], at=LATER)
+        text = str(caught.exception)
+        self.assertIn("nothing is armed", text)
+        self.assertIn("the handoff was moved aside to refused/", text)
+        self.assertFalse(self.handoff().exists())
+        self.assertFalse((self.directory / media.CRYPT_FILE).exists())
+        (moved,) = list((self.data / "refused").iterdir())
+        self.assertIn("No space left on device", (moved / "refusal.txt").read_text())
 
     def test_a_clearing_that_does_not_hold_is_named(self):
         """The write of the cleared block returns, but the medium keeps the flag: the read-back says so."""
@@ -772,6 +841,57 @@ class AfterTheFirstWrite(Stick):
         self.assertNotIn("nothing is armed", text)
         self.assertIn("do not boot from it again", text)
         self.assertFalse((self.answer / "answer.toml").exists(), "the answer file is still removed")
+
+
+class CryptsAndEntry(Stick):
+    def test_every_crypt_is_tried(self):
+        """Review 2, finding 8: a crypt that cannot be removed does not keep the next one."""
+        first, second = self.bundle(name="syn-pve-01"), self.bundle(name="syn-pve-02")
+        real, said = media.remove, []
+
+        def stuck(path):
+            if path.parent == first and path.name == media.CRYPT_FILE:
+                raise OSError(30, "Read-only file system")
+            real(path)
+        with unittest.mock.patch.object(media, "remove", stuck):
+            with self.assertRaises(Refused) as caught:
+                media.drop_crypt(types.SimpleNamespace(data=self.data), ["syn-pve-01", "syn-pve-02"], said.append)
+        self.assertIn("bundle syn-pve-01 (OSError: [Errno 30] Read-only file system)", str(caught.exception))
+        self.assertTrue((first / media.CRYPT_FILE).exists())
+        self.assertFalse((second / media.CRYPT_FILE).exists())
+        self.assertIn(f"{media.MARK} bundle syn-pve-02: its crypt was removed", said)
+
+    def test_the_reasons_not_written_is_its_own_message(self):
+        self.directory = self.bundle()
+        self.boot_once(CONFIRM)
+        (self.handoff() / "plan.json").write_text("{}")
+        real = media.write_synced
+
+        def no_reasons(path, data):
+            if path.name == "refusal.txt":
+                raise OSError(28, "No space left on device")
+            real(path, data)
+        with unittest.mock.patch.object(media, "write_synced", no_reasons):
+            with self.assertRaises(Refused) as caught:
+                self.boot_once(["q"], at=LATER)
+        text = str(caught.exception)
+        self.assertIn("the handoff was moved aside to refused/", text)
+        self.assertIn("but its reasons could not be written there", text)
+        self.assertNotIn("could not be moved aside", text)
+        self.assertFalse(self.handoff().exists())
+
+    def test_entry_catches_every_exception(self):
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            self.assertEqual(media.entry(lambda: (_ for _ in ()).throw(RuntimeError("curses gave up"))), 1)
+            self.assertEqual(media.entry(lambda: (_ for _ in ()).throw(Refused("no stick"))), 1)
+        self.assertEqual(printed.getvalue().splitlines(),
+                         [f"{media.MARK} stopped: RuntimeError: curses gave up", f"{media.MARK} refused: no stick"])
+
+        def gone(*_args, **_kwargs):
+            raise OSError(5, "Input/output error")
+        with unittest.mock.patch("builtins.print", gone):
+            self.assertEqual(media.entry(lambda: (_ for _ in ()).throw(RuntimeError("x"))), 1)
 
 
 class Launcher(unittest.TestCase):

@@ -380,13 +380,20 @@ def offered(found, seen, say):
 
 
 def drop_crypt(found, names, say):
-    for name in sorted(set(names)):
+    """Each named bundle's crypt removed; every one is tried, whatever an earlier one did (review 2, finding 8)."""
+    failed = []
+    for name in sorted(set(n for n in names if isinstance(n, str))):
         directory = found.data / "bundle" / name
-        if HOSTNAME.fullmatch(name) and (directory / CRYPT_FILE).exists():
-            remove(directory / CRYPT_FILE)
-            say(f"{MARK} bundle {name}: its crypt was removed")
-        if (directory / CRYPT_FILE).exists():
-            raise Refused(f"bundle {name}: its crypt could not be removed")
+        try:
+            if HOSTNAME.fullmatch(name) and (directory / CRYPT_FILE).exists():
+                remove(directory / CRYPT_FILE)
+                say(f"{MARK} bundle {name}: its crypt was removed")
+            if (directory / CRYPT_FILE).exists():
+                failed.append(name)
+        except Exception as error:  # noqa: BLE001
+            failed.append(f"{name} ({reason_of(error)})")
+    if failed:
+        raise Refused(f"the crypt could not be removed from bundle {', '.join(failed)}")
 
 
 # ── The boot step ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -402,10 +409,10 @@ def reason_of(error):
     return observation.printable(" ".join(text.split()))[:300] or error.__class__.__name__
 
 
-def retire(found, kind, digest, now, reasons=None):
+def retire(found, kind, digest, now):
     """The handoff moved aside (used or refused), never used again; its answer file deleted first. The plan's digest
     names it only when it is one (64 hexadecimal digits: review 1, finding 2); something else in the handoff's place (a
-    file, a link) is removed, never followed. A refusal's reasons are written beside it (refusal.txt, finding 6)."""
+    file, a link) is removed, never followed."""
     directory = handoff_dir(found)
     tag = digest[:12] if isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) else "unread"
     base = private(found.data / kind)
@@ -420,8 +427,6 @@ def retire(found, kind, digest, now, reasons=None):
     else:
         remove(directory)
         target.mkdir(mode=0o700)
-    if reasons is not None:
-        write_synced(target / "refusal.txt", "".join(f"{r}\n" for r in reasons).encode())
     return target
 
 
@@ -513,9 +518,9 @@ def handoff_host(directory):
 
 
 def boot_step(found, host, now, say):
-    """True when the installer is armed (the caller restarts), False when the handoff was refused. Any failure of the
-    checks is a refusal with its reason (review 1, finding 2); any failure after the first write is undone (disarm,
-    finding 3) and raised. The handoff's host is read first, so its crypt goes even when the collector fails (7)."""
+    """True when the installer was armed and the restart asked for, False when the handoff was refused. Any failure of
+    the checks is a refusal with its reason (review 1, finding 2). The handoff's host is read first, so its crypt goes
+    even when the collector fails (7). From the first write on: arm_and_restart."""
     directory = handoff_dir(found)
     names, digest, fresh, made, text = [], None, None, None, None
     name = handoff_host(directory)
@@ -528,6 +533,21 @@ def boot_step(found, host, now, say):
     except Exception as error:  # noqa: BLE001
         reasons = [reason_of(error)]
     if not reasons:
+        arm_and_restart(found, host, now, say, names, made, text)
+        return True
+    refuse_handoff(found, host, now, say, reasons, names, digest, fresh)
+    return False
+
+
+def arm_and_restart(found, host, now, say, names, made, text):
+    """The answer file written, the handoff retired, the crypt removed, the flag set, each read back, then the restart:
+    one try, with SIGHUP and SIGTERM ignored from the first write on (review 2, finding 1), so that nothing but a
+    power loss stops it between the first write and either the restart or the undo. Whatever fails in it, the print
+    included, ends in the undo: the flag cleared and the answer removed (disarm), and the handoff and the crypt gone
+    when the failure came before they were (review 2, finding 6); the result is raised."""
+    import signal
+    saved = {n: signal.signal(n, signal.SIG_IGN) for n in (signal.SIGHUP, signal.SIGTERM)}
+    try:
         try:
             write_synced(found.answer / ANSWER_FILE, text.encode())
             if read_file(found.answer / ANSWER_FILE).decode() != text:
@@ -539,12 +559,28 @@ def boot_step(found, host, now, say):
             if stick.flag_of(read_file(env)) != "install":
                 raise Refused("the one-time flag did not read back")
             host.sync()
-        except Exception as error:  # noqa: BLE001
-            raise Refused(f"the boot step failed after its first write ({reason_of(error)}); {disarm(found)}") from None
-        say(f"{MARK} boot-step armed: plan {made['digest']}; the machine restarts into the installer, once")
-        return True
-    refuse_handoff(found, host, now, say, reasons, names, digest, fresh)
-    return False
+            say(f"{MARK} boot-step armed: plan {made['digest']}; the machine restarts into the installer, once")
+            host.reboot()
+        except BaseException as error:
+            undone = [disarm(found)]
+            directory = handoff_dir(found)
+            if directory.exists() or directory.is_symlink():
+                try:
+                    kept = retire(found, "refused", made["digest"], now)
+                    write_synced(kept / "refusal.txt", f"{reason_of(error)}\n".encode())
+                    undone.append(f"the handoff was moved aside to refused/{kept.name}")
+                except Exception as again:  # noqa: BLE001
+                    undone.append(f"the handoff could NOT be moved aside ({reason_of(again)}): it expires 15 minutes "
+                                  "after its confirmation")
+            try:
+                drop_crypt(found, names, lambda _: None)
+            except Exception as again:  # noqa: BLE001
+                undone.append(reason_of(again))
+            raise Refused(f"the boot step failed after its first write ({reason_of(error)}); "
+                          + "; ".join(undone)) from None
+    finally:
+        for number, handler in saved.items():
+            signal.signal(number, handler)
 
 
 def refuse_handoff(found, host, now, say, reasons, names, digest, fresh):
@@ -569,10 +605,16 @@ def refuse_handoff(found, host, now, say, reasons, names, digest, fresh):
     except Exception as error:  # noqa: BLE001
         problems.append(f"a crypt could not be removed ({reason_of(error)})")
     try:
-        kept = retire(found, "refused", digest, now, reasons)
-        say(f"{MARK} boot-step: the handoff and its reasons are kept in {kept.parent.name}/{kept.name}")
+        kept = retire(found, "refused", digest, now)
     except Exception as error:  # noqa: BLE001
         problems.append(f"the handoff could not be moved aside ({reason_of(error)})")
+    else:
+        try:
+            write_synced(kept / "refusal.txt", "".join(f"{r}\n" for r in reasons).encode())
+            say(f"{MARK} boot-step: the handoff and its reasons are kept in {kept.parent.name}/{kept.name}")
+        except Exception as error:  # noqa: BLE001 the handoff is aside all the same (review 2, finding 8)
+            problems.append(f"the handoff was moved aside to {kept.parent.name}/{kept.name}, but its reasons could not "
+                            f"be written there ({reason_of(error)})")
     try:
         host.sync()
     except Exception as error:  # noqa: BLE001
@@ -643,11 +685,7 @@ def main(host=None, clock=plan.utcnow, loop=None, say=print, mounts=MOUNTS):
     say(f"{MARK} stick {found.disk} ({found.value})")
     housekeeping(found, say)
     if handoff_dir(found).exists() or handoff_dir(found).is_symlink():
-        if boot_step(found, host, clock(), say):
-            try:
-                host.reboot()
-            except Exception as error:  # noqa: BLE001 armed and not restarting: undone (review 1, finding 3)
-                raise Refused(f"the restart failed ({reason_of(error)}); {disarm(found)}") from None
+        if boot_step(found, host, clock(), say):  # armed, and the restart asked for (arm_and_restart)
             return 0
     seen = discover(found, host, clock(), say)
     context = offered(found, seen, say) or universal_context(found)
@@ -662,10 +700,15 @@ def main(host=None, clock=plan.utcnow, loop=None, say=print, mounts=MOUNTS):
     return 0
 
 
-def entry():
-    """The launcher's call: a refusal printed for the operator, exit 1 (the launcher then leaves a shell)."""
+def entry(run=None):
+    """The launcher's call: any failure printed for the operator, exit 1 (the launcher then leaves a shell). Every
+    exception is caught (review 2, finding 1), a failing print too: the launcher's shell follows whatever happened."""
     try:
-        return main()
-    except Refused as refusal:
-        print(f"{MARK} refused: {refusal}", flush=True)
+        return (run or main)()
+    except Exception as error:  # noqa: BLE001
+        word = "refused" if isinstance(error, Refused) else "stopped"
+        try:
+            print(f"{MARK} {word}: {reason_of(error)}", flush=True)
+        except Exception:  # noqa: BLE001 the console itself is gone
+            pass
         return 1
