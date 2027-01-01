@@ -390,6 +390,32 @@ class Report(unittest.TestCase):
         self.assertEqual((states[4], states[1]), ("failed", "not run"))
         self.assertEqual(len(validation.ASSUMPTIONS), 10)
 
+    def test_the_single_stick_mapping(self):
+        """In the single-stick run the stick is a disk the installer sees: assumption 3 has checks there (#1236)."""
+        every = {c for item in validation.ASSUMPTIONS for c in item["checks"]} | set(validation.SINGLE_STICK[3]["checks"])
+        passed = {c: {"ok": True} for c in every}
+        single = {i["id"]: i for i in validation.assumptions(passed, single_stick=True)}
+        self.assertEqual((single[3]["state"], single[3]["checks"]),
+                         ("partly proven", ["install.target_written", "stick.default.live_reached"]))
+        self.assertIn("QEMU USB disk", single[3]["note"])
+        self.assertEqual({k: v["state"] for k, v in single.items() if k != 3},
+                         {i["id"]: i["state"] for i in validation.assumptions(passed) if i["id"] != 3})
+        self.assertEqual(validation.assumptions(passed)[2]["state"], "not provable on a VM", "the two-stick run")
+        for check in validation.SINGLE_STICK[3]["checks"]:
+            states = {i["id"]: i["state"] for i in validation.assumptions({**passed, check: {"ok": False}}, single_stick=True)}
+            self.assertEqual(states[3], "failed", check)
+        self.assertEqual(validation.assumptions({}, single_stick=True)[2]["state"], "not run")
+
+    def test_the_report_uses_the_recorded_mapping(self):
+        checks = {"install.target_written": {"ok": True, "detail": "x"}, "stick.default.live_reached": {"ok": True, "detail": "y"}}
+        result = {"machine": "syn-val-01", "status": "ok", "checks": checks,
+                  "assumptions": validation.assumptions(checks, single_stick=True)}
+        self.assertIn("| 3 | the installation stick is never a candidate disk | partly proven | the stick is a QEMU USB",
+                      validation.report(result))
+        del result["assumptions"]
+        self.assertIn("| 3 | the installation stick is never a candidate disk | not provable on a VM | in the two-stick",
+                      validation.report(result))
+
     def test_report(self):
         result = {"machine": "syn-val-01", "status": "ok", "plan_digest": "c" * 64, "release": "9.3-1",
                   "checks": {"installed.release": {"ok": True, "detail": "proxmox-ve 9.3.0"}}}

@@ -1828,6 +1828,10 @@ def test_the_single_stick_run():
         report = (out / "report.md").read_text()
         assert "**The single stick**" in report and f"`{pv.STICK_FOUND}`" in report and "shim 1.0+syn" in report, report
         assert "$y$" not in report and "Installation result (doku.installation-result/1): passed" in report
+        # The stick is a disk the installer sees here: assumption 3 has checks (#1236 comment 5284), in result and report.
+        states = {a["id"]: a["state"] for a in result["assumptions"]}
+        assert states[3] == "partly proven" and states[4] == "proven", states
+        assert "| 3 | the installation stick is never a candidate disk | partly proven | the stick is a QEMU USB" in report
         assert result["teardown"] == {"status": "ok", "destroyed": True, "generated": "removed", "work_directory": "clean",
                                       "error": None, "checks": {"vmid_absent": True}, "stick_leftovers": "none"}, result["teardown"]
         # Nothing of the sticks is kept: no image, no release, no answer; the password in no file; root's only.
@@ -1857,6 +1861,7 @@ def test_single_stick_failures():
         failed = sorted(k for k, v in result["checks"].items() if not v["ok"])
         assert failed == ["stick.default.live_reached", "stick.default.no_installer", "stick.default.target_unchanged"], failed
         assert "the installer started" in result["checks"]["stick.default.no_installer"]["detail"]
+        assert {a["id"]: a["state"] for a in result["assumptions"]}[3] == "failed", "the stick no longer boots its live system"
         assert result["checks"]["stick.default.live_reached"]["detail"] == \
             f"no live system's prompt within {pv.LIVE_BOOT_WAIT} s (console-stick-default.txt)", "a fixed text, no console"
         assert [s[0] for s in w.scripts][-len(STICK_TEARDOWN):] == STICK_TEARDOWN and not w.local

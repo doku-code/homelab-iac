@@ -1494,6 +1494,9 @@ class SingleStick(Installation):
     read after the destroy. The run is refused before its lease when the workstation lacks the space (before_up)."""
     MACHINE = STICK_MACHINE
 
+    def record(self, result):
+        result["assumptions"] = validation.assumptions(result["checks"], single_stick=True)
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.sticks = {}  # case -> the stick image in the work directory, while it exists

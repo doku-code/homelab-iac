@@ -432,8 +432,8 @@ ASSUMPTIONS = [
                 "negative.other-card.os_unchanged", "negative.other-card.excluded_unchanged"],
      "confirm": "the screenshots"},
     {"id": 3, "text": "the installation stick is never a candidate disk",
-     "checks": [], "not_provable": "on a VM the ISO is a CD-ROM, which the disk filter never sees; a USB stick needs "
-                                   "a physical machine"},
+     "checks": [], "not_provable": "in the two-stick run the ISO is a CD-ROM, which the disk filter never sees; a USB "
+                                   "stick needs a physical machine"},
     {"id": 4, "text": "ID_SERIAL is the same in the discovery system and the installer",
      "checks": ["install.powered_off", "install.target_written", "install.excluded_unchanged", "install.os_unchanged"]},
     {"id": 5, "text": "what the installer does to an existing volume group or pool on an excluded disk",
@@ -454,10 +454,21 @@ ASSUMPTIONS = [
 ]
 
 
-def assumptions(results):
-    """Each assumption with the outcome of its checks: proven, failed, partly, not run, or not provable."""
+# In the single-stick run the stick is a disk the installer sees (#1236 run 3, comment 5284): assumption 3 has checks
+# there. The planned target written and the same stick booting its live system afterwards show the installer did not
+# take it; a QEMU USB disk is not a real stick on a real machine.
+SINGLE_STICK = {3: {"checks": ["install.target_written", "stick.default.live_reached"],
+                    "partly": "the stick is a QEMU USB disk the installer sees: it wrote the planned target and the stick "
+                              "boots its live system afterwards; a real stick on a real machine is not proven"}}
+
+
+def assumptions(results, single_stick=False):
+    """Each assumption with the outcome of its checks: proven, failed, partly, not run, or not provable. single_stick:
+    the single-stick run's mapping (SINGLE_STICK), where the stick is a disk the installer sees."""
     out = []
     for item in ASSUMPTIONS:
+        if single_stick and item["id"] in SINGLE_STICK:
+            item = {"id": item["id"], "text": item["text"], **SINGLE_STICK[item["id"]]}
         outcomes = [results.get(c, {}).get("ok") if c in results else None for c in item["checks"]]
         if not item["checks"]:
             state = "not provable on a VM"
@@ -490,7 +501,7 @@ def report(result):
         lines += ["", "Screens to read (assumptions 1 and 2: each must show the installer's own error for its case): "
                   + "; ".join(f"{case}: `{shot}`" for case, shot in sorted(evidence.items()))]
     lines += ["", "| # | Assumption | State | Note |", "|---|---|---|---|"]
-    for item in assumptions(checks):
+    for item in result.get("assumptions") or assumptions(checks):  # the run's own mapping when it recorded one
         lines.append(f"| {item['id']} | {item['assumption']} | {item['state']} | {item['note'] or ''} |")
     if result.get("error"):
         lines += ["", f"Stopped: {result['error']}"]
