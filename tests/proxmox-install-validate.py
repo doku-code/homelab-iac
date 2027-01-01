@@ -1968,7 +1968,7 @@ def test_stick_host_scripts():
     bash = shutil.which("bash")
     lease = UP["lease"]
     assert pv.STICK_ARGS.count("{") == 1 and "{path}" in pv.STICK_ARGS, "one variable: the image's path"
-    assert [n for n, t in pv.HOST_SCRIPTS.items() if "--args" in t] == ["boot-stick"], "only boot-stick sets args"
+    assert [n for n, t in pv.HOST_SCRIPTS.items() if "--args" in t] == ["boot-stick", "boot-nvme"], "only these set args"
     refused = {
         "put-stick": [["903x", "install", "a" * 64, "10"], ["902", "other", "a" * 64, "10"], ["902", "install", "A" * 64, "10"],
                       ["902", "install", "a" * 64, "0"], ["120", "install", "a" * 64, "10"], ["902", "../install", "a" * 64, "10"]],
@@ -2157,6 +2157,161 @@ def test_secret_lines():
     assert not pv.SECRET_LINE.search("found proxmox ISO image") and pv.SECRET_LINE.search("PASSWORD")
 
 
+PROTECT_CONFIG = CONFIG + "".join(f"scsi{n}: local-lvm:vm-902-disk-{n},size={gb}G\n" for n, gb in ((1, 32), (2, 32), (3, 4), (4, 4)))
+
+
+def test_nvme_host_scripts():
+    """The NVMe disks of the storage-protection machine (#1236 increment 2; the lead's decision 2, comment 5322), under
+    the stick's rules: fixed templates, one per slot; the image paths derived and checked by pattern; sparse images with
+    the free space checked for their whole size; `args` read back before every start; every stop removes exactly one
+    of the allowed combinations and refuses any other; the images read by the leftovers check."""
+    bash = shutil.which("bash")
+    lease = UP["lease"]
+    assert pv.NVME_ARGS.count("{path}") == 1 and set(re.findall(r"\{(\w+)\}", pv.NVME_ARGS)) == {"path", "slot"}
+    assert "serial=DOKUSYN-NVME-{slot}" in pv.NVME_ARGS and pv.NVME_SLOTS == {1: 16 * 1024 ** 3, 2: 4 * 1024 ** 3}
+    refused = {
+        "boot-nvme": [["902", lease, "other"], ["100", lease, "debian"], ["902", "x", "debian"], ["902", lease, "debian;x"]],
+        "make-nvme": [["100", lease], ["902", "x"], ["902;x", lease]],
+        "free-nvme": [["100"], ["902x"], ["90"]],
+        "boot-stick": [["902", lease, "install", "other"], ["902", lease, "install", "nvme;x"]],
+    }
+    for name, argvs in refused.items():
+        for argv in argvs:
+            done = subprocess.run([bash, "-c", pv.HOST_SCRIPTS[name], "host", *argv], capture_output=True, text=True,
+                                  timeout=30, env={"PATH": "/nonexistent"}, input="")
+            assert done.returncode == 2 and done.stderr.startswith("refused"), (name, argv, done.returncode, done.stderr)
+
+    with tempfile.TemporaryDirectory() as base:
+        state, bin_dir = Path(base) / "state", Path(base) / "bin"
+        bin_dir.mkdir()
+        for name, text in STICK_FAKES.items():
+            (bin_dir / name).write_text(text)
+            (bin_dir / name).chmod(0o755)
+
+        def host(script, *args, config=PROTECT_CONFIG, status="stopped", local=(), marks=(), avail=None, text=None,
+                 links=(), path_answer=None, free_fails=()):
+            shutil.rmtree(state, ignore_errors=True)
+            (state / "local").mkdir(parents=True)
+            (state / "conf").mkdir()
+            for name, mode in local:
+                (state / "local" / name).write_bytes(b"x")
+                (state / "local" / name).chmod(mode)
+            for name, target in links:
+                (state / "local" / name).symlink_to(target)
+            (state / "config").write_text(config)
+            (state / "status").write_text(status + "\n")
+            (state / "log").write_text("")
+            for mark in marks:
+                (state / mark).write_text("")
+            if avail is not None:
+                (state / "avail").write_text(f"{avail}\n")
+            if path_answer is not None:
+                (state / "path-answer").write_text(path_answer)
+            if free_fails:
+                (state / "free-fails").write_text("".join(f"{name}\n" for name in free_fails))
+            env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "STATE": str(state), "TMPDIR": base}
+            done = subprocess.run([bash, "-c", text or pv.HOST_SCRIPTS[script], "host", *args], capture_output=True,
+                                  timeout=60, env=env)
+            return (done.returncode, done.stdout.decode(), done.stderr.decode(), (state / "log").read_text().splitlines(),
+                    sorted(p.name for p in (state / "local").iterdir()))
+
+        nvme = {n: f"doku-validation-902-nvme-{n}.img" for n in (1, 2)}
+        stick = "doku-validation-902-stick-install.img"
+        path = lambda name: f"{state}/local/{name}"  # noqa: E731
+        both = lambda boot="", vm="902": (pv.NVME_ARGS.format(path=path(f"doku-validation-{vm}-nvme-1.img"), slot=1) + boot + " "  # noqa: E731
+                                          + pv.NVME_ARGS.format(path=path(f"doku-validation-{vm}-nvme-2.img"), slot=2))
+        stored = tuple((name, 0o600) for name in nvme.values())
+        elsewhere = Path(base) / "elsewhere.img"  # a link to a file that is root's only by itself: still refused
+        elsewhere.write_bytes(b"x")
+        elsewhere.chmod(0o600)
+        started = lambda log: [line for line in log if line.startswith(("qm set", "qm start"))]  # noqa: E731
+
+        # make-nvme: both images, blank, sparse, root's only, of their fixed sizes; only on the storage-protection shape.
+        code, out, err, log, files = host("make-nvme", "902", lease)
+        assert code == 0 and out.strip() == "made" and files == sorted(nvme.values()), (err, files)
+        for n, name in nvme.items():
+            made = state / "local" / name
+            assert made.stat().st_size == pv.NVME_SLOTS[n] and made.stat().st_blocks == 0 and stat.S_IMODE(made.stat().st_mode) == 0o600
+        total = sum(pv.NVME_SLOTS.values())
+        for kwargs, words in (({"config": CONFIG}, "not a storage-protection machine"),
+                              ({"local": ((nvme[2], 0o600),)}, "exists"),
+                              ({"links": ((nvme[1], Path(base) / "elsewhere"),)}, "exists"),
+                              ({"avail": total + pv.UPLOAD_MARGIN - 1}, "bytes free"),
+                              ({"avail": "n/a"}, "no free space read"),
+                              ({"config": CONFIG.replace("tags: disposable;terraform", "tags: x")}, "no disposable tag")):
+            code, out, err, log, files = host("make-nvme", "902", lease, **kwargs)
+            assert code == 2 and words in err, (kwargs, err)
+            assert not [f for f in files if f not in dict(kwargs.get("local", ())) and f not in dict(kwargs.get("links", ()))], files
+        code, out, err, log, files = host("make-nvme", "902", lease, avail=total + pv.UPLOAD_MARGIN)
+        assert code == 0, err
+
+        # boot-nvme: both disks by the fixed templates, read back, then the order scsi0 and the start.
+        for mode, boot in (("debian", ""), ("installed", pv.NVME_BOOT)):
+            code, out, err, log, files = host("boot-nvme", "902", lease, mode, local=stored)
+            assert code == 0 and log[-5:] == [f"qm set 902 --args {both(boot)}", "qm config 902", "qm set 902 --boot order=scsi0",
+                                              "qm config 902", "qm start 902"], (mode, err, log)
+        cdrom = PROTECT_CONFIG + "sata0: local:iso/doku-validation-902-install.iso,media=cdrom\n"
+        for kwargs, words in (({}, "not a stored NVMe image"), ({"local": stored[:1]}, "not a stored NVMe image"),
+                              ({"local": ((nvme[1], 0o644), (nvme[2], 0o600))}, "root's only"),
+                              ({"local": stored, "marks": ("foreign-owner",)}, "root's only"),
+                              ({"local": stored[1:], "links": ((nvme[1], elsewhere),)}, "not a stored NVMe image"),
+                              ({"local": stored, "config": CONFIG}, "not a storage-protection machine"),
+                              ({"local": stored, "config": PROTECT_CONFIG + "args: -device foo\n"}, "already has args"),
+                              ({"local": stored, "config": cdrom}, "CD-ROM"),
+                              ({"local": stored, "status": "running"}, "not stopped")):
+            code, out, err, log, files = host("boot-nvme", "902", lease, "debian", **kwargs)
+            assert code == 2 and words in err and not started(log), (kwargs, words, err, log)
+        code, out, err, log, files = host("boot-nvme", "902", lease, "debian", local=stored, marks=("args-mangled",))
+        assert code == 3 and "not its NVMe disks'" in err and "qm start 902" not in log, (err, log)
+
+        # boot-stick with `nvme`: the stick's template, then both disks; the same conditions as boot-nvme.
+        with_stick = pv.STICK_ARGS.format(path=path(stick)) + " " + both()
+        code, out, err, log, files = host("boot-stick", "902", lease, "install", "nvme", local=((stick, 0o600), *stored))
+        assert code == 0 and log[-5:] == [f"qm set 902 --args {with_stick}", "qm config 902", "qm set 902 --boot order=scsi1",
+                                          "qm config 902", "qm start 902"], (err, log)
+        for kwargs, words in (({"local": ((stick, 0o600),)}, "not a stored NVMe image"),
+                              ({"local": ((stick, 0o600), *stored), "config": CONFIG}, "not a storage-protection machine")):
+            code, out, err, log, files = host("boot-stick", "902", lease, "install", "nvme", **kwargs)
+            assert code == 2 and words in err and not started(log), (kwargs, err, log)
+        code, out, err, log, files = host("boot-stick", "902", lease, "install", local=((stick, 0o600), *stored))
+        assert code == 0 and f"qm set 902 --args {pv.STICK_ARGS.format(path=path(stick))}" in log, "without nvme: the stick alone"
+
+        # Every stop removes exactly one allowed combination; any other `args` are refused and stay.
+        for allowed in (both(), both(pv.NVME_BOOT), with_stick, pv.STICK_ARGS.format(path=path(stick))):
+            for script, status in (("stop", "running"), ("detach", "stopped"), ("unstick", "running")):
+                code, out, err, log, files = host(script, "902", lease, config=PROTECT_CONFIG + f"args: {allowed}\n", status=status)
+                assert code == 0 and "qm set 902 --delete args" in log and "args:" not in (state / "config").read_text(), (script, allowed, err)
+        for other in (both(vm="903"), both(pv.NVME_BOOT).replace("dokunvme1,bootindex=1", "dokunvme1") + ",bootindex=1",
+                      both() + " " + pv.STICK_ARGS.format(path=path(stick)), pv.NVME_ARGS.format(path=path(nvme[1]), slot=1),
+                      both().replace("serial=DOKUSYN-NVME-2", "serial=OTHER"), both() + " -device foo"):
+            code, out, err, log, files = host("stop", "902", lease, config=PROTECT_CONFIG + f"args: {other}\n", status="running")
+            assert code == 2 and "not this run's stick" in err and "qm set 902 --delete args" not in log, (other, err)
+        code, out, err, log, files = host("boot-disk", "902", lease, "scsi1", config=PROTECT_CONFIG + f"args: {both()}\n")
+        assert code == 2 and "still has args" in err and "qm start 902" not in log
+        # A path of another shape refuses every script that derives it, before `args` are set, an image made or removed.
+        for answer in ("", f"{state}/local/a,b/{nvme[1]}", f"{state}/local/doku-validation-903-nvme-1.img", f"{state}/local/{nvme[1]}.iso"):
+            for script, args in (("boot-nvme", ("902", lease, "debian")), ("make-nvme", ("902", lease)), ("free-nvme", ("902",)),
+                                 ("stop", ("902", lease))):
+                config = PROTECT_CONFIG + (f"args: {both()}\n" if script == "stop" else "")
+                code, out, err, log, files = host(script, *args, local=stored, path_answer=answer, config=config, status="running" if script == "stop" else "stopped")
+                assert code == 2 and "refused" in err and not started(log) and files == sorted(nvme.values()), (script, answer, err, log)
+                assert not [line for line in log if line.startswith("pvesm free")], (script, answer)
+
+        # free-nvme: this VM's two images; another VM's stay; a failed removal is never `done`.
+        other = ("doku-validation-903-nvme-1.img", 0o600)
+        code, out, err, log, files = host("free-nvme", "902", local=(*stored, other))
+        assert code == 0 and out.splitlines() == ["removed 1", "removed 2", "done"] and files == [other[0]], (out, files)
+        code, out, err, log, files = host("free-nvme", "902", local=stored, free_fails=(nvme[1],))
+        assert code == 1 and out.splitlines() == ["not removed 1", "removed 2"] and files == [nvme[1]], (code, out, files)
+
+        # stick-leftovers reads the NVMe images too.
+        text = pv.HOST_SCRIPTS["stick-leftovers"].replace("/etc/pve/qemu-server", f"{state}/conf")
+        code, out, err, log, files = host("stick-leftovers", text=text, local=(("doku-validation-904-nvme-2.img", 0o600),))
+        assert code == 0 and out.splitlines() == ["image doku-validation-904-nvme-2.img"], (out, err)
+        code, out, err, log, files = host("stick-leftovers", text=text)
+        assert code == 0 and out == "none\n", (out, err)
+
+
 def test_single_stick_entry_and_target():
     assert pv.parse(["single-stick", "--owner", "x", "--download"]).download is True
     text = (ROOT / "Makefile").read_text()
@@ -2175,7 +2330,7 @@ def main():
                  test_host_scripts_refuse, test_make_target, test_the_install_run, test_install_failures,
                  test_install_network_matches_the_root, test_install_entry_point, test_install_host_scripts, test_host_transport,
                  test_real_stage_and_installed, test_workstation_space, test_the_single_stick_run, test_single_stick_failures,
-                 test_stick_host_scripts, test_secret_lines, test_stage_detail, test_single_stick_entry_and_target,
+                 test_stick_host_scripts, test_nvme_host_scripts, test_secret_lines, test_stage_detail, test_single_stick_entry_and_target,
                  test_ppm_to_png):
         test()
         print(f"ok {test.__name__}")

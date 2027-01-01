@@ -424,6 +424,15 @@ line naming a password or holding a crypt hash, as those lines do. The run is th
 after a security review of its host scripts. Not proven by it: Secure Boot and a TPM, power cuts around the flag, the
 RAM minimum, removing the stick early, a real machine (the assessment's experiments 3 to 9).
 
+The storage-protection cases (#1236 increment 2, built, not run yet) use the `storage-protection` machine (two 32 GB
+targets, two 4 GB disks to keep) and two NVMe disks, which Proxmox cannot give a VM: each is a sparse raw image on
+`local` (16 GB, the NVMe case's target; 4 GB, a disk to keep), root's only, named for the VM, attached by one fixed
+QEMU `args` template per slot with a synthetic serial. The host scripts attach them only to a machine with those disks,
+refuse to make them when either exists or `local` has less free than both images' whole size and 2 GiB, read the
+`args` back before every start, and accept at every stop exactly one of four combinations (the stick, the stick with
+both disks, both disks, both with the first booting first), refusing any other; the leftovers read names the images
+too.
+
 ## The console on the machine (#1235, to be proven on a VM)
 
 `... tui --settings S --observation O --input I --envelope E --answer A --stick ID --out D` is the provisioning
