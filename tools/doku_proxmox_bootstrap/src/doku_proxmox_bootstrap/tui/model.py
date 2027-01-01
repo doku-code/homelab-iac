@@ -154,11 +154,25 @@ def agreement(document, seen, context):
 # What a confirmation was given on: any difference here, in a re-read or at the handoff, voids it (#1235 review 1,
 # finding 1). Whole parts, compared exactly: a card added, a link lost, a disk attached and detached again all count.
 HARDWARE = ("identity", "storage", "network")
+# Left out of that comparison (#1235 review 2, N4, the lead's decision): what changes by itself and identifies nothing,
+# the negotiated PCIe link speed of a disk or a card (power saving lowers it) and a network card's negotiated speed.
+# Identity, sizes, signatures, which cards exist, their addresses and the management card's link state all stay in it.
+NEGOTIATED = {"storage": (("link", "speed_neg"),), "network": (("pci_link", "speed_neg"), ("link", "speed_mbps"))}
+
+
+def comparable(seen, part):
+    """One part of an observation as the comparison reads it: a copy without the negotiated values."""
+    value = copy.deepcopy(seen.get(part))
+    for item in value if isinstance(value, list) else []:
+        for section, key in NEGOTIATED.get(part, ()):
+            if isinstance(item, dict) and isinstance(item.get(section), dict):
+                item[section].pop(key, None)
+    return value
 
 
 def hardware_differences(before, after):
     """The parts of two observations that differ (empty: the same machine in the same state)."""
-    return [part for part in HARDWARE if before.get(part) != after.get(part)]
+    return [part for part in HARDWARE if comparable(before, part) != comparable(after, part)]
 
 
 def credentials_ready(context, document):
@@ -415,7 +429,7 @@ def report(session):
 
 def refused_handoff(session, refusal):
     """A refused handoff voids the confirmation: the name is typed again once the reason is gone."""
-    return void(session, str(refusal).replace("\n", " "))
+    return void(session, str(refusal).replace("\n", " ") + "; read the hardware again (r on screen 1), then type the name again")
 
 
 def handoff(session, fresh, now, deliver: Callable[[Approved], object]):
@@ -456,21 +470,27 @@ class FileHandoff:
         return [p for p in parent.iterdir() if p.name.startswith(prefix)] if parent.is_dir() else []
 
     def clear(self):
-        """No handoff left: the directory and every partial sibling removed (a link is removed, never followed)."""
+        """No handoff left: the directory and every partial sibling removed (a link is removed, never followed). A
+        removal that fails (a read-only partition) is a refusal that says an old handoff remains (#1235 review 2, N2)."""
         import shutil
-        for path in [self.directory, *self.partials()]:
-            if path.is_symlink() or path.is_file():
-                path.unlink()
-            elif path.exists():
-                shutil.rmtree(path)
+        try:
+            for path in [self.directory, *self.partials()]:
+                if path.is_symlink() or path.is_file():
+                    path.unlink()
+                elif path.exists():
+                    shutil.rmtree(path)
+        except OSError as error:
+            raise Refused(f"the old handoff could not be removed ({error.strerror or error.__class__.__name__}): an old "
+                          f"handoff remains in {self.directory.parent}; remove it before the machine is installed") from None
 
     def __call__(self, approved):
         import tempfile
         from ..iso import write_private
         self.clear()
-        self.directory.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        staging = Path(tempfile.mkdtemp(prefix=self.directory.name + self.PARTIAL, dir=self.directory.parent))
+        staging = None
         try:
+            self.directory.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            staging = Path(tempfile.mkdtemp(prefix=self.directory.name + self.PARTIAL, dir=self.directory.parent))
             staging.chmod(0o700)
             files = {"input.json": json.dumps(approved.document, indent=2, sort_keys=True) + "\n",
                      "answer.toml": approved.answer_text,

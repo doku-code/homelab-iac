@@ -64,8 +64,11 @@ def observed_name(session, document_disk):
 
 
 def is_stick(session, disk):
-    stick = session.context.stick
-    return bool(stick) and stick in (set(disk["udev"].values()) if "role" in disk else model.udev_values(disk))
+    """The observed stick, as the rules recognise it (#1235 review 2, N3): an input disk through the model's function, an
+    observed disk by being the observed stick itself."""
+    if "role" in disk:
+        return model.is_stick(session.context, session.seen, disk)
+    return disk is model.stick_disk(session.context, session.seen)
 
 
 def tri(value, yes="yes", no="no"):

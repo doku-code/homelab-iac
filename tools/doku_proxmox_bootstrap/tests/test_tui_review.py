@@ -471,6 +471,132 @@ sys.exit(cli.main(sys.argv[3:]))
 """
 
 
+class Review2(unittest.TestCase):
+    """The second review (#1235, comment 5346, the lead's decisions at its end): N1 to N4 and the run loop's size."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="doku-proxmox-bootstrap-review2-"))
+        self.addCleanup(shutil.rmtree, self.dir)
+
+    def test_n1_a_refused_start_leaves_no_handoff(self):
+        from test_tui_cli import Entry
+        entry = Entry("setUp")
+        entry.setUp()
+        self.addCleanup(entry.doCleanups)
+        code, _, err = entry.tui(["7", *NAME, "\r", "h", app.ESC, "q"])
+        self.assertTrue((entry.out / "handoff" / "answer.toml").exists(), err)
+        for name, spoil in (("answer", 'root-password-hashed = "not a crypt"\n'), ("observation", "{}"),
+                            ("input", "not json"), ("settings", "{}")):
+            with self.subTest(refused=name):
+                good = entry.paths[name].read_text()
+                code, _, err = entry.tui(["7", *NAME, "\r", "h", app.ESC, "q"])
+                self.assertTrue((entry.out / "handoff").exists(), err)
+                entry.paths[name].write_text(spoil)
+                code, _, err = entry.tui(["q"])
+                entry.paths[name].write_text(good)
+                self.assertEqual(code, 1, err)
+                self.assertFalse((entry.out / "handoff").exists(), f"refused on its {name}: the old handoff is gone")
+        with unittest.mock.patch.object(model.FileHandoff, "clear") as clear, \
+                unittest.mock.patch.object(cli_module().deployment_input, "load", side_effect=AssertionError("read")):
+            clear.side_effect = lambda: calls.append("clear")
+            calls = []
+            with self.assertRaises(AssertionError):
+                entry.tui(["q"])
+            self.assertEqual(calls, ["clear"], "cleared before the first file is read")
+
+    def test_n2_a_failing_clear_or_write_is_a_refusal(self):
+        handoff = model.FileHandoff(self.dir / "handoff")
+        session = model.confirm(world(), NAME)
+        handoff_of = lambda: model.handoff(session, copy.deepcopy(SEEN), LATER, handoff)  # noqa: E731
+        handoff_of()
+        with unittest.mock.patch.object(shutil, "rmtree", side_effect=OSError(30, "Read-only file system")), \
+                self.assertRaisesRegex(Refused, "could not be removed .Read-only file system.: an old handoff remains"):
+            handoff.clear()
+        self.assertTrue((self.dir / "handoff").exists())
+        for name, target in (("mkdtemp", "tempfile.mkdtemp"), ("mkdir", "pathlib.Path.mkdir")):
+            with self.subTest(failing=name), unittest.mock.patch(target, side_effect=OSError(28, "No space left on device")), \
+                    self.assertRaisesRegex(Refused, "could not be written .No space left on device.: nothing was handed off"):
+                handoff_of()
+            self.assertFalse((self.dir / "handoff").exists())
+        environment = app.Environment(clock=lambda: NOW, observe=lambda: copy.deepcopy(SEEN), deliver=handoff,
+                                      void=handoff.clear)
+        session, view = keys(world(), ["7", *NAME, "\r", "h", app.ESC, "4"], environment)
+        self.assertTrue((self.dir / "handoff").exists())
+        with unittest.mock.patch.object(shutil, "rmtree", side_effect=OSError(30, "Read-only file system")), \
+                self.assertRaisesRegex(Refused, "an old handoff remains"):
+            keys(session, [curses.KEY_DOWN, " "], environment, view)  # another disk: the console stops, it says so
+
+    def test_n3_the_screens_recognise_the_stick_as_the_rules_do(self):
+        seen = copy.deepcopy(SEEN)
+        (stick,) = [d for d in seen["storage"] if d["kind"] == "usb"]
+        stick["udev"]["ID_SERIAL_SHORT"] = "SYN-STICK-0001"  # an identity the input does not list
+        session = model.start(dataclasses.replace(world().context, stick="SYN-STICK-0001"), seen, NOW)
+        drawn = {n: "\n".join(screens.render(session, screens.View(screen=n), 24, 80)) for n in (1, 4, 6)}
+        self.assertIn("THIS STICK", drawn[1])
+        self.assertIn("THIS STICK", drawn[4])
+        self.assertIn("EXCLUDED", drawn[6])
+        (line,) = [line for line in drawn[4].splitlines() if "THIS STICK" in line]
+        self.assertNotIn("KEEP", line)
+        # Two disks match --stick (R9): the rules identify none, and no screen calls either of them the stick.
+        seen["storage"][1]["udev"]["ID_WWN"] = stick["udev"]["ID_WWN"] = "syn.stick.twin"
+        twins = model.start(dataclasses.replace(world().context, stick="syn.stick.twin"), seen, NOW)
+        self.assertIn("the provisioning stick is not identified", " | ".join(model.blocking(twins)))
+        for n in (1, 4, 6):
+            self.assertNotIn("THIS STICK", "\n".join(screens.render(twins, screens.View(screen=n), 24, 80)), n)
+
+    def test_n4_negotiated_speeds_are_left_out(self):
+        slower = copy.deepcopy(SEEN)
+        slower["storage"][0]["link"]["speed_neg"] = 2.5
+        slower["network"][0]["pci_link"]["speed_neg"] = 2.5
+        slower["network"][0]["link"]["speed_mbps"] = 100
+        self.assertEqual(model.hardware_differences(SEEN, slower), [])
+        delivered = []
+        self.assertIsNone(model.handoff(model.confirm(world(), NAME), slower, LATER, delivered.append))
+        self.assertEqual(len(delivered), 1, "a link that slowed down by itself does not refuse the handoff")
+        for name, change in (("the management card's link", lambda s: s["network"][0]["link"].update(carrier=False)),
+                             ("a card's address", lambda s: s["network"][1].update(mac_permanent="02:00:00:00:00:99")),
+                             ("a disk's size", lambda s: s["storage"][1].update(size_bytes=s["storage"][1]["size_bytes"] + 512)),
+                             ("a negotiated width", lambda s: s["storage"][0]["link"].update(width_neg=1))):
+            with self.subTest(still_compared=name):
+                changed = copy.deepcopy(SEEN)
+                change(changed)
+                self.assertNotEqual(model.hardware_differences(SEEN, changed), [])
+        recorder = Recorder()
+        session, view = confirmed(recorder)
+        recorder.seen = attached()
+        session, _ = keys(session, ["h"], recorder.environment(), view)
+        self.assertIn("read the hardware again (r on screen 1)", session.message)
+
+    def test_the_run_loop_passes_the_terminal_size(self):
+        """F3's note: dropping the size between run() and handle() would let keys act on a terminal too narrow."""
+        class Narrow:
+            def __init__(self, keys):
+                self.keys = list(keys)
+
+            def getmaxyx(self):
+                return screens.MIN_ROWS, screens.MIN_COLS - 1
+
+            def keypad(self, flag):
+                pass
+
+            erase = refresh = lambda self: None
+
+            def addstr(self, *args):
+                pass
+
+            def get_wch(self):
+                return self.keys.pop(0)
+        frames = []
+        with unittest.mock.patch.object(app.curses, "curs_set", lambda n: None):
+            app.run(Narrow(["7", "q"]), world(), env(), on_frame=lambda view, lines: frames.append(view.screen))
+        self.assertEqual(frames, [1, 1], "the 7 was ignored at 79 columns")
+
+
+def cli_module():
+    from doku_proxmox_bootstrap import cli
+    return cli
+
+
 class EndToEnd(unittest.TestCase):
     """(a) of the review: `tui` itself, real curses and the file handoff together, on a pseudo-terminal."""
 

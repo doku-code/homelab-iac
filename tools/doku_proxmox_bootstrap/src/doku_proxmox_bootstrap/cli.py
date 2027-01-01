@@ -359,17 +359,23 @@ def observer(args, run=subprocess.run):
 
 def command_tui(args, run=subprocess.run, loop=None):
     from .tui import app, model
+    # Before any file is read (#1235 review 2, N1): what an earlier session handed off proves nothing about this one,
+    # and a start refused for any reason leaves none of it.
+    try:
+        out = private_dir(args.out)
+    except OSError as error:
+        raise Refused(f"--out: the directory cannot be made private ({error.strerror or error.__class__.__name__}): "
+                      "an old handoff in it may remain") from None
+    handoff = model.FileHandoff(out / "handoff")
+    handoff.clear()
     settings = load_settings(args.settings)
     base = deployment_input.load(args.input) if args.input else None
     found = deployment_input.load(args.envelope) if args.envelope else None
     if found is not None and base is None:
         raise Refused("--envelope: it authorizes choices on an input: give --input too")
-    out = private_dir(args.out)
     context = model.Context(settings=settings, first_boot=FIRST_BOOT.read_bytes(), base=base, envelope=found,
                             password_hash=crypt_of(args.answer), stick=args.stick)
     session = model.start(context, observation.check(deployment_input.load(args.observation)), plan.utcnow())
-    handoff = model.FileHandoff(out / "handoff")
-    handoff.clear()  # what an earlier session handed off proves nothing about this one
     environment = app.Environment(clock=plan.utcnow, observe=observer(args, run), deliver=handoff,
                                   report_path=out / "session-report.txt", void=handoff.clear)
     last = (loop or app.main)(session, environment)
