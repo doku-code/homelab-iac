@@ -18,13 +18,17 @@ from doku_proxmox_bootstrap import cli, contracts, installation_result, stick  #
 
 STAMP = "20270101T120000Z"
 BEGIN, END = "# doku-stick-result: begin\n", "# doku-stick-result: end\n"
+OPTIONS = "nosuid,nodev,noexec,nosymfollow"
+RO = f"mount -t ext4 -o ro,noload,errors=remount-ro,{OPTIONS}"  # the manifest's check (review 2, finding 3)
+RW = f"mount -t ext4 -o errors=remount-ro,{OPTIONS}"  # the write, after a manifest was found
 
 
-def step_text():
-    """The script's step 4: the function, without its call (the test calls it with its own directories)."""
+def heredoc(name):
+    """What the script's step 4 writes from its heredoc <<'name' (the step itself, or its perl)."""
     text = cli.FIRST_BOOT.read_text()
     step = text[text.index(BEGIN):text.index(END)]
-    return step[:step.index('if [ ! -e "$report/stick" ]; then')]
+    start = step.index(f"<<'{name}'\n") + len(f"<<'{name}'\n")
+    return step[start:step.index(f"\n{name}\n", start) + 1]
 
 
 class World:
@@ -49,7 +53,10 @@ class World:
             "mount": f'echo "mount $*" >> "{log}"\nfor a in "$@"; do prev=$dev; dev=$a; done\n'
                      f'part=${{prev##*/}}\n[ -d "{self.base}/fs-$part" ] || exit 32\n'
                      f'rmdir "$dev" && ln -s "{self.base}/fs-$part" "$dev"\n',
-            "umount": f'echo "umount $*" >> "{log}"\nfor a in "$@"; do last=$a; done\nrm "$last" && mkdir "$last"\n',
+            "umount": f'echo "umount $*" >> "{log}"\nfor a in "$@"; do last=$a; done\n'
+                      f'[ -L "$last" ] || exit 32\nrm "$last" && mkdir "$last"\n',
+            # A mount point is mounted when the stand-in mount made it a link.
+            "mountpoint": f'echo "mountpoint $*" >> "{log}"\nfor a in "$@"; do last=$a; done\n[ -L "$last" ] || exit 32\n',
             "hostname": "echo syn-pve-01\n",
             "date": f"echo {STAMP}\n",
             "sync": f'echo "sync" >> "{log}"\n',
@@ -58,7 +65,7 @@ class World:
             (self.bin / name).write_text(f"#!{sh}\n{body}")
             (self.bin / name).chmod(0o755)
 
-    def disk(self, name, parts, removable="1", usb=False, device=True):
+    def disk(self, name, parts, removable="1", usb=True, device=True):
         if usb:
             real = self.base / "devices" / "pci0000:00" / "usb1" / "1-1" / "host0" / "block" / name
             real.mkdir(parents=True)
@@ -86,6 +93,9 @@ class World:
             (self.report / name).write_text(text)
 
     def run_step(self, perl=True):
+        """The step as systemd-run starts it: the two files the script writes, then sh on the step's."""
+        (self.report / "stick-step.sh").write_text(heredoc("STEP"))
+        (self.report / "stick-write.pl").write_text(heredoc("PERL"))
         path = f"{self.bin}:/usr/bin:/bin"
         if not perl:
             hidden = self.base / "no-perl"
@@ -95,7 +105,7 @@ class World:
                 if shutil.which(tool):
                     (hidden / tool).symlink_to(shutil.which(tool))
             path = f"{self.bin}:{hidden}"
-        done = subprocess.run(["sh", "-c", step_text() + f'stick_result "{self.sys}" "{self.run}" "{self.report}"'],
+        done = subprocess.run(["sh", str(self.report / "stick-step.sh"), str(self.sys), str(self.run), str(self.report)],
                               capture_output=True, text=True, timeout=120, env={"PATH": path, "LC_ALL": "C"})
         return done.returncode, done.stdout + done.stderr, self.log.read_text().splitlines()
 
@@ -123,6 +133,9 @@ class Step(unittest.TestCase):
         self.assertEqual(len([line for line in log if line.startswith("umount ")]), len(mounts))
         self.assertEqual(list(self.world.run.iterdir()), [], "the mount point is removed")
 
+    def mounts(self, log):
+        return [line.split(" /dev/")[0] for line in log if line.startswith("mount ")]
+
     def test_the_report_onto_the_one_stick(self):
         data = self.world.stick()
         self.world.disk("sda", [("sda1", "EFI"), ("sda3", "PROVDATA")], removable="0")
@@ -137,25 +150,25 @@ class Step(unittest.TestCase):
         self.assertEqual(contracts.errors(document, installation_result.FIRST_BOOT_REPORT), [])
         self.assertEqual(installation_result.read_report(document),
                          {n: (self.world.report / n).read_text() for n in installation_result.REPORT_ENTRIES})
-        (mount,) = [line for line in log if line.startswith("mount ")]
-        self.assertTrue(mount.startswith("mount -t ext4 -o nosuid,nodev,noexec,nosymfollow /dev/sdb5 "), mount)
+        self.assertEqual(self.mounts(log), [RO, RW], "the manifest read-only first, then the write")
+        self.assertTrue(all(" /dev/sdb5 " in line for line in log if line.startswith("mount ")))
         self.assertIn("sync", log)
-        self.assertLess(log.index("sync"), next(i for i, l in enumerate(log) if l.startswith("umount ")))
+        self.assertLess(log.index("sync"), max(i for i, l in enumerate(log) if l.startswith("umount ")))
         self.assert_unmounted(log)
         self.assertEqual(sorted(p.name for p in data.iterdir()), ["results", "stick.json"], "nothing else written")
 
-    def test_a_stick_on_usb_reporting_removable_0(self):
-        data = self.world.stick("sdc", removable="0", usb=True)
-        code, out, _ = self.world.run_step()
-        self.assertEqual(len(self.written(data)), 1, out)
 
     def test_left_alone(self):
         """No stick, a fixed disk with the labels, a disk with only one of them, one without a device: no mount."""
-        for case in ("none", "fixed", "one-label", "virtual"):
+        for case in ("none", "fixed", "usb-not-removable", "removable-not-usb", "one-label", "virtual"):
             with self.subTest(case):
                 self.setUp()
                 if case == "fixed":
+                    self.world.stick(removable="0", usb=False)
+                elif case == "usb-not-removable":  # review 2, finding 7: both, as the live system requires
                     self.world.stick(removable="0")
+                elif case == "removable-not-usb":  # a hot-swap or eSATA port the kernel marks removable
+                    self.world.stick(usb=False)
                 elif case == "one-label":
                     self.world.disk("sdb", [("sdb5", "PROVDATA")])
                 elif case == "virtual":
@@ -186,6 +199,8 @@ class Step(unittest.TestCase):
                 code, out, log = self.world.run_step()
                 self.assertEqual(code, 0)
                 self.assertIn("nothing written" if contract else "no readable stick.json", out)
+                self.assertIn("not a provisioning stick's manifest: never mounted read-write, nothing written", out)
+                self.assertEqual(self.mounts(log), [RO], "never mounted read-write (review 2, finding 3)")
                 self.assertEqual(self.written(data), [])
                 self.assertFalse((data / "results").exists())
                 self.assert_unmounted(log)
@@ -234,9 +249,11 @@ class Step(unittest.TestCase):
         """Mount refused, perl missing: logged, exit 0, nothing left mounted."""
         self.world.stick()
         shutil.rmtree(Path(self.base) / "fs-sdb5")
-        code, out, _ = self.world.run_step()
+        code, out, log = self.world.run_step()
         self.assertEqual(code, 0)
-        self.assertIn("the stick's PROVDATA could not be mounted: nothing written", out)
+        self.assertIn("the stick's PROVDATA could not be mounted read-only", out)
+        self.assertIn("never mounted read-write, nothing written", out)
+        self.assertEqual(self.mounts(log), [RO])
         self.assertEqual(list(self.world.run.iterdir()), [])
         self.setUp()
         data = self.world.stick()
@@ -245,15 +262,73 @@ class Step(unittest.TestCase):
         self.assertEqual(self.written(data), [])
         self.assert_unmounted(log)
 
-    def test_the_call_runs_once_and_its_errors_are_ignored(self):
+    def test_a_mount_that_times_out_but_happened_is_unmounted(self):
+        """Review 2, finding 2: timeout returns 124 and the kernel mounted all the same."""
+        data = self.world.stick()
+        mount = self.world.bin / "mount"
+        mount.write_text(mount.read_text() + "exit 124\n")
+        code, out, log = self.world.run_step()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.written(data), [])
+        self.assertTrue([line for line in log if line.startswith("umount ")], log)
+        self.assert_unmounted(log)
+
+    def test_a_mountpoint_that_cannot_say_still_unmounts(self):
+        """mountpoint hung (timeout's 124) or failing (1): the mount point is unmounted all the same; only 32, "not a
+        mount point", skips it."""
+        for code in ("124", "1"):
+            with self.subTest(code):
+                self.setUp()
+                self.world.stick()
+                (self.world.bin / "mountpoint").write_text(f"#!{shutil.which('sh')}\nexit {code}\n")
+                _, _, log = self.world.run_step()
+                self.assert_unmounted(log)
+
+    def test_every_command_is_bounded_with_a_kill(self):
+        step = heredoc("STEP")
+        self.assertIn('timeout -k 5 20 "$@"', step)
+        for command in ("mount", "perl", "umount", "lsblk", "sync", "mountpoint"):
+            for line in step.splitlines():
+                words = line.split()
+                if command in words and words.index(command) == 0:
+                    self.fail(f"{command} unbounded: {line}")
+        self.assertNotIn("timeout 20", step, "every bound has its kill")
+
+    def call(self, systemd_run="exit 0"):
+        """The script's step 4 as the first boot runs it, with a stand-in systemd-run that logs its arguments."""
+        sh = shutil.which("sh")
+        (self.world.bin / "systemd-run").write_text(f'#!{sh}\necho "systemd-run $*" >> "{self.world.log}"\n{systemd_run}\n')
+        (self.world.bin / "systemd-run").chmod(0o755)
         text = cli.FIRST_BOOT.read_text()
-        call = text[text.index('if [ ! -e "$report/stick" ]; then'):text.index(END)]
-        self.assertEqual(call, 'if [ ! -e "$report/stick" ]; then\n'
-                               '  (stick_result /sys/block /run "$report") > "$report/stick" 2>&1 || true\nfi\n')
+        block = text[text.index(BEGIN):text.index(END)]
+        done = subprocess.run(["sh", "-c", f'set -u\numask 077\nreport="{self.world.report}"\n' + block],
+                              capture_output=True, text=True, timeout=60,
+                              env={"PATH": f"{self.world.bin}:/usr/bin:/bin", "LC_ALL": "C"})
+        return done.returncode, self.world.log.read_text().splitlines()
+
+    def test_the_call_runs_once_detached_and_its_errors_are_ignored(self):
+        """Review 2, finding 2: started with systemd-run --no-block, bounded, the marker written before it starts."""
+        text = cli.FIRST_BOOT.read_text()
         self.assertLess(text.index('> "$report/done"'), text.index(BEGIN), "after the report is complete")
         self.assertEqual(text.index(END) + len(END), len(text), "the script's last step")
-        for word in ("timeout 20 mount", "timeout 20 perl", "timeout 20 umount", "timeout 20 lsblk", "timeout 20 sync"):
-            self.assertIn(word, text)
+        code, log = self.call()
+        self.assertEqual(code, 0)
+        (started,) = [line for line in log if line.startswith("systemd-run ")]
+        self.assertEqual(started, f"systemd-run --no-block --collect --quiet --unit=doku-first-boot-stick "
+                                  f"-p RuntimeMaxSec=300 -p StandardOutput=append:{self.world.report}/stick "
+                                  f"-p StandardError=append:{self.world.report}/stick /bin/sh "
+                                  f"{self.world.report}/stick-step.sh /sys/block /run {self.world.report}")
+        self.assertEqual((self.world.report / "stick-step.sh").read_text(), heredoc("STEP"))
+        self.assertEqual((self.world.report / "stick-write.pl").read_text(), heredoc("PERL"))
+        self.assertEqual(oct((self.world.report / "stick-step.sh").stat().st_mode & 0o777), "0o600")
+        self.assertTrue((self.world.report / "stick").read_text().startswith(STAMP + "\n"), "the marker, first")
+        code, log = self.call()
+        self.assertEqual(len([line for line in log if line.startswith("systemd-run ")]), 1, "once")
+
+    def test_a_step_that_cannot_be_started_is_logged(self):
+        code, _ = self.call("exit 1")
+        self.assertEqual(code, 0)
+        self.assertIn("the step could not be started: nothing written", (self.world.report / "stick").read_text())
 
 
 if __name__ == "__main__":
