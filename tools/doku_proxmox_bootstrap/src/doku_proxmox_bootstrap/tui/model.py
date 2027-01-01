@@ -176,6 +176,31 @@ def hardware_differences(before, after):
     return [part for part in HARDWARE if comparable(before, part) != comparable(after, part)]
 
 
+def stable(seen, part):
+    """One part as the comparison across two boots reads it (#1236 review 1, finding 5): comparable(), without the
+    kernel's names (a disk's, each signature's /dev name, a card's), which follow the order the kernel enumerated the
+    devices in, and in an order of its own (sorted by content), not the enumeration's. Sizes, identities, signatures
+    and their fingerprints, cards, MACs and the links all stay."""
+    value = comparable(seen, part)
+    if not isinstance(value, list):
+        return value
+    for item in value:
+        if isinstance(item, dict):
+            item.pop("name_kernel", None)
+            if isinstance(item.get("signatures"), list):
+                for signature in item["signatures"]:
+                    if isinstance(signature, dict):
+                        signature.pop("device", None)
+                item["signatures"] = sorted(item["signatures"], key=lambda v: json.dumps(v, sort_keys=True))
+    return sorted(value, key=lambda v: json.dumps(v, sort_keys=True))
+
+
+def across_boots_differences(before, after):
+    """The parts that differ between the confirmation's observation and the next boot's (the stick's boot step). The
+    comparison inside one boot (hardware_differences: a re-read, the handoff) stays exact."""
+    return [part for part in HARDWARE if stable(before, part) != stable(after, part)]
+
+
 def credentials_ready(context, document):
     """(ready, the line shown): the crypt's shape and this host's salt; never the value, its length or a prefix."""
     if not context.password_hash:

@@ -25,7 +25,7 @@ sys.path.insert(0, str(SRC))
 sys.path.insert(0, str(HERE))
 
 from doku_proxmox_bootstrap import Refused, envelope, media, stick  # noqa: E402
-from doku_proxmox_bootstrap.tui import app, screens  # noqa: E402
+from doku_proxmox_bootstrap.tui import app, model, screens  # noqa: E402
 from test_envelope import base_plan  # noqa: E402
 from test_generator import NOW, PASSWORD, SETTINGS, hashed  # noqa: E402
 from test_tui_cli import driven  # noqa: E402
@@ -104,6 +104,9 @@ class FakeHost:
 
     def poweroff(self):
         self.events.append("poweroff")
+
+    def settle(self):
+        self.settled = getattr(self, "settled", 0) + 1
 
     def pause(self, prompt):
         self.events.append("pause")
@@ -632,6 +635,65 @@ class ConsoleEnds(Stick):
         self.bundle()
         media.main(host=self.host, clock=lambda: NOW, loop=driven(["q"]), say=lambda _: None, mounts=self.root)
         self.assertEqual(signal.getsignal(signal.SIGHUP), before)
+
+
+def exchanged(seen):
+    """The same machine after a restart whose kernel enumerated the SATA disk and the USB stick the other way round:
+    sda and sdb exchanged, in the disks' names and their signatures' device names, and listed in the other order."""
+    again = copy.deepcopy(seen)
+    names = {"sda": "sdb", "sdb": "sda"}
+    for disk in again["storage"]:
+        disk["name_kernel"] = names.get(disk["name_kernel"], disk["name_kernel"])
+        for signature in disk.get("signatures") or []:
+            base = signature["device"].removeprefix("/dev/")
+            for old, new in names.items():
+                if base.startswith(old):
+                    signature["device"] = "/dev/" + new + base[len(old):]
+                    break
+        if disk.get("signatures"):
+            disk["signatures"].reverse()  # listed in the other order too (the NVMe's two)
+    again["storage"].reverse()
+    again["network"].reverse()
+    return again
+
+
+class AcrossBoots(Stick):
+    """Review 1, finding 5: the boot step compares the two boots' observations without kernel names, in no
+    enumeration order; inside one boot the comparison stays exact."""
+
+    def test_sda_and_sdb_exchanged_after_the_restart(self):
+        self.directory = self.bundle()
+        self.boot_once(CONFIRM)
+        self.host.seen = exchanged(SEEN)
+        self.assertEqual([d["name_kernel"] for d in self.host.seen["storage"]], ["sda", "sdb", "nvme0n1"])
+        self.assertEqual(model.hardware_differences(SEEN, self.host.seen), ["storage", "network"],
+                         "inside one boot the same exchange is a difference")
+        self.assertEqual(model.across_boots_differences(SEEN, self.host.seen), [])
+        self.host.events.clear()
+        _, said = self.boot_once(["q"], at=LATER)
+        self.assertTrue(any(s.startswith(f"{media.MARK} boot-step armed: ") for s in said), said)
+        self.assertEqual(stick.flag_of(self.env.read_bytes()), "install")
+        self.assertGreaterEqual(self.host.settled, 1, "udev settled before the boot's reads")
+
+    def test_what_still_counts_across_boots(self):
+        for change in (lambda seen: seen["storage"].pop(0),
+                       lambda seen: seen["storage"][0].update(size_bytes=seen["storage"][0]["size_bytes"] + 512),
+                       lambda seen: seen["storage"][0]["signatures"][0].update(fingerprint="0" * 32),
+                       lambda seen: seen["storage"][2]["udev"].update(ID_SERIAL="SYN_Stick_OTHER"),
+                       lambda seen: seen["network"][0].update(mac_permanent="02:00:00:00:10:09"),
+                       lambda seen: seen["network"][0]["link"].update(carrier=False),
+                       lambda seen: seen["identity"].update(system_serial="SYN-OTHER")):
+            other = exchanged(SEEN)
+            change(other)
+            self.assertTrue(model.across_boots_differences(SEEN, other), change)
+
+    def test_udev_not_settling_is_no_stop(self):
+        def slow():
+            raise Refused("udevadm settle failed (exit 1)")
+        self.host.settle = slow
+        code, said = self.boot_once()
+        self.assertEqual(code, 0)
+        self.assertTrue(any("udev did not settle" in s for s in said), said)
 
 
 class AfterTheFirstWrite(Stick):

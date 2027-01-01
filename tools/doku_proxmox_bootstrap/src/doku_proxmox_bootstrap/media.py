@@ -109,6 +109,10 @@ class Host:
         lines = self.run(["udevadm", "info", "--query=property", f"--name={disk}"]).splitlines()
         return dict(line.split("=", 1) for line in lines if "=" in line)
 
+    def settle(self):
+        """udev's queue emptied, so every disk is listed and named before anything is read (review 1, finding 5)."""
+        self.run(["udevadm", "settle", "--timeout=60"], timeout=90)
+
     def mount(self, device, where, fstype):
         where.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.run(["mount", "-t", fstype, "-o", OPTIONS[fstype], device, str(where)])
@@ -435,7 +439,7 @@ def step_checks(found, handoff, fresh, now):
                            f"clock ({envelope.stamp(now)}): confirm again on the console")
     except (Refused, TypeError, ValueError):
         reasons.append("the handoff holds no readable time of its confirmation")
-    moved = model.hardware_differences(handoff["observation"], fresh)
+    moved = model.across_boots_differences(handoff["observation"], fresh)  # without kernel names (finding 5)
     if moved:
         reasons.append(f"the {', '.join(moved)} differ from what was confirmed")
     session = model.start(context, fresh, now)
@@ -626,6 +630,10 @@ def console(found, context, seen, host, clock, loop, say=print):
 def main(host=None, clock=plan.utcnow, loop=None, say=print, mounts=MOUNTS):
     """The whole boot (see the module's text); returns 0, or raises Refused (the launcher then leaves a shell)."""
     host = host or Host()
+    try:
+        host.settle()
+    except Refused as refusal:  # not fatal: what is not listed yet fails the identity or the comparison, closed
+        say(f"{MARK} udev did not settle ({refusal}): going on; a disk not yet listed makes a comparison refuse")
     found = identify(host, mounts)
     mount(host, found)
     say(f"{MARK} stick {found.disk} ({found.value})")
