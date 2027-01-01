@@ -61,6 +61,18 @@ PARTITIONS = (
     {"number": 5, "label": "PROVDATA", "fs": "ext4", "type": "linux", "mib": 64},
 )
 FIRST_MIB = 1  # the GPT before the first partition, and its backup after the last
+# The single-media stick (#1236 increment 3; the lead's decisions, comment 5488): the live system boots into the
+# launcher on PROVLIVE (media.py) instead of its default target; PROVDATA carries the stick's settings, its marker and
+# the bundles, one directory per named machine.
+MEDIA_PARAMETERS = ("systemd.run=/run/live/findiso/doku/launch", "systemd.run_success_action=none",
+                    "systemd.run_failure_action=none")
+MEDIA_DIR = "doku"  # on PROVLIVE, beside the live image: launch, SHA256SUMS, pkg/doku_proxmox_bootstrap
+STICK_CONTRACT = "doku.provisioning-stick/1"  # PROVDATA/stick.json: what first boot looks for before it writes
+BUNDLE_FILES = ("input.json", "envelope.json", "settings.json")
+CRYPT_FILE = "password.crypt"
+BUNDLE_NAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+PACKAGE = Path(__file__).resolve().parent
+MEDIA_SOURCE = "/media-source"  # in the container: the trees as the controller wrote them, read-only
 
 
 def fitted(content_bytes):
@@ -121,10 +133,12 @@ def disk_of_root():
             "sleep 60; halt; fi"]
 
 
-def menu(live, serial=False):
+def menu(live, serial=False, media=False):
     """Debian GRUB's configuration (EFI/debian/grub.cfg, its prefix): discovery by default; the installer entry is
-    defined only after the one-time flag was found, cleared and read back cleared."""
+    defined only after the one-time flag was found, cleared and read back cleared. media: the live system starts the
+    launcher on PROVLIVE (MEDIA_PARAMETERS) instead of its own default target."""
     words = [w for w in live["parameters"].replace("${iso_path}", f"/{LIVE_FILE}").split()]
+    words += list(MEDIA_PARAMETERS) if media else []
     lines = ["# doku-proxmox-bootstrap stick menu: generated; the stick's state is grubenv beside it", *terminal(serial),
              "set timeout_style=menu", "set timeout=5", "set default=discovery", "set doku_armed=no",
              *disk_of_root(),
@@ -255,7 +269,7 @@ def check_readback(readback, settings, first_boot):
 BUILD = "/tmp/doku-stick"  # in the container, not mounted
 
 
-def assembly_script(loaders, parts, total_bytes, with_answer):
+def assembly_script(loaders, parts, total_bytes, with_answer, media=False):
     """Per stick, in the pinned container, all in one file (no loop device, no mount): Debian's shim and GRUB from
     their pinned packages, the release checked, the GPT, each file system written at its partition's offset."""
     s, g = loaders["shim"], loaders["grub"]
@@ -299,7 +313,13 @@ def assembly_script(loaders, parts, total_bytes, with_answer):
             steps.append(f"mcopy -s -i stick.img@@{offset} /release/loaders ::/")
         elif with_answer:
             steps.append(f"mcopy -i stick.img@@{offset} ais/answer.toml ::/answer.toml")
-    for label, source in (("PROVLIVE", " -d /livefs"), ("PROVDATA", "")):
+    if media:
+        # The launcher and PROVDATA's tree as root's, whatever uid the controller has (mke2fs -d records the owner it
+        # sees): copied inside the container from their read-only mounts, then owned by root, nobody else writing.
+        steps += [f"cp -R {MEDIA_SOURCE}/{MEDIA_DIR} /livefs/{MEDIA_DIR}", f"cp -R {MEDIA_SOURCE}/datafs {BUILD}/datafs",
+                  f"chown -R 0:0 /livefs/{MEDIA_DIR} {BUILD}/datafs", f"chmod -R go-w /livefs/{MEDIA_DIR}",
+                  f"chmod -R go-rwx {BUILD}/datafs"]
+    for label, source in (("PROVLIVE", " -d /livefs"), ("PROVDATA", f" -d {BUILD}/datafs" if media else "")):
         _, offset, kib = at(label)
         steps.append(f"mke2fs -q -t ext4 -L {label} -m 0 -E offset={offset},root_owner=0:0{source} stick.img {kib}k")
     steps += ["sfdisk --verify stick.img >/dev/null", 'chown "$HOST_IDS" stick.img loaders.sha256']
@@ -398,14 +418,87 @@ def check_release(release_dir, settings, first_boot):
     return record
 
 
+def media_tree(directory):
+    """PROVLIVE's doku/: the launcher, this package (no byte code) and SHA256SUMS over both, as launch.sh checks them."""
+    doku = directory / MEDIA_DIR
+    files = sorted(p for p in PACKAGE.rglob("*") if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc")
+    for source in files:
+        target = doku / "pkg" / PACKAGE.name / source.relative_to(PACKAGE)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+    shutil.copyfile(PACKAGE / "launch.sh", doku / "launch")
+    (doku / "launch").chmod(0o755)
+    listed = sorted(p for p in doku.rglob("*") if p.is_file())
+    sums = "".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  ./{p.relative_to(doku)}\n" for p in listed)
+    (doku / "SHA256SUMS").write_text(sums)
+    return doku, hashlib.sha256(sums.encode()).hexdigest(), sum(p.stat().st_size for p in doku.rglob("*") if p.is_file())
+
+
+def check_bundle(directory, settings, now):
+    """A bundle directory (the bundle stage's): its name the input's host, exactly its files, the input checked, the
+    envelope for that input and inside its window now, the crypt this host's, the settings this stick's."""
+    from . import answer, deployment_input, envelope
+    directory = Path(directory)
+    name = directory.name
+    if not BUNDLE_NAME.fullmatch(name) or directory.is_symlink() or not directory.is_dir():
+        raise Refused(f"bundle {name!r}: not a bundle directory")
+    present = sorted(p.name for p in directory.iterdir())
+    if present != sorted((*BUNDLE_FILES, CRYPT_FILE)) or any((directory / f).is_symlink() for f in present):
+        raise Refused(f"bundle {name}: holds {present}, not exactly {sorted((*BUNDLE_FILES, CRYPT_FILE))}")
+    try:
+        document, made, site = (json.loads((directory / f).read_text()) for f in BUNDLE_FILES)
+    except ValueError:
+        raise Refused(f"bundle {name}: a file is not JSON") from None
+    if site != json.loads(json.dumps(settings)):
+        raise Refused(f"bundle {name}: made with other settings than this stick's")
+    try:
+        document = deployment_input.check(document, settings["deployment_profiles"], settings["iso"]["release"])
+        if document["host"]["hostname"] != name:
+            raise Refused(f"its input is for host {document['host']['hostname']}")
+        envelope.read(made, document, now)
+    except Refused as refused:
+        raise Refused(f"bundle {name}: {refused}") from None
+    crypt = (directory / CRYPT_FILE).read_text().strip()
+    if not answer.HASH.fullmatch(crypt) or not crypt.startswith(f"$6${answer.salt(document)}$"):
+        raise Refused(f"bundle {name}: {CRYPT_FILE} is not this host's root-password crypt")
+    return name, made["expires"]
+
+
+def data_tree(directory, settings, bundles, now):
+    """PROVDATA's content: the stick's marker, its settings as JSON (no secret), and each bundle, private."""
+    data = directory / "datafs"
+    data.mkdir(mode=0o700)
+    write_private(data / "stick.json", (json.dumps({"contract": STICK_CONTRACT, "generator": __version__,
+                                                    "made": now.strftime("%Y-%m-%dT%H:%M:%SZ")}, indent=2, sort_keys=True)
+                                        + "\n").encode())
+    write_private(data / "settings.json", (json.dumps(settings, indent=2, sort_keys=True) + "\n").encode())
+    names = []
+    if bundles:
+        (data / "bundle").mkdir(mode=0o700)
+    for source in bundles:
+        name, expires = check_bundle(source, settings, now)
+        if name in names:
+            raise Refused(f"bundle {name}: given twice")
+        target = data / "bundle" / name
+        target.mkdir(mode=0o700)
+        for file in (*BUNDLE_FILES, CRYPT_FILE):
+            write_private(target / file, (Path(source) / file).read_bytes())
+        names.append(name)
+    return data, names
+
+
 def assemble(settings, release_dir, live_iso, answer_text, workdir, name, engine, run, first_boot, plan=None,
-             serial=False, newc=True, armed=None, env=None, now=None):
+             serial=False, newc=True, armed=None, env=None, now=None, media=None):
     """A stick image in workdir (mode 0600) and its manifest. answer_text: the plan's answer, written to PROXMOX-AIS
     (None: the partition stays empty); armed: the one-time flag, by default set exactly when there is an answer.
     With a plan, the release's first-boot script and source ISO must be the plan's. newc and armed=True without an
-    answer are the validation's negative variants; the CLI builds neither."""
+    answer are the validation's negative variants; the CLI builds neither. media: the single-media stick (#1236
+    increment 3), a list of bundle directories (empty: the universal stick, no credential at all); it holds no answer
+    and no flag, its live system starts the launcher, and PROVDATA carries the bundles."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
     armed = answer_text is not None if armed is None else armed
+    if media is not None and (answer_text is not None or armed or plan is not None):
+        raise Refused("a single-media stick holds no answer, no flag and no plan: its boot step writes them")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", name):
         raise Refused(f"{name!r}: not a stick name")
     record = check_release(release_dir, settings, first_boot)
@@ -420,23 +513,30 @@ def assemble(settings, release_dir, live_iso, answer_text, workdir, name, engine
         raise Refused(f"{Path(live_iso).name}: its sha256 differs from the pinned live image; not used")
     release_dir, live_iso, workdir = Path(release_dir).resolve(), Path(live_iso).resolve(), Path(workdir)
     release_bytes = sum(v["bytes"] for v in record["files"].values())
-    parts, total = layout(release_bytes, live_iso.stat().st_size)
     final = workdir / f"{name}.img"
     for stale in (final, workdir / f"{name}.json"):
         stale.unlink(missing_ok=True)
     box = Path(tempfile.mkdtemp(prefix="run-", dir=workdir))
+    names, launcher, extra = [], None, []
     try:
+        media_bytes = 0
+        if media is not None:
+            doku, launcher, media_bytes = media_tree(box)
+            data, names = data_tree(box, settings, media, now)
+            extra = [(doku.resolve(), f"{MEDIA_SOURCE}/{MEDIA_DIR}", "ro"), (data.resolve(), f"{MEDIA_SOURCE}/datafs", "ro")]
+        parts, total = layout(release_bytes, live_iso.stat().st_size + media_bytes)
         (box / "menu").mkdir()
-        write_private(box / "menu/debian.cfg", menu(live, serial).encode())
+        write_private(box / "menu/debian.cfg", menu(live, serial, media is not None).encode())
         write_private(box / "menu/proxmox.cfg", installer_menu(serial, newc).encode())
         write_private(box / "menu/grubenv", grubenv(armed))
         write_private(box / "menu/layout.sfdisk", sfdisk_script(parts).encode())
         (box / "ais").mkdir(mode=0o700)
         if answer_text is not None:
             write_private(box / "ais/answer.toml", answer_text.encode())
-        script = assembly_script(settings["stick"], parts, total, answer_text is not None)
+        script = assembly_script(settings["stick"], parts, total, answer_text is not None, media is not None)
         result = run_container(engine, run, box, [(release_dir, "/release", "ro"), (live_iso, f"/livefs/{LIVE_FILE}", "ro"),
-                                                  (box.resolve(), "/work", "rw")], settings["assistant"]["image"], script, env)
+                                                  *extra, (box.resolve(), "/work", "rw")], settings["assistant"]["image"],
+                               script, env)
         image = box / "stick.img"
         if result.returncode != 0 or not image.is_file() or image.stat().st_size != total:
             raise Refused("the stick was not assembled: no image is kept")
@@ -454,14 +554,17 @@ def assemble(settings, release_dir, live_iso, answer_text, workdir, name, engine
         "live": {"sha256": live["sha256"]},
         "loaders": {"shim": {"version": settings["stick"]["shim"]["version"], "sha256": sums.get("BOOTX64.EFI")},
                     "grub": {"version": settings["stick"]["grub"]["version"], "sha256": sums.get("grubx64.efi")}},
-        "menu_sha256": hashlib.sha256(menu(live, serial).encode()).hexdigest(),
+        "menu_sha256": hashlib.sha256(menu(live, serial, media is not None).encode()).hexdigest(),
         "installer_menu_sha256": hashlib.sha256(installer_menu(serial, newc).encode()).hexdigest(),
         "serial_console": serial, "armed": armed, "newc": newc,
         "answer_sha256": hashlib.sha256(answer_text.encode()).hexdigest() if answer_text is not None else None,
         "plan_digest": plan["digest"] if plan is not None else None,
         "valid_until": plan["valid_until"] if plan is not None else None,
+        "media": {"launcher_sums_sha256": launcher, "bundles": names} if media is not None else None,
         "disposal": ("sensitive (password hash, public keys): never publish it; delete the image and wipe the stick's "
                      "answer once the installation is accepted or the plan expires") if answer_text is not None else
+                    (f"sensitive (the root-password crypts of {', '.join(names)}): never publish it; delete the image "
+                     "once those machines are installed or their envelopes expire") if names else
                     "holds no answer and no secret",
     }
     try:

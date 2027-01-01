@@ -9,6 +9,9 @@
                                                --authorized-digest D [--serial-console]
   python -m doku_proxmox_bootstrap envelope    --settings S --input I --workdir W --authorized-digest D --decision REF
                                                --valid-hours H [--candidate ID=FP,FP ...] [--card MAC ...]
+  python -m doku_proxmox_bootstrap bundle      --settings S --input I --workdir W --authorized-digest D
+  python -m doku_proxmox_bootstrap media-stick --settings S --workdir W --release R/release --live-iso L
+                                               [--bundle W/bundle/HOST ...] [--name N] [--serial-console]
   python -m doku_proxmox_bootstrap tui         --settings S --observation O [--input I --envelope E --answer A]
                                                [--stick ID] [--collect] --out D
 
@@ -24,6 +27,12 @@ stick: it writes W/envelope.json, the doku.authorization-envelope/1 of the opera
 (envelope.py): the input's target the first candidate, --candidate adds a disk of the input with every fingerprint it
 holds approved for destruction (ID=, with nothing after it, for an empty disk), --card another card of the input; valid
 H hours from now, never beyond the input's plan. It holds serials and disk identities: keep W private.
+bundle, behind the same gate and W/envelope.json (this plan's, open now), writes W/bundle/HOST: the input, the envelope,
+the settings as JSON and the root password's crypt, never the password (sensitive: keep W private). media-stick writes
+W/N.img, the single-media stick (#1236 increment 3): no answer and no flag; its live system starts the launcher
+(launch.sh, media.py), which discovers, offers the one bundle naming the observed machine on the console, and whose boot
+step checks the handoff again before it arms the installer once. Without --bundle it is the universal stick: it holds no
+credential and only discovers and reports.
 tui is the console on the machine itself (tui/): the observation O, the input I and its envelope E, the crypt of the
 root password read from the input's answer file A (never shown), the stick's udev identity ID; it opens nothing,
 creates no envelope and asks for no secret. r and the handoff read the hardware again: with --collect by running the
@@ -186,6 +195,7 @@ def command_plan(args):
         iso.discard(workdir, document)  # an ISO and manifest of another plan never stay beside this one
         for name in ENVELOPE_FILES:  # nor an envelope (or one waiting for its authorization) of another plan
             (workdir / name).unlink(missing_ok=True)
+        discard_bundle(workdir)  # nor a bundle, which holds that plan's envelope and the crypt (comment 5488)
     iso.write_private(workdir / "plan.json", (json.dumps(made, indent=2, sort_keys=True) + "\n").encode())
     report = plan.text(document, made, settings, profile)
     iso.write_private(workdir / "plan.txt", report.encode())
@@ -249,6 +259,65 @@ def command_stick(args, run=subprocess.run):
     print(f"manifest: {workdir / (path.stem + '.json')}; sensitive: {record['disposal']}")
 
 
+def discard_bundle(workdir):
+    """The work directory's bundles, removed with the plan or the envelope they were made from."""
+    bundles = Path(workdir) / "bundle"
+    if bundles.is_symlink():
+        bundles.unlink()
+    shutil.rmtree(bundles, ignore_errors=True)
+    if bundles.exists():
+        raise Refused(f"{bundles}: an earlier bundle could not be removed: remove it before going on")
+
+
+def command_bundle(args):
+    """One machine's bundle for the single-media stick (#1236 increment 3, comment 5488), behind the plan's gate and the
+    envelope: workdir/bundle/<host>/ with the input, the envelope, the settings as JSON and the root password's crypt
+    (never the password), private. The envelope must be this plan's and open now."""
+    settings, document, text, _, verified, workdir, _, _ = authorized(args, engine=False)
+    try:
+        made = json.loads((workdir / ENVELOPE_FILES[0]).read_text())
+    except (OSError, ValueError):
+        raise Refused(f"{workdir / ENVELOPE_FILES[0]}: no envelope: run the envelope stage first") from None
+    envelope.read(made, document, plan.utcnow())
+    if made.get("base_plan", {}).get("digest") != verified["digest"]:
+        raise Refused("the envelope is not the authorized plan's: run the envelope stage for this plan")
+    crypt = CRYPT.search(text)
+    if not crypt or not answer.HASH.fullmatch(crypt.group(1)):
+        raise Refused("the plan's answer file holds no root-password crypt")
+    try:
+        files = {"input.json": document, "envelope.json": made, "settings.json": settings}
+        encoded = {name: (json.dumps(value, indent=2, sort_keys=True) + "\n").encode() for name, value in files.items()}
+    except (TypeError, ValueError) as error:
+        raise Refused(f"the input or the settings cannot be written as JSON ({error})") from None
+    name = document["host"]["hostname"]
+    target = private_dir(workdir / "bundle") / name
+    if target.is_symlink():
+        raise Refused(f"{target}: a link, not a bundle directory")
+    shutil.rmtree(target, ignore_errors=True)
+    target.mkdir(mode=0o700)
+    for file, data in encoded.items():
+        iso.write_private(target / file, data)
+    iso.write_private(target / stick.CRYPT_FILE, (crypt.group(1) + "\n").encode())
+    stick.check_bundle(target, settings, plan.utcnow())
+    print(f"{target}: bundle for {name}, plan {verified['digest']}, envelope {made['digest']}, valid until "
+          f"{made['expires']}; sensitive: the root password's crypt, deleted from the stick once used or refused")
+
+
+def command_media_stick(args, run=subprocess.run):
+    """The single-media stick: no answer, no flag, no plan; the live system starts the launcher; each --bundle (the
+    bundle stage's directories, checked again) on PROVDATA. Without a bundle: the universal stick, no credential."""
+    settings = load_settings(args.settings)
+    if "stick" not in settings or "live" not in settings:
+        raise Refused("settings.stick and settings.live: the single stick's pins are missing")
+    workdir = private_dir(args.workdir)
+    path, record = stick.assemble(settings, args.release, args.live_iso, None, workdir, args.name, engine_of(args), run,
+                                  FIRST_BOOT.read_bytes(), serial=args.serial_console, media=list(args.bundle or ()))
+    bundles = ", ".join(record["media"]["bundles"]) or "none (the universal stick: it discovers and reports only)"
+    print(f"{path}: sha256 {record['image']['sha256']}, single-media, launcher {record['media']['launcher_sums_sha256']}, "
+          f"bundles {bundles}")
+    print(f"manifest: {workdir / (path.stem + '.json')}; {record['disposal']}")
+
+
 def candidate_arg(value):
     """ID=FP,FP (ID= alone: an empty disk): one more candidate disk and the fingerprints approved on it."""
     disk, sep, approved = value.partition("=")
@@ -278,6 +347,7 @@ def command_envelope(args):
                               base_plan=verified, candidates=args.candidate or (), cards=args.card or ())
 
     def write(made):
+        discard_bundle(workdir)  # a bundle holds the envelope it was made with: never one beside another envelope
         iso.write_private(final, (json.dumps(made, indent=2, sort_keys=True) + "\n").encode())
         pending_path.unlink(missing_ok=True)
         print(f"{final}: {envelope.SCHEMA} {made['digest']} for plan {verified['digest']}, "
@@ -312,6 +382,7 @@ def command_envelope(args):
         write(made)
         return
     final.unlink(missing_ok=True)  # a new decision is being prepared: no earlier envelope stays beside it
+    discard_bundle(workdir)
     iso.write_private(pending_path, (json.dumps({"pending_envelope": made}, indent=2, sort_keys=True) + "\n").encode())
     print(f"The envelope for plan {verified['digest']} opens more than that plan (decision "
           f"{made['decision']['reference']}, valid until {made['expires']}):")
@@ -387,7 +458,7 @@ def parser():
     p = argparse.ArgumentParser(prog="doku_proxmox_bootstrap", description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("check-observation").add_argument("--observation", required=True, type=Path)
-    for name in ("check-input", "plan", "iso", "stick", "envelope"):
+    for name in ("check-input", "plan", "iso", "stick", "envelope", "bundle"):
         s = sub.add_parser(name)
         s.add_argument("--settings", required=True, type=Path)
         s.add_argument("--input", required=True, type=Path)
@@ -401,7 +472,7 @@ def parser():
             s.add_argument("--serial-console", action="store_true", help="menus and kernels on ttyS0 as well")
         if name in ("iso", "stick"):
             s.add_argument("--engine", help="the container engine (default: docker, else podman)")
-        if name in ("iso", "stick", "envelope"):
+        if name in ("iso", "stick", "envelope", "bundle"):
             s.add_argument("--authorized-digest", help="the plan digest the operator authorized (required)")
         if name == "envelope":
             s.add_argument("--decision", required=True, help="where the operator's decision is recorded")
@@ -410,6 +481,15 @@ def parser():
             s.add_argument("--card", action="append", help="one more card allowed for the management address")
             s.add_argument("--authorized-envelope-digest", help="the envelope digest the operator authorized (the "
                                                                 "second step, for an envelope that opens more)")
+    s = sub.add_parser("media-stick")
+    s.add_argument("--settings", required=True, type=Path)
+    s.add_argument("--workdir", required=True, type=Path)
+    s.add_argument("--release", required=True, type=Path, help="the release stage's directory")
+    s.add_argument("--live-iso", required=True, type=Path, help="the pinned Debian live image")
+    s.add_argument("--bundle", action="append", type=Path, help="a bundle stage's directory (none: the universal stick)")
+    s.add_argument("--name", default="media-stick", help="the image's name (default: media-stick)")
+    s.add_argument("--serial-console", action="store_true", help="menus and kernels on ttyS0 as well")
+    s.add_argument("--engine", help="the container engine (default: docker, else podman)")
     s = sub.add_parser("release")
     s.add_argument("--settings", required=True, type=Path)
     s.add_argument("--workdir", required=True, type=Path)
@@ -442,6 +522,10 @@ def main(argv=None, run=subprocess.run):
             command_release(args, run)
         elif args.command == "envelope":
             command_envelope(args)
+        elif args.command == "bundle":
+            command_bundle(args)
+        elif args.command == "media-stick":
+            command_media_stick(args, run)
         elif args.command == "tui":
             command_tui(args, run)
         else:
