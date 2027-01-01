@@ -52,9 +52,9 @@ Stages, each a separate command (`python -m doku_proxmox_bootstrap <stage> --set
   and `tests/fixtures/installed-system.json`, kept current by a test.
 
 - the first-boot report from the stick: `first-boot.sh` writes its report onto the one provisioning stick attached as
-  `doku.first-boot-report/1` (`results/<host>-<time>.json`); `installation_result.read_report` reads it in the shape
-  `build` takes, and `installation_result.claim_check` compares it with what the verification reads over SSH: a claim,
-  never a proof. `tests/fixtures/first-boot-report.json` is what the script writes from the installed-system fixture.
+  `doku.first-boot-report/1` (`results/<host>-<time>.json`); `installation_result.read_report_file` reads it, bounded,
+  and `installation_result.verification(..., claimed)` compares it with what it reads over SSH (`stick.report_agrees`,
+  `claim_check`): a claim, never a proof; `build` takes what SSH read and refuses the stick's report. `tests/fixtures/first-boot-report.json` is what the script writes from the installed-system fixture.
 
 - `live`: the live-stick discovery route proven on a VM (#1107 step 3): the scripts that prepare an old Proxmox VE
   disk and the collector's stick, the operator's lines at the live console (`OPERATOR`), the serial-console dialogue

@@ -1470,7 +1470,7 @@ class Installation(Run):
         schema), written after the last check (review 1, finding 1): every check of the installation, the verification's
         over SSH among them, so a failed installation is never a passed result."""
         checks = {n: c for n, c in result["checks"].items() if n.startswith(INSTALLATION_CHECKS)}
-        made = installation.build(self.plan, self.document, installation.report_of(self.ssh_seen), checks)
+        made = installation.build(self.plan, self.document, self.ssh_seen, checks)
         write_private(self.work / "installation-result.json", json.dumps(made, indent=1, sort_keys=True) + "\n")
         result["installation_result"] = {"status": made["status"], "file": "installation-result.json"}
 

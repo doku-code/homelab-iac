@@ -9,7 +9,9 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -69,7 +71,7 @@ def fixture_result(observed=None):
     """The installation result the real producer makes of the plan and the installed-system fixture."""
     document, observed = fixture_input(), observed or INSTALLED["observed"]
     checks = installation_result.verification(document, observed, INSTALLED["pinned_host_key"])
-    return installation_result.build(fixture_plan(), document, installation_result.report_of(observed), checks,
+    return installation_result.build(fixture_plan(), document, observed, checks,
                                      verified=VERIFIED)
 
 
@@ -254,7 +256,7 @@ class InstallationResult(unittest.TestCase):
     def test_the_producer_refuses(self):
         document = fixture_input()
         checks = installation_result.verification(document, INSTALLED["observed"], INSTALLED["pinned_host_key"])
-        report = installation_result.report_of(INSTALLED["observed"])
+        report = INSTALLED["observed"]
         altered = fixture_plan()
         altered["bound"]["asset_tag"] = "SYN-ASSET-0002"
         other = copy.deepcopy(document)
@@ -284,7 +286,7 @@ class InstallationResult(unittest.TestCase):
         made["digest"] = plan.plan_digest(made)
         checks = installation_result.verification(fixture_input(), INSTALLED["observed"], INSTALLED["pinned_host_key"])
         with self.assertRaisesRegex(Refused, r"not a valid doku.installation-result/1:\n  \$.installed.release"):
-            installation_result.build(made, document, installation_result.report_of(INSTALLED["observed"]), checks,
+            installation_result.build(made, document, INSTALLED["observed"], checks,
                                       verified=VERIFIED)
 
     def test_the_consumer_reads(self):
@@ -436,13 +438,65 @@ class FirstBootReport(unittest.TestCase):
             installation_result.read_report(missing)
 
     def test_the_consumer_reads_what_the_verification_reads(self):
-        """read_report gives what report_of gives for the same installed system, and build() makes the same result."""
-        claimed = installation_result.read_report(json.loads((FIXTURES / "first-boot-report.json").read_text()))
+        """read_report gives what report_of gives for the same installed system; build() refuses the claim itself
+        (#1236 review 2, finding 5): a result is built from what SSH read, never from the stick's file."""
+        path = FIXTURES / "first-boot-report.json"
+        claimed = installation_result.read_report_file(path)
+        self.assertEqual(claimed, installation_result.read_report(json.loads(path.read_text())))
         self.assertEqual(claimed, installation_result.report_of(INSTALLED["observed"]))
         document, observed = fixture_input(), INSTALLED["observed"]
         checks = installation_result.verification(document, observed, INSTALLED["pinned_host_key"])
-        self.assertEqual(installation_result.build(fixture_plan(), document, claimed, checks, verified=VERIFIED),
+        with self.assertRaisesRegex(Refused, "never from a report read off the stick"):
+            installation_result.build(fixture_plan(), document, claimed, checks, verified=VERIFIED)
+        with self.assertRaisesRegex(Refused, "never from a report read off the stick"):
+            installation_result.build(fixture_plan(), document, {**claimed, **observed, "host_keys": None}, checks,
+                                      verified=VERIFIED)
+        self.assertEqual(installation_result.build(fixture_plan(), document, observed, checks, verified=VERIFIED),
                          fixture_result())
+
+    def test_the_verification_compares_the_claim(self):
+        """With the stick's report, the verification has one more check: passed when it agrees, failed with both values
+        when it does not; the result then fails."""
+        document, observed, key = fixture_input(), INSTALLED["observed"], INSTALLED["pinned_host_key"]
+        claimed = installation_result.read_report_file(FIXTURES / "first-boot-report.json")
+        checks = installation_result.verification(document, observed, key, claimed)
+        self.assertTrue(checks["stick.report_agrees"]["ok"])
+        made = installation_result.build(fixture_plan(), document, observed, checks, verified=VERIFIED)
+        self.assertEqual(made["status"], "passed")
+        forged = {**claimed, "hostname": "syn-pve-02.example.test\n"}
+        checks = installation_result.verification(document, observed, key, forged)
+        self.assertFalse(checks["stick.report_agrees"]["ok"])
+        self.assertIn("hostname: stick 'syn-pve-02.example.test', SSH 'syn-pve-01.example.test'",
+                      checks["stick.report_agrees"]["detail"])
+        made = installation_result.build(fixture_plan(), document, observed, checks, verified=VERIFIED)
+        self.assertEqual(made["status"], "failed")
+        self.assertEqual(made["installed"]["hostname"], "syn-pve-01.example.test", "the facts are SSH's")
+        self.assertNotIn("stick.report_agrees", installation_result.verification(document, observed, key))
+
+    def test_the_stick_report_is_read_bounded(self):
+        base = Path(tempfile.mkdtemp(prefix="doku-first-boot-report-"))
+        self.addCleanup(shutil.rmtree, base)
+        good = json.loads((FIXTURES / "first-boot-report.json").read_text())
+        large = base / "large.json"
+        large.write_text(json.dumps({**good, "pveversion": "x" * (installation_result.REPORT_FILE_MAX + 1)}))
+        with self.assertRaisesRegex(Refused, "larger than"):
+            installation_result.read_report_file(large)
+        long_entry = base / "long.json"
+        long_entry.write_text(json.dumps({**good, "pveversion": "x" * 65537}))
+        with self.assertRaisesRegex(Refused, r"\$.pveversion: longer than 65536 characters"):
+            installation_result.read_report_file(long_entry)
+        (base / "link.json").symlink_to(FIXTURES / "first-boot-report.json")
+        with self.assertRaisesRegex(Refused, "not readable"):
+            installation_result.read_report_file(base / "link.json")
+        (base / "dir.json").mkdir()
+        with self.assertRaisesRegex(Refused, "not a regular file"):
+            installation_result.read_report_file(base / "dir.json")
+        (base / "bad.json").write_bytes(b"\xff{")
+        with self.assertRaisesRegex(Refused, "not JSON"):
+            installation_result.read_report_file(base / "bad.json")
+        at_limit = base / "at-limit.json"
+        at_limit.write_text(json.dumps({**good, "pveversion": "x" * 65536}))
+        self.assertEqual(installation_result.read_report_file(at_limit)["pveversion"], "x" * 65536)
 
     def test_a_claim_compared_never_trusted(self):
         claimed = installation_result.read_report(json.loads((FIXTURES / "first-boot-report.json").read_text()))
@@ -450,8 +504,9 @@ class FirstBootReport(unittest.TestCase):
         self.assertTrue(installation_result.claim_check(claimed, observed, key)["ok"])
         other = {**claimed, "hostname": "syn-pve-02.example.test\n"}
         found = installation_result.claim_check(other, observed, key)
-        self.assertEqual((found["ok"], found["detail"]), (False, "the stick's report differs in hostname; it lists the "
-                                                                  "pinned key"))
+        self.assertEqual((found["ok"], found["detail"]),
+                         (False, "the stick's report differs: hostname: stick 'syn-pve-02.example.test', SSH "
+                                 "'syn-pve-01.example.test'; it lists the pinned key"))
         line = "256 SHA256:" + "B" * 43 + " root@syn-pve-01 (ED25519)\n"
         forged = {**claimed, "host-keys": line}
         found = installation_result.claim_check(forged, {**observed, "host_keys": line}, key)

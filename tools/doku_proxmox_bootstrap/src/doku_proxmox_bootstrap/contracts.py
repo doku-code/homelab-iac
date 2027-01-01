@@ -24,7 +24,7 @@ CONTRACTS = {
 
 
 KNOWN = {"$schema", "$id", "title", "description", "type", "additionalProperties", "required", "properties", "const",
-         "enum", "pattern", "minimum", "minItems", "items", "minProperties"}
+         "enum", "pattern", "minimum", "minItems", "items", "minProperties", "maxLength"}
 TYPES = {"object": dict, "array": list, "string": str, "boolean": bool, "null": type(None)}
 # Where a value is never repeated in a refusal: a private key or a password pasted by mistake must not reach a log.
 UNSHOWN = ("$.ssh_public_keys", "$.secrets")
@@ -65,6 +65,8 @@ def structure(value, node, path="$"):
         return [f"{path}: must be one of {node['enum']}, not {shown}"]
     if "type" in node and not _type_ok(value, node["type"]):
         return [f"{path}: must be of type {node['type']}"]
+    if isinstance(value, str) and "maxLength" in node and len(value) > node["maxLength"]:
+        return [f"{path}: longer than {node['maxLength']} characters"]
     if isinstance(value, str) and "pattern" in node and not re.search(ecma(node["pattern"]), value):
         errors.append(f"{path}: {shown} does not match {node['pattern']}")
     if isinstance(value, (int, float)) and not isinstance(value, bool) and "minimum" in node and value < node["minimum"]:
