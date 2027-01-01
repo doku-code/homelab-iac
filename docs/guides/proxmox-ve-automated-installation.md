@@ -448,7 +448,11 @@ the first, and the "ambiguous" case: a mirror whose second target's `ID_SERIAL_S
 refused at the input stage; when the VM's observation shows no such collision, the report says "not provable on this
 VM" with what was seen). From the VM's Debian system the run installs lvm2 and, where a pool is made or listed, ZFS
 built by DKMS from contrib of the VM's own release (its time in the report), so that Debian's own boots activate no
-volume group and import no pool; it makes the foreign metadata, observes, and lists every disk's partition table,
+volume group and import no pool. ZFS is built for every kernel image in `/boot`, not only the one that runs: the first
+refusals run lost it at the first restart, where cloud-init's package upgrade had installed a newer kernel that booted
+then (#1236, comment 5409); apt's daily timers are masked so that no kernel arrives during the run, each boot of the
+Debian system must then load the module or the run stops there, naming the kernel, and the report and every listing
+record the kernel that runs and DKMS's state. It makes the foreign metadata, observes, and lists every disk's partition table,
 signatures (`blkid -p`), importable pools (listed, never imported) and volume groups (read-only) before and after each
 case. A refused case shows both that the refusing stage ran and that the protected disks are unchanged: every disk's
 SHA-256 with the VM stopped before and after the refusal, every disk's listing and the kept pool or volume group

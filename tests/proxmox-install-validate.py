@@ -2428,6 +2428,7 @@ class ProtectWorld(World):
         self.stripe, self.hidden, self.refusal_writes, self.order_ignored = False, set(), False, False
         self.refusal_touches, self.refusal_renames = set(), False  # what changes on the disks while a stage refuses
         self.tools_fail, self.unstick_running = False, 0  # the tools' installation fails; unstick on a running VM
+        self.zfs_ready_calls, self.zfs_unloadable = 0, 0  # ZFS_READY calls; from which call ZFS cannot be loaded
         self.nvme_status_fails = False  # free-nvme refused while the VM exists (its status not read)
         self.leftovers_interrupt = False
 
@@ -2605,6 +2606,8 @@ class ProtectWorld(World):
                 groups[vg] = groups.get(vg, 0) + 1
         lines.append("DOKU-LISTING vgs")
         lines += [f"  {vg} {n} 3" for vg, n in groups.items()]
+        lines += ["DOKU-LISTING kernel", "6.12.0-syn-cloud-amd64", "DOKU-LISTING dkms", "zfs/2.3.2, 6.12.0-syn-cloud-amd64, "
+                  "x86_64: installed"]
         lines.append("DOKU-LISTING end")
         return "\n".join(lines) + "\n"
 
@@ -2614,7 +2617,13 @@ class ProtectWorld(World):
         if script == validation.PROTECT_TOOLS:
             if self.tools_fail:
                 return 100, "", "E: Unable to locate package zfs-dkms"
-            return 0, "seconds_base 40\n" + ("zfs 2.3.2-1\nseconds_zfs 310\n" if args == ("yes",) else "") + "tools ready\n", ""
+            zfs = "kernel 6.12.0-syn-cloud-amd64 zfs 2.3.2-1\nzfs 2.3.2-1\nseconds_zfs 310\n"
+            return 0, "seconds_base 40\n" + (zfs if args == ("yes",) else "") + "tools ready\n", ""
+        if script == validation.ZFS_READY:
+            self.zfs_ready_calls += 1
+            if self.zfs_unloadable and self.zfs_ready_calls >= self.zfs_unloadable:
+                return 1, "kernel 6.12.1-syn-cloud-amd64\nmodprobe: FATAL: Module zfs not found\ndkms status:\n", ""
+            return 0, "kernel 6.12.0-syn-cloud-amd64\nzfs 2.3.2-1\nzfs ready\n", ""
         if script == validation.FOREIGN:
             kind, slot = args
             assert self.disks[slot] == "blank" and (slot.startswith("scsi") or self.images), (slot, self.disks[slot])
@@ -2783,6 +2792,58 @@ def test_protection_package_parts():
         assert done.returncode == 2 and "refused" in done.stderr, (argv, done.returncode, done.stderr)
 
 
+def test_zfs_for_every_kernel():
+    """Comment 5409: ZFS built for every kernel image in the boot directory, the one that boots after the next restart
+    as well as the one that runs; a kernel whose module is still missing after DKMS's build refuses, as do no image, a
+    running kernel without one and an image name that is no version. Stand-in commands, a synthetic boot directory."""
+    bash = shutil.which("bash")
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        stubs, boot = tmp / "bin", tmp / "boot"
+        stubs.mkdir()
+        stubs_text = {
+            "uname": 'echo "$RUNNING"',
+            "apt-get": 'echo "apt-get $*" >> "$LOG"',
+            "modinfo": '[ "$1" = -k ] && grep -qx "$2" "$BUILT" || exit 1; [ "$3" = -F ] && echo 2.3.9-0+deb13u1; exit 0',
+            "dkms": 'echo "dkms $*" >> "$LOG"; if [ "$1" = autoinstall ] && [ "$3" != "$UNBUILDABLE" ]; then '
+                    'echo "$3" >> "$BUILT"; fi; [ "$1" = status ] && echo "zfs/2.3.9: added"; exit 0',
+        }
+        for name, body in stubs_text.items():
+            (stubs / name).write_text(f"#!{bash}\n{body}\n")
+            (stubs / name).chmod(0o755)
+
+        def run(images, running="6.12.0-syn-cloud-amd64", built=(), unbuildable="none"):
+            shutil.rmtree(boot, ignore_errors=True)
+            boot.mkdir()
+            for image in images:
+                (boot / f"vmlinuz-{image}").write_text("")
+            (tmp / "built").write_text("".join(f"{k}\n" for k in built))
+            (tmp / "log").write_text("")
+            done = subprocess.run([bash, "-c", "set -euo pipefail\n" + validation.ZFS_KERNELS + 'zfs_kernels "$1"',
+                                   "doku", str(boot)], capture_output=True, text=True, timeout=30,
+                                  env={"PATH": f"{stubs}:/usr/bin:/bin", "RUNNING": running, "LOG": str(tmp / "log"),
+                                       "BUILT": str(tmp / "built"), "UNBUILDABLE": unbuildable})
+            return done, (tmp / "log").read_text().splitlines()
+
+        old, new = "6.12.0-syn-cloud-amd64", "6.12.1-syn-cloud-amd64"
+        # The running kernel built by zfs-dkms's installation, the newer one only by the explicit build: both named.
+        done, log = run([old, new], built=[old])
+        assert done.returncode == 0, done.stderr
+        assert done.stdout.splitlines() == [f"kernel {old} zfs 2.3.9-0+deb13u1", f"kernel {new} zfs 2.3.9-0+deb13u1"]
+        assert log[0] == f"apt-get install -y -q --no-install-recommends linux-headers-{old} linux-headers-{new}", log
+        assert log[1] == "apt-get install -y -q --no-install-recommends dkms zfs-dkms zfsutils-linux", log
+        assert log[2:] == [f"dkms autoinstall -k {new}"], "built only where the module was missing"
+        # A kernel whose module DKMS does not build: refused, with DKMS's state.
+        done, log = run([old, new], built=[old], unbuildable=new)
+        assert done.returncode == 1 and f"no ZFS module for the kernel {new}" in done.stderr, done.stderr
+        assert "zfs/2.3.9: added" in done.stderr and done.stdout == f"kernel {old} zfs 2.3.9-0+deb13u1\n", done.stdout
+        # No image, the running kernel without one, a name that is no version: refused before anything is installed.
+        for images, words in (([], "no kernel image in"), ([new], f"the running kernel {old} has no image"),
+                              ([old, "x; rm"], "refused: kernel image")):
+            done, log = run(images)
+            assert done.returncode == 2 and words in done.stderr and log == [], (images, done.stderr, log)
+
+
 def test_blank_probe():
     """Review of comment 5378, finding 8: blank only when blkid -p exits 2 with nothing printed and the disk has no
     partition; an ambivalent probe, a read or usage error, any output, or a partition is not blank."""
@@ -2828,15 +2889,46 @@ def test_the_storage_protection_runs():
         assert [c[1] for c in w.guest_calls if c[0] in (validation.FOREIGN, pv.live_route.OLD_DISK, validation.WIPE)] == [
             ("rpool", "scsi3"), ("scsi3",), ("dokuforeign", "scsi3"), ("scsi3",),
             (f"/dev/disk/by-id/scsi-{pv.serial_of('scsi3')}", 4 * 1024 ** 3)]
-        assert result["tools"] == {"zfs": True, "seconds_base": 40, "seconds_zfs": 310, "zfs_version": "2.3.2-1"}
+        assert result["tools"] == {"zfs": True, "seconds_base": 40, "seconds_zfs": 310, "zfs_version": "2.3.2-1",
+                                   "zfs_kernels": {"6.12.0-syn-cloud-amd64": "2.3.2-1"}}
+        # ZFS loaded after each boot once built (comment 5409): the three boots after the refusals, each recorded.
+        assert w.zfs_ready_calls == 3 and [b["zfs"] for b in result["boots"]] == [True] * 3, result.get("boots")
+        assert result["boots"][0] == {"what": "the Debian system after the refusal", "kernel": "6.12.0-syn-cloud-amd64",
+                                      "zfs": True}
+        listing = validation.listing_of((Path(result["artifacts"]) / "listing-rpool-after.txt").read_text())
+        assert listing["kernel"] == "6.12.0-syn-cloud-amd64" and "zfs/2.3.2" in listing["dkms"], listing
         out = Path(result["artifacts"])
         assert "an excluded disk holds zfs_member" in (out / "refusal-rpool.txt").read_text()
         assert "an excluded disk holds lvm2_member" in (out / "refusal-pve-beside-ext4.txt").read_text()
         report = (out / "report.md").read_text()
         assert f"| rpool | validation-mirror-zfs | scsi1, scsi2 | scsi3 rpool | {refused} |" in report, report
-        assert "ZFS 2.3.2-1 built by DKMS in 310 s" in report
+        assert "ZFS 2.3.2-1 built by DKMS in 310 s for the kernels 6.12.0-syn-cloud-amd64" in report, report
+        assert report.count("- the Debian system after the refusal: kernel 6.12.0-syn-cloud-amd64, ZFS loaded") == 3
         kept = {p.name for p in out.rglob("*") if p.is_file()}
         assert {f"listing-{c}-{when}.txt" for c in ("rpool", "other-pool", "pve-beside-ext4") for when in ("before", "after")} <= kept
+
+    # ZFS that cannot be loaded after a restart (comment 5409: a newer kernel booted): the run is refused at that
+    # boot, naming the kernel, before the listing after or any later case; the teardown still runs.
+    with install_world(ProtectWorld) as w:
+        w.zfs_unloadable = 1
+        code, result = protection(w, "refusals")
+        assert code == dv.EXIT_ERROR, (code, result.get("error"))
+        assert result["error"].startswith("ZFS cannot be loaded in the Debian system after the refusal (kernel "
+                                          "6.12.1-syn-cloud-amd64, exit 1): ") and "no case runs on it" in result["error"]
+        assert "Module zfs not found" in result["error"], result["error"]
+        assert result["boots"] == [{"what": "the Debian system after the refusal", "kernel": "6.12.1-syn-cloud-amd64",
+                                    "zfs": False}]
+        assert not (Path(result["artifacts"]) / "listing-rpool-after.txt").exists(), "no listing read without ZFS"
+        assert [c[1] for c in w.guest_calls if c[0] == validation.FOREIGN] == [("rpool", "scsi3")], "no later case"
+        assert result["teardown"]["status"] == "ok", result["teardown"]
+    # The tools that name no kernel with a module are refused before any case.
+    with install_world(ProtectWorld) as w:
+        original = w.root
+        w.root = lambda ip, script, *a, **k: ((0, "seconds_base 40\nzfs 2.3.2-1\nseconds_zfs 310\ntools ready\n", "")
+                                               if script == validation.PROTECT_TOOLS else original(ip, script, *a, **k))
+        code, result = protection(w, "refusals")
+        assert code == dv.EXIT_ERROR and result["error"] == "the tools named no kernel with a ZFS module", result.get("error")
+        assert not [c for c in w.guest_calls if c[0] == validation.FOREIGN]
 
     # A refusal during which a disk changed: the kept disk's digest, or the kept pool's name, shows it.
     for touched, renames, failing in (({"scsi3"}, False, ["rpool.scsi3.unchanged"]), ({"scsi0"}, False, ["rpool.scsi0.unchanged"]),
@@ -3106,7 +3198,7 @@ def main():
                  test_install_network_matches_the_root, test_install_entry_point, test_install_host_scripts, test_host_transport,
                  test_real_stage_and_installed, test_workstation_space, test_the_single_stick_run, test_single_stick_failures,
                  test_stick_host_scripts, test_nvme_host_scripts, test_protection_package_parts,
-                 test_blank_probe, test_the_storage_protection_runs, test_storage_protection_entry_and_target,
+                 test_blank_probe, test_zfs_for_every_kernel, test_the_storage_protection_runs, test_storage_protection_entry_and_target,
                  test_secret_lines, test_stage_detail, test_single_stick_entry_and_target,
                  test_ppm_to_png):
         test()
