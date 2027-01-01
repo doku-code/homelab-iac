@@ -101,8 +101,13 @@ class FakeHost:
         self.mounted.append((device, where.name, fstype))
 
     def collect(self):
+        """A fresh reading, as the collector gives one: the same machine, a new session id each time (#1236 review
+        5565, M4: a digest then names one reading only)."""
         self.collections += 1
-        return copy.deepcopy(self.seen)
+        seen = copy.deepcopy(self.seen)
+        if isinstance(seen.get("session"), dict):
+            seen["session"]["id"] = f"{seen['session'].get('id')}-{self.collections}"
+        return seen
 
     def sync(self):
         self.events.append("sync")
@@ -119,6 +124,78 @@ class FakeHost:
     def pause(self, prompt):
         self.events.append("pause")
         self.paused = prompt
+
+    answers = ()  # what the operator types when asked (the host name of a bundle), in order
+
+    def ask(self, prompt):
+        self.events.append("ask")
+        self.asked = prompt
+        answers = list(self.answers)
+        self.answers = tuple(answers[1:])
+        return answers[0] if answers else ""
+
+
+class TerminalPrompts(unittest.TestCase):
+    """Host.pause and Host.ask on a real terminal (a pty; the third single-media run): a key sent the moment the prompt
+    shows is the answer, even when setting the terminal's mode is slow; a key typed before the prompt is not."""
+
+    SLOW_MODE = 0.5  # setcbreak made slow, so a key sent right after the prompt arrives before it returns if it came last
+
+    def prompt(self, method, before=b"", answer=b"\r", wait=5.0):
+        """The child calls Host().<method>("PROMPT") on the pty, then prints DONE; `before` is sent at once, `answer`
+        the moment PROMPT shows. Whether DONE came within `wait` seconds of the answer."""
+        import pty
+        import select
+        import time
+        import tty
+        pid, fd = pty.fork()
+        if pid == 0:  # the child: nothing of unittest's, only the call and its end
+            try:
+                real = tty.setcbreak
+
+                def slow(*args, **kwargs):
+                    time.sleep(self.SLOW_MODE)
+                    return real(*args, **kwargs)
+                tty.setcbreak = slow
+                getattr(media.Host(), method)("PROMPT")
+                print("DONE", flush=True)
+            finally:
+                os._exit(0)
+        try:
+            os.write(fd, before)
+            seen, ends = b"", time.monotonic() + 10
+            while b"PROMPT" not in seen and time.monotonic() < ends:
+                if select.select([fd], [], [], 0.5)[0]:
+                    seen += os.read(fd, 1024)
+            self.assertIn(b"PROMPT", seen)
+            os.write(fd, answer)
+            seen, ends = b"", time.monotonic() + wait
+            while b"DONE" not in seen and time.monotonic() < ends:
+                if select.select([fd], [], [], 0.2)[0]:
+                    try:
+                        seen += os.read(fd, 1024)
+                    except OSError:
+                        break
+            return b"DONE" in seen
+        finally:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            os.waitpid(pid, 0)
+            os.close(fd)
+
+    def test_a_key_sent_the_moment_the_prompt_shows_is_taken(self):
+        self.assertTrue(self.prompt("pause"), "the answer to the prompt was flushed")
+
+    def test_a_key_typed_before_the_prompt_is_not_the_answer(self):
+        self.assertFalse(self.prompt("pause", before=b"x", answer=b"", wait=2 * self.SLOW_MODE + 1),
+                         "a key typed before the prompt answered it")
+
+    def test_a_line_typed_before_the_question_is_not_its_answer(self):
+        self.assertFalse(self.prompt("ask", before=b"lab-disp-01\r", answer=b"", wait=1.5),
+                         "a line typed before the question answered it")
+        self.assertTrue(self.prompt("ask", answer=b"lab-disp-01\r"))
 
 
 class Stick(unittest.TestCase):
@@ -241,7 +318,8 @@ class Universal(Stick):
         self.assertEqual(code, 0)
         self.assertEqual(self.host.events, ["sync", "poweroff"])
         self.assertIn(f"{media.MARK} bundles: none names this machine: review and report only", said)
-        (kept,) = list((self.data / "observations").iterdir())
+        files = sorted((self.data / "observations").iterdir())
+        (kept,) = [f for f in files if "-console" not in f.name]  # discovery's; the console's readings beside it
         self.assertEqual(json.loads(kept.read_text())["identity"], SEEN["identity"])
         self.assertEqual(stat.S_IMODE(kept.stat().st_mode), 0o600)
         (line,) = [s for s in said if s.startswith(f"{media.MARK} stick {STICK}:")]
@@ -307,7 +385,8 @@ class Flow(Stick):
         _, said = self.boot_once(["q"], at=LATER)
         self.assertIn(f"{media.MARK} boot-step armed: plan {confirmed['digest']}; the machine restarts into the installer, "
                       "once", said)
-        self.assertEqual(self.host.events, ["sync", "reboot"])
+        # the crypt's removal synced before the flag is written, then everything before the restart (review 5559)
+        self.assertEqual(self.host.events, ["sync", "sync", "reboot"])
         self.assertEqual(stick.flag_of(self.env.read_bytes()), "install")
         written = (self.answer / "answer.toml").read_text()
         self.assertIn(SATA, written)
@@ -332,7 +411,8 @@ class Flow(Stick):
         self.assertFalse([s for s in said if "flag" in s], said)
         self.assertEqual(self.env.read_bytes(), grub_cleared(), "GRUB's cleared block is left as it is")
         self.assertFalse((self.answer / "answer.toml").exists())
-        self.assertIn(f"{media.MARK} bundle syn-pve-01: offered (no credential left: review only)", said)
+        self.assertTrue(any(line.startswith(f"{media.MARK} bundles: this machine was installed from this stick already "
+                                            "(used/") for line in said), said)
         self.assertFalse(self.handoff().exists(), "no credential: nothing can be confirmed again")
         self.assertEqual(self.host.events, ["sync", "poweroff"])
 

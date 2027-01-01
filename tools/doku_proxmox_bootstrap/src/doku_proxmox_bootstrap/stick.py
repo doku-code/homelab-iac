@@ -439,14 +439,52 @@ def media_tree(directory):
     return doku, hashlib.sha256(sums.encode()).hexdigest(), sum(p.stat().st_size for p in doku.rglob("*") if p.is_file())
 
 
-def check_bundle(directory, settings, now):
+ONSITE_FILES = ("envelope.json", "settings.json")
+
+
+def bundle_files(directory):
+    """The JSON files of a bundle: an on-site selection's has no input (#1236 comment 5546)."""
+    return ONSITE_FILES if not (Path(directory) / "input.json").exists() else BUNDLE_FILES
+
+
+def check_onsite_bundle(directory, settings, now, first_boot):
+    from . import answer, envelope
+    name = directory.name
+    present = sorted(p.name for p in directory.iterdir())
+    if present != sorted((*ONSITE_FILES, CRYPT_FILE)) or any((directory / f).is_symlink() for f in present):
+        raise Refused(f"bundle {name}: holds {present}, not exactly {sorted((*ONSITE_FILES, CRYPT_FILE))}")
+    try:
+        made, site = (json.loads((directory / f).read_text()) for f in ONSITE_FILES)
+    except ValueError:
+        raise Refused(f"bundle {name}: a file is not JSON") from None
+    if site != json.loads(json.dumps(settings)):
+        raise Refused(f"bundle {name}: made with other settings than this stick's")
+    if first_boot is None:
+        raise Refused(f"bundle {name}: an on-site bundle is checked against the first-boot script")
+    try:
+        envelope.read_onsite(made, settings, first_boot, now)
+        if made["intent"]["host"]["hostname"] != name:
+            raise Refused(f"its authorization is for host {made['intent']['host']['hostname']}")
+    except Refused as refused:
+        raise Refused(f"bundle {name}: {refused}") from None
+    crypt = (directory / CRYPT_FILE).read_text().strip()
+    if not answer.HASH.fullmatch(crypt) or not crypt.startswith(f"$6${answer.onsite_salt(made['intent'])}$"):
+        raise Refused(f"bundle {name}: {CRYPT_FILE} is not this host's root-password crypt")
+    return name, made["expires"]
+
+
+def check_bundle(directory, settings, now, first_boot=None):
     """A bundle directory (the bundle stage's): its name the input's host, exactly its files, the input checked, the
-    envelope for that input and inside its window now, the crypt this host's, the settings this stick's."""
+    envelope for that input and inside its window now, the crypt this host's, the settings this stick's. An on-site
+    selection's (the onsite-bundle stage's, no input): its authorization unaltered, inside its window, made with these
+    settings and this first-boot script, the crypt of its intent's salt."""
     from . import answer, deployment_input, envelope
     directory = Path(directory)
     name = directory.name
     if not BUNDLE_NAME.fullmatch(name) or directory.is_symlink() or not directory.is_dir():
         raise Refused(f"bundle {name!r}: not a bundle directory")
+    if bundle_files(directory) == ONSITE_FILES:
+        return check_onsite_bundle(directory, settings, now, first_boot)
     present = sorted(p.name for p in directory.iterdir())
     if present != sorted((*BUNDLE_FILES, CRYPT_FILE)) or any((directory / f).is_symlink() for f in present):
         raise Refused(f"bundle {name}: holds {present}, not exactly {sorted((*BUNDLE_FILES, CRYPT_FILE))}")
@@ -469,7 +507,7 @@ def check_bundle(directory, settings, now):
     return name, made["expires"]
 
 
-def data_tree(directory, settings, bundles, now, handoff=None):
+def data_tree(directory, settings, bundles, now, handoff=None, first_boot=None):
     """PROVDATA's content: the stick's marker, its settings as JSON (no secret), and each bundle, private. handoff: a
     handoff directory (model.FileHandoff's files) put at session/handoff, the single-media run's controls only."""
     data = directory / "datafs"
@@ -482,12 +520,12 @@ def data_tree(directory, settings, bundles, now, handoff=None):
     if bundles:
         (data / "bundle").mkdir(mode=0o700)
     for source in bundles:
-        name, expires = check_bundle(source, settings, now)
+        name, expires = check_bundle(source, settings, now, first_boot)
         if name in names:
             raise Refused(f"bundle {name}: given twice")
         target = data / "bundle" / name
         target.mkdir(mode=0o700)
-        for file in (*BUNDLE_FILES, CRYPT_FILE):
+        for file in (*bundle_files(source), CRYPT_FILE):
             write_private(target / file, (Path(source) / file).read_bytes())
         names.append(name)
     if handoff is not None:
@@ -537,7 +575,7 @@ def assemble(settings, release_dir, live_iso, answer_text, workdir, name, engine
         media_bytes = 0
         if media is not None:
             doku, launcher, media_bytes = media_tree(box)
-            data, names = data_tree(box, settings, media, now, handoff)
+            data, names = data_tree(box, settings, media, now, handoff, first_boot)
             extra = [(doku.resolve(), f"{MEDIA_SOURCE}/{MEDIA_DIR}", "ro"), (data.resolve(), f"{MEDIA_SOURCE}/datafs", "ro")]
         parts, total = layout(release_bytes, live_iso.stat().st_size + media_bytes)
         (box / "menu").mkdir()

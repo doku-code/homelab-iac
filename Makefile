@@ -2843,7 +2843,7 @@ pbs-config-backup:
 	proxmox-install-validate-storage-protection proxmox-install-validate-single-media \
 	proxmox-install-check proxmox-install-observe \
 	proxmox-install-check-observation proxmox-install-check-input proxmox-install-plan proxmox-install-iso \
-	proxmox-install-envelope
+	proxmox-install-envelope proxmox-install-onsite-stick
 
 # Proxmox VE automated installation (#1107; docs/guides/proxmox-ve-automated-installation.md). Offline: the package
 # tools/doku_proxmox_bootstrap and the site's settings, wrapper and targets; the provisioning chain (#1152,
@@ -2852,6 +2852,7 @@ proxmox-install-check:
 	$(VENV)/bin/python tests/proxmox-install.py
 	$(VENV)/bin/python tests/proxmox-install-validate.py
 	$(VENV)/bin/python tests/provisioning-chain.py
+	$(VENV)/bin/python tests/proxmox-install-onsite.py
 
 # The hardware observation of a running system (the package's collector over root SSH: reads only; the login leaves the
 # host's own journal and login records) into .local/proxmox-install/<device>/observation.json, with its summary (disks,
@@ -2899,6 +2900,20 @@ proxmox-install-envelope:
 	@test -n "$(PROXMOX_PLAN_DIGEST)" || { echo "Set PROXMOX_PLAN_DIGEST=<the plan digest the operator authorized>" >&2; exit 1; }
 	@test -n "$(PROXMOX_DECISION)" || { echo "Set PROXMOX_DECISION=<where the operator's decision is recorded>" >&2; exit 1; }
 	$(VENV)/bin/python scripts/proxmox-install.py envelope "$(PROXMOX_DEVICE)" --authorized-digest "$(PROXMOX_PLAN_DIGEST)" --decision "$(PROXMOX_DECISION)" --valid-hours "$(or $(PROXMOX_VALID_HOURS),24)" $(foreach c,$(PROXMOX_CANDIDATES),--candidate "$(c)") $(foreach m,$(PROXMOX_CARDS),--card "$(m)") $(if $(PROXMOX_ENVELOPE_DIGEST),--authorized-envelope-digest "$(PROXMOX_ENVELOPE_DIGEST)")
+
+# The on-site stick for named hosts (#1236, on-site selection; scripts/proxmox-install-onsite.py): each host's intent
+# from the repository and NetBox (read-only token), no hardware identity; the first run prints each host's on-site
+# authorization (MAY BE ERASED: the one disk chosen on its console) and its digest and writes nothing usable; once the
+# operator has authorized every digest, PROXMOX_ONSITE_DIGESTS='<device>=<digest> ...' makes the bundles (each crypt
+# under the secret store's runner for /hosts/<device>) and one stick image in .local/proxmox-install/onsite/ (0600).
+# PROXMOX_VALID_HOURS: 1 to 72, default 24. PROXMOX_COUNTRY, PROXMOX_TIMEZONE, PROXMOX_KEYBOARD: the installer's. One
+# stick per set of machines; it erases nothing until the host name is typed on the machine's console.
+#   make proxmox-install-onsite-stick PROXMOX_DEVICES="pve-k3s-01 pve-k3s-02 pve-k3s-03" PROXMOX_DECISION='<work package and comment>' PROXMOX_COUNTRY=.. PROXMOX_TIMEZONE=.. PROXMOX_KEYBOARD=.. [PROXMOX_ONSITE_DIGESTS='pve-k3s-01=<d> pve-k3s-02=<d> pve-k3s-03=<d>']
+proxmox-install-onsite-stick:
+	@test -n "$(PROXMOX_DEVICES)" || { echo "Set PROXMOX_DEVICES to the NetBox device names, separated by spaces" >&2; exit 1; }
+	@test -n "$(PROXMOX_DECISION)" || { echo "Set PROXMOX_DECISION=<where the operator's decision is recorded>" >&2; exit 1; }
+	@test -n "$(PROXMOX_COUNTRY)" && test -n "$(PROXMOX_TIMEZONE)" && test -n "$(PROXMOX_KEYBOARD)" || { echo "Set PROXMOX_COUNTRY, PROXMOX_TIMEZONE and PROXMOX_KEYBOARD (the installer's)" >&2; exit 1; }
+	$(DOKU_SECRETS) run /netbox -- $(VENV)/bin/python scripts/proxmox-install-onsite.py $(PROXMOX_DEVICES) --decision "$(PROXMOX_DECISION)" --valid-hours "$(or $(PROXMOX_VALID_HOURS),24)" --country "$(PROXMOX_COUNTRY)" --timezone "$(PROXMOX_TIMEZONE)" --keyboard "$(PROXMOX_KEYBOARD)" $(foreach d,$(PROXMOX_ONSITE_DIGESTS),--authorized "$(d)")$(if $(filter yes,$(PROXMOX_ISO_DOWNLOAD)), --download)
 
 # #1107 step 3, the live-stick discovery route on a disposable VM (comment 4769; scripts/proxmox-install-validate.py):
 # a live-discovery slot of pve-lab boots the pinned Debian live image with a disk prepared as an old Proxmox VE disk

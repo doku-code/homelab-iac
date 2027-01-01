@@ -489,7 +489,9 @@ machine into the boot step, which reads everything again and either arms the ins
 - From `h` on, while the handoff is in force, every screen shows a line saying that `q` restarts into the installation
   and `x` cancels the handoff; `x` works on every screen. Any other end of the console (an error, a termination, the
   terminal gone) clears the handoff and says so; Ctrl-C is ignored while the flow runs. A refusal's reasons stay on the
-  screen until a key is pressed, and beside the refused handoff (`PROVDATA/refused/<time>-<digest>/refusal.txt`).
+  screen until a key is pressed, and beside the refused handoff (`PROVDATA/refused/<time>-<digest>/refusal.txt`). Only a
+  key pressed once its prompt shows counts: keys typed before it are dropped, as is a line typed before the question
+  that picks one of several bundles.
 - No network is configured. Each wired card that is down is set up for a moment to read its link (#1236, comment
   5510): IPv6 disabled on it first (no link-local address, so no router or neighbour solicitation and no duplicate
   address detection), no address, no DHCP; every such card set up first, then one wait of at most 20 s for all of them (a slow port is not read as without a link); its carrier and speed read; the card set down again. Whether a card is up is read from IFF_UP in its flags, not its operstate. A card already up, or
@@ -518,15 +520,17 @@ point 4 as the refused exchange, a target kept out and the undo. In order:
    (for `ext4` the second 32 GB disk one more candidate, authorized in its second step), the bundle, the machine's stick.
 3. Point 12: a stale plan and an expired envelope, each on a stick of its own built offline with a handoff already on it;
    the boot step itself must refuse each (its reasons in the report), nothing installed, the crypt removed, every disk
-   as it was.
+   as it was. After the key the run waits for the case's own line (the stale bundle offered without its credential,
+   the expired one refused with no crypt left), never for a line of the refusal, and only then types `q`.
 4. Points 1 to 7: the launcher's lines, screens 1 to 7, point 4, the host name, the handoff, `q`; the next boot's step
    arms; the installation powers off; only the targets written. The VM's card is counted on the host (its tap): the
    guest must have sent no frame over both live boots, or `media.network_silent` fails.
 5. Points 8 and 9: the first boot with the stick attached (its report onto the stick), the installed system read with it
    off (`READ_INSTALLED`, or `READ_INSTALLED_ZFS` for the mirror: the pool imported read-only under an alternate root),
    the key pinned, the checks over SSH, and what waits for Proxmox's first-boot units (evidence).
-6. Points 10 and 11: a live boot of the stick reads the report back, its SHA-256 the one the system's files give, offers
-   the bundle without a credential, installs nothing and writes no disk.
+6. Points 10 and 11: a live boot of the stick reads the report back, its SHA-256 the one the system's files give, names
+   the machine's `used/` handoff and offers no bundle (review only; its crypt already removed), installs nothing and
+   writes no disk.
 
 The stick's `args` are two fixed templates of their own with `removable=on` (ahead of the boot order for a live boot,
 without a boot index when attached), in the list every stop compares exactly. `report.md` gives each point with the
@@ -534,6 +538,67 @@ checks that show it; the screens are kept as text. Each live boot's console is w
 arrives (whole lines, through the same filter as the report), so it can be read while the run goes on and survives a
 failure; a control stops at the first awaited line that does not come, naming it and the console's last line, and never
 types a key blind (the second ext4 run, 2027-01-01).
+
+### On-site selection (#1236, the operator's reprioritization of 2027-01-01; built, offline tests only)
+
+For a machine the controller has not observed, in one visit: boot the stick, read the hardware summary, choose the
+disk and the network card, review the host name and the network values, read the final summary, type the host name,
+install. The controller makes the machine's bundle with no hardware identity (`... onsite-bundle --settings S --intent
+N --workdir W --decision REF [--valid-hours H]`): the intent of one named host (host name, domain, address and prefix,
+gateway, DNS, profile, public keys, the secret reference), in two steps, the authorization's digest authorized between
+them, valid 24 hours by default and at most 72 (several machines racked over more than one day). Its contract:
+[`doku.onsite-authorization/1`](provisioning-data-contracts.md).
+
+- One target disk exactly, a profile of one disk (ext4 on LVM for the P340; a second NVMe may be absent or an identical
+  model and stays untouched). Nothing is preselected: no disk is the target and no card the management card until the
+  operator chooses them.
+- The storage screen lists each disk's kernel name, model, size, serial and existing signatures. The stick, a
+  removable or a USB disk and two disks that no stable identity tells apart are never offered (`never`). The target's
+  signatures are acknowledged one at a time (`a`); until each is, the plan is refused. Every other disk is excluded and
+  never written: the answer file selects the target by its identity alone.
+- The card is chosen among the wired cards with a link (read as the flow reads links). The host name, addresses and
+  DNS are the intent's and shown for review only: a different value is a change for the controller (a new bundle),
+  not typed here.
+- A known machine is never offered an on-site bundle (review 5559, finding 1): when a bundle's input names this
+  machine, usable or not, only that bundle is offered (an unusable one: review only), without a question. A machine a
+  `used/` handoff names was installed from this stick already: no bundle at all, review only. For both, one value of
+  the identity (the serial or the UUID) is enough; a bundle whose input cannot be read may name the machine, so no
+  on-site bundle is offered either (review 5565). The console says which applies. With more than one on-site bundle and none naming the machine, the launcher asks for the host name of the
+  one to use; anything else, or no bundle, is review and report only.
+- The approval screen shows every signature kind of the target in full, the machine's serial and UUID, and, for an
+  LVM, ZFS or RAID member, `THIS DISK HOLDS AN EXISTING INSTALLATION`. On site such a disk is confirmed with the host
+  name, a space and the disk's short identity (the last six characters of its serial, shown in the prompt): the host
+  name is the new host's and would not show the mistake on the wrong machine (finding 2).
+- From the plan on nothing differs from a known machine: the typed confirmation bound to the plan's digest, the 15
+  minutes, the boot step's rechecks (the authorization's digest and window, the settings and first-boot script it
+  binds, every field of the intent), the one-time flag, the crypt removed after use or refusal. A refused handoff that
+  is unreadable or does not name this machine removes every on-site crypt (which one it came from is unknown). An
+  authorization expired by the stick's clock is reported and not offered; its crypt stays (a clock that runs ahead
+  must not cost the next machines theirs): it goes with the image at the workstation. The stick keeps each reading
+  the console uses (`observations/*-console.json`: the start reading and each re-read), so the input's observation
+  digest names a kept file.
+- The site's stick, for the three P340 first (pve-rack is installed from the official stick, and the wrapper refuses
+  it until its repurpose plan is applied): `make proxmox-install-onsite-stick PROXMOX_DEVICES="pve-k3s-01 pve-k3s-02
+  pve-k3s-03" PROXMOX_DECISION='<work package and comment>' PROXMOX_COUNTRY=.. PROXMOX_TIMEZONE=..
+  PROXMOX_KEYBOARD=..` (the keyboard the operator types on; the three are required, the repository declares none)
+  (`scripts/proxmox-install-onsite.py`) makes each host's intent from what the repository declares (the site's network
+  context, the device's primary port or the address whose `reserved_for` names it, the one deployment profile of its
+  type's hardware profile, the keys the workstation trusts, `retired_in` for a repurposed device) and the device's
+  NetBox record (read-only token: id, last change, status planned or staged, asset tag). It refuses a device the
+  inventory declares in use, one NetBox records as active or in a cluster, one without an asset tag in NetBox, a
+  management address another inventory entry or NetBox IP record holds, and one that answers (ping, SSH, the Proxmox
+  port; a ping that ends with an error refuses too). The first run prints each authorization and its digest; with
+  `PROXMOX_ONSITE_DIGESTS='<device>=<digest> ...'`, once the operator has authorized them, it removes an earlier image
+  of its own, checks the free space, builds the release first, makes each bundle (the crypt under the secret store's
+  runner for `/hosts/<device>`, key `PROXMOX_ROOT_PASSWORD`, the password reaching openssl on standard input only) and
+  one image, `.local/proxmox-install/onsite/onsite-stick.img` (0600), with its SHA-256, size and earliest expiry; the
+  bundles' directories are then removed, and the pending authorizations only once the image exists (a failure on the
+  way: the same digests work again). One stick per set of machines: a second stick from the same authorization within
+  its window needs its own confirmation at a machine, nothing more (the lead's decision, #1236 comment 5559).
+- To the Mac and onto the stick, with the manual guide's checks of the stick's device: `scp
+  ubuntu@<workstation>:repos/homelab-iac/.local/proxmox-install/onsite/onsite-stick.img .`, compare `shasum -a 256` with
+  the printed SHA-256, then `diskutil unmountDisk /dev/diskN` and `sudo dd if=onsite-stick.img of=/dev/rdiskN bs=4m`.
+- Open: a run on a disposable VM; the P340 itself (to validate on our hardware).
 
 ## The console on the machine (#1235, to be proven on a VM)
 

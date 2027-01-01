@@ -15,6 +15,12 @@ stays valid until its expiry. Installation is permitted only with an envelope in
 it, a plan, no blocking finding, the credentials ready, the stick identified, and the confirmation of this digest; the
 handoff then checks everything again against a fresh observation.
 
+On-site selection (#1236, comment 5546): with a doku.onsite-authorization/1 in place of an envelope there is no
+base input. The first derived input is the fresh observation under the authorization's intent with no target and no
+management card (envelope.derive): nothing is preselected. The operator chooses the one target (never the stick, a
+removable or a USB disk), acknowledges each of its signatures (a), and chooses a card with a link; every other field
+is the intent's, exactly (envelope.onsite_refusals). From the plan on, nothing differs from a known machine.
+
 No secret value is ever held for display: the credentials are a readiness (the root password's crypt, checked for its
 shape and this host's salt, never shown, nor its length or a prefix).
 """
@@ -206,12 +212,29 @@ def across_boots_differences(before, after):
     return [part for part in HARDWARE if stable(before, part) != stable(after, part)]
 
 
+def onsite(context):
+    """Whether the console chooses on site (a doku.onsite-authorization/1 in place of an envelope)."""
+    return envelope.is_onsite(context.envelope)
+
+
+def salt_for(context, document):
+    """The salt the crypt must carry: an on-site authorization's intent gives it, a known machine's input otherwise."""
+    return answer.onsite_salt(context.envelope["intent"]) if onsite(context) else answer.salt(document)
+
+
+def read_authorization(context, now):
+    """The envelope or the on-site authorization read again: its digest, its binding and its window; Refused if not."""
+    if onsite(context):
+        return envelope.read_onsite(context.envelope, context.settings, context.first_boot, now)
+    return envelope.read(context.envelope, context.base, now)
+
+
 def credentials_ready(context, document):
     """(ready, the line shown): the crypt's shape and this host's salt; never the value, its length or a prefix."""
     if not context.password_hash:
         return False, "root password: missing (not in the bundle)"
     if not answer.HASH.fullmatch(context.password_hash) or \
-            not context.password_hash.startswith(f"$6${answer.salt(document)}$"):
+            not context.password_hash.startswith(f"$6${salt_for(context, document)}$"):
         return False, "root password: not this host's (another host's salt or not a crypt)"
     return True, "root password: ready (reference only, never shown)"
 
@@ -253,16 +276,22 @@ def recompute(session, derived, now, message=""):
                 ok, line = False, str(refusal)
             if not ok:
                 findings.append(Finding(BLOCKING, line))
-            findings += [Finding(BLOCKING, r) for r in envelope.derived_refusals(context.envelope, context.base, derived)]
+            if onsite(context):
+                findings += [Finding(BLOCKING, r) for r in envelope.onsite_refusals(
+                    context.envelope, derived, context.settings["deployment_profiles"])]
+            else:
+                findings += [Finding(BLOCKING, r)
+                             for r in envelope.derived_refusals(context.envelope, context.base, derived)]
         findings += [Finding(BLOCKING, f"hardware: {r}") for r in agreement(derived, seen, context)]
         profiles = context.settings["deployment_profiles"]
         try:
             deployment_input.check(derived, profiles, context.settings["iso"]["release"])
             ready, _ = credentials_ready(context, derived)
-            if ready and context.envelope is not None:
+            if ready and context.envelope is not None and not onsite(context):
                 findings += [Finding(BLOCKING, r) for r in base_plan_refusals(context, now)]
             if ready:
-                text = answer.render(derived, profiles[derived["profile"]], context.password_hash)
+                text = answer.render(derived, profiles[derived["profile"]], context.password_hash,
+                                     salt_for(context, derived))
                 made = plan.build(derived, text, context.first_boot, context.settings, now)
             else:
                 findings.append(Finding(BLOCKING, "credentials not ready: nothing can be planned"))
@@ -286,12 +315,22 @@ def start(context, seen, now):
     message = ""
     if context.envelope is not None:
         try:
-            if context.base is None:
+            if onsite(context):
+                envelope.verify_onsite(context.envelope, context.settings, context.first_boot)
+            elif context.base is None:
                 raise Refused("there is no deployment input for it")
-            envelope.verify(context.envelope, context.base)
+            else:
+                envelope.verify(context.envelope, context.base)
         except Refused as refusal:
             context, message = dataclasses.replace(context, envelope=None), f"The envelope is not usable: {refusal}"
     base = copy.deepcopy(context.base) if context.base is not None else None
+    if onsite(context):  # no target and no card: the operator chooses both (nothing preselected)
+        try:
+            base = envelope.derive(context.envelope, seen)
+            message = ("On-site selection: choose the one disk to erase (4) and the management card (3); "
+                       "nothing is preselected.")
+        except Refused as refusal:
+            message = f"This machine cannot be installed by on-site selection: {refusal}"
     return recompute(Session(context=context, seen=seen), base, now, message)
 
 
@@ -318,6 +357,10 @@ def select_target(session, value, now):
         return refuse(session, "No envelope: the target disk is the controller's to choose.")
     disk = disk_by_value(derived, value)
     if disk is None:
+        shared = [d for d in derived["disks"] if value in d["udev"].values()]
+        if len(shared) > 1:
+            return refuse(session, f"{value}: {len(shared)} disks carry that identity: no stable identity tells them "
+                                   "apart, so neither can be a target.")
         return refuse(session, f"{value}: not a disk of the input.")
     if is_stick(context, session.seen, disk):
         return refuse(session, "That is the provisioning stick: never a target.")
@@ -326,12 +369,14 @@ def select_target(session, value, now):
         return refuse(session, f"Profile {derived['profile']} installs on {profile['disks']} disks: "
                                f"{envelope.MIRROR_FIXED[0].upper() + envelope.MIRROR_FIXED[1:]}. k keeps a target out, "
                                "u undoes it.")
-    candidate = envelope.candidate_of(context.envelope, disk)
-    if candidate is None:
+    candidate = None if onsite(context) else envelope.candidate_of(context.envelope, disk)
+    if candidate is None and not onsite(context):
         return refuse(session, f"{value}: not a candidate of the envelope. A different disk is a change for the "
                                "controller (r: request it).")
     if disk["role"] == "target":
         return refuse(session, f"{value}: already the target.")
+    if onsite(context):
+        return onsite_target(session, disk, value, now)
     before = deployment_input.pin(next(d for d in derived["disks"] if d["role"] == "target"))[1] \
         if any(d["role"] == "target" for d in derived["disks"]) else "none"
     old = session.plan["digest"][:8] if session.plan else "-"
@@ -341,13 +386,59 @@ def select_target(session, value, now):
                                                f"recomputed: digest {old} -> {new}. " + result.message)
 
 
+def target_value(document):
+    targets = [deployment_input.pin(d)[1] for d in document["disks"] if d["role"] == "target"]
+    return targets[0] if targets else "none"
+
+
+def onsite_target(session, disk, value, now):
+    """On site: `disk` the one target, approving nothing yet (each signature is acknowledged with a); every other disk
+    excluded. Never a removable disk, one whose removability is unknown, or a USB disk."""
+    if disk["removable"] is not False or disk["kind"] == "usb":
+        return refuse(session, f"{value}: a removable or USB disk, or one whose removability is unknown: never a target.")
+    before, old = target_value(session.derived), session.plan["digest"][:8] if session.plan else "-"
+    derived = copy.deepcopy(session.derived)
+    for d in derived["disks"]:
+        d["role"] = "target" if d["udev"] == disk["udev"] else "excluded"
+        d["approved_for_destruction"] = []
+    count = len(disk["signatures"])
+    note = (f"It holds {count} signature(s): a acknowledges each, one at a time, before it can be erased."
+            if count else "It holds no signature.")
+    result = changed(session, derived, now, "")
+    new = result.plan["digest"][:8] if result.plan else "-"
+    return dataclasses.replace(result, message=f"Target {before} -> {value}. {note} Plan {old} -> {new}. "
+                                               + result.message)
+
+
+def acknowledge(session, now):
+    """On site: the target's next signature not yet approved is acknowledged for destruction, one per call."""
+    derived, context = session.derived, session.context
+    if derived is None or not onsite(context):
+        return refuse(session, "Nothing to acknowledge: a disk's approvals are the envelope's.")
+    targets = [d for d in derived["disks"] if d["role"] == "target"]
+    if not targets:
+        return refuse(session, "No target: choose the disk to erase first (Space).")
+    (disk,) = targets[:1]
+    left = [s for s in disk["signatures"] if s["fingerprint"] not in disk["approved_for_destruction"]]
+    if not left:
+        return refuse(session, f"{deployment_input.pin(disk)[1]}: every signature is acknowledged.")
+    acknowledged = copy.deepcopy(derived)
+    for d in acknowledged["disks"]:
+        if d["udev"] == disk["udev"]:
+            d["approved_for_destruction"] = sorted(d["approved_for_destruction"] + [left[0]["fingerprint"]])
+    done = len(disk["signatures"]) - len(left) + 1
+    return changed(session, acknowledged, now,
+                   f"Acknowledged for destruction: {left[0]['kind']} {left[0]['fingerprint'][:16]}... on "
+                   f"{deployment_input.pin(disk)[1]} ({done} of {len(disk['signatures'])}).")
+
+
 def keep_out(session, value, now):
     """The candidate disk `value` is kept out of the installation (it stays untouched)."""
     derived, context = session.derived, session.context
     if derived is None or context.envelope is None:
         return refuse(session, "No envelope: which disks are kept is the controller's.")
     disk = disk_by_value(derived, value)
-    if disk is None or envelope.candidate_of(context.envelope, disk) is None:
+    if disk is None or (not onsite(context) and envelope.candidate_of(context.envelope, disk) is None):
         return refuse(session, f"{value}: not a candidate of the envelope: its role is the controller's.")
     if disk["role"] != "target":
         return refuse(session, f"{value}: already kept.")
@@ -364,7 +455,7 @@ def select_card(session, mac, now):
     if derived is None or context.envelope is None:
         return refuse(session, "No envelope: the management card is the controller's to choose.")
     mac = mac.lower()
-    if mac not in context.envelope["management_macs"]:
+    if not onsite(context) and mac not in context.envelope["management_macs"]:
         return refuse(session, f"{mac}: not a card the envelope allows (r: request it from the controller).")
     linked = [c for c in session.seen["network"] if c["mac_permanent"] == mac and c["link"]["carrier"] is True]
     if not linked:
@@ -407,7 +498,16 @@ def reobserve(session, seen, now):
     observation.check(seen)
     moved = hardware_differences(session.seen, seen)
     message = f"Hardware read again: the {', '.join(moved)} differ." if moved else "Hardware read again: unchanged."
-    result = recompute(dataclasses.replace(session, seen=seen), session.derived, now, message)
+    derived = session.derived
+    if onsite(session.context) and derived is not None:  # derived again from this reading, the choices kept
+        targets = [deployment_input.pin(d)[1] for d in derived["disks"] if d["role"] == "target"]
+        approved = [f for d in derived["disks"] for f in d["approved_for_destruction"]]
+        cards = [c["mac"] for c in derived["network"]["interfaces"] if c["management"]]
+        try:
+            derived = envelope.derive(session.context.envelope, seen, targets, approved, cards[0] if cards else None)
+        except Refused as refusal:
+            message += f" It gives no input for on-site selection: {refusal}"
+    result = recompute(dataclasses.replace(session, seen=seen), derived, now, message)
     return void(result, result.message) if moved and result.confirmed else result
 
 
@@ -428,15 +528,43 @@ def permitted(session, confirmation=True):
     return not reasons, reasons
 
 
+# Signature kinds that mean an installed system's storage: an LVM, ZFS or RAID member (#1236 review 5559, finding 2).
+INSTALLED_KINDS = frozenset({"lvm2_member", "zfs_member", *deployment_input.RAID_MEMBERS})
+SHORT_IDENTITY = 6  # the characters of a disk's serial typed with the host name
+
+
+def installation_kinds(disk):
+    """The kinds among the disk's signatures that mean an existing installation (LVM, ZFS or RAID)."""
+    return sorted({s["kind"] for s in disk["signatures"]} & INSTALLED_KINDS)
+
+
+def short_identity(disk):
+    """The last characters of the disk's serial (its stable identity's value when it reports none): what the operator
+    types with the host name when an on-site target holds an installation."""
+    value = disk["udev"].get("ID_SERIAL_SHORT") or deployment_input.pin(disk)[1]
+    return value[-SHORT_IDENTITY:]
+
+
+def confirmation_text(session):
+    """What confirms the plan: the host name; on site, when the target holds an existing installation, a space and
+    that disk's short identity as well (#1236 review 5559, finding 2: the host name is the new host's and does not show
+    the mistake on the wrong machine)."""
+    document = session.derived
+    extra = [short_identity(d) for d in document["disks"] if d["role"] == "target" and installation_kinds(d)] \
+        if onsite(session.context) else []
+    return " ".join([document["host"]["hostname"], *extra])
+
+
 def confirm(session, typed, now=None):
-    """The typed host name confirms this plan's digest, and nothing else; any other text confirms nothing. now: the
-    confirmation's time, which the handoff carries (#1236 review 1, finding 4)."""
+    """The typed text (confirmation_text) confirms this plan's digest, and nothing else; any other text confirms
+    nothing. now: the confirmation's time, which the handoff carries (#1236 review 1, finding 4)."""
     ok, reasons = permitted(session, confirmation=False)
     if not ok:
         return refuse(session, "Nothing can be confirmed: " + "; ".join(reasons[:3]))
-    if typed != session.derived["host"]["hostname"]:
+    if typed != confirmation_text(session):
+        wanted = "the host name and the disk's short identity" if " " in confirmation_text(session) else "the host name"
         return dataclasses.replace(session, confirmed=None,
-                                   message="That is not the host name: nothing is confirmed.")
+                                   message=f"That is not {wanted}: nothing is confirmed.")
     return dataclasses.replace(session, confirmed=session.plan["digest"],
                                confirmed_at=envelope.stamp(now) if now is not None else "",
                                message=f"Confirmed: this machine, the disk marked ERASE and plan "
@@ -487,7 +615,7 @@ def handoff(session, fresh, now, deliver: Callable[[Approved], object]):
     if again.plan["digest"] != session.confirmed:
         raise Refused("handoff refused: the plan is not the one confirmed")
     plan.verify(session.plan, again.plan, now)
-    envelope.read(again.context.envelope, again.context.base, now)
+    read_authorization(again.context, now)
     return deliver(Approved(document=again.derived, answer_text=again.answer_text, plan=again.plan,
                             report=report(again), observation=again.seen,
                             confirmed_at=session.confirmed_at or envelope.stamp(now)))

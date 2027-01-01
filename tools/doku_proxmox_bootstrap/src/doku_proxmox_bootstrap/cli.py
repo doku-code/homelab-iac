@@ -10,10 +10,20 @@
   python -m doku_proxmox_bootstrap envelope    --settings S --input I --workdir W --authorized-digest D --decision REF
                                                --valid-hours H [--candidate ID=FP,FP ...] [--card MAC ...]
   python -m doku_proxmox_bootstrap bundle      --settings S --input I --workdir W --authorized-digest D
+  python -m doku_proxmox_bootstrap onsite-bundle --settings S --intent N --workdir W --decision REF [--valid-hours H]
+                                               [--authorized-digest D]
   python -m doku_proxmox_bootstrap media-stick --settings S --workdir W --release R/release --live-iso L
                                                [--bundle W/bundle/HOST ...] [--name N] [--serial-console]
   python -m doku_proxmox_bootstrap tui         --settings S --observation O [--input I --envelope E --answer A]
                                                [--stick ID] [--collect] --out D
+
+onsite-bundle (#1236, comment 5546) makes one named host's bundle for on-site selection, in two steps: the first makes
+the doku.onsite-authorization/1 of the intent N (a deployment input without its hardware: no serial, UUID, disk or
+MAC) and the decision REF, valid H hours (default 24, at most 72), keeps it in W/onsite/HOST-pending.json, which is
+not an authorization, and prints what it permits (MAY BE ERASED: the one disk chosen on the console) and its digest;
+the second, given that digest as --authorized-digest after the operator authorized it, makes it again with the
+pending one's times, compares, and writes W/bundle/HOST: the authorization, the settings as JSON and the root
+password's crypt (the password from the variable the intent's secret reference names; never printed).
 
 check-observation checks a doku.hardware-observation/1 (the collector's output) and prints what the operator chooses
 the target disk from. check-input reads nothing secret. plan and iso need the root password in the environment variable the input's secret
@@ -394,6 +404,82 @@ def command_envelope(args):
           "with the same options and --authorized-envelope-digest <digest>.")
 
 
+def onsite_intent(path):
+    try:
+        intent = json.loads(Path(path).read_text())
+    except (OSError, ValueError) as error:
+        raise Refused(f"{path}: not a readable JSON document ({error.__class__.__name__})") from None
+    if not isinstance(intent, dict):
+        raise Refused(f"{path}: not an intent (a JSON object)")
+    return intent
+
+
+def command_onsite_bundle(args):
+    """One named host's bundle for on-site selection, in two steps (see the module's text): nothing usable is written
+    before the operator authorized the authorization's digest."""
+    settings, intent, workdir = load_settings(args.settings), onsite_intent(args.intent), Path(args.workdir)
+    if not 1 <= args.valid_hours <= envelope.ONSITE_MAX.total_seconds() / 3600:
+        raise Refused(f"--valid-hours: from 1 to {envelope.ONSITE_MAX.total_seconds() / 3600:.0f}")
+    first_boot = FIRST_BOOT.read_bytes()
+
+    def made_at(created):
+        return envelope.build_onsite(intent, settings, first_boot, decision=args.decision, created=created,
+                                     expires=created + datetime.timedelta(hours=args.valid_hours))
+    name = intent.get("host", {}).get("hostname") if isinstance(intent.get("host"), dict) else None
+    if not isinstance(name, str) or not stick.BUNDLE_NAME.fullmatch(name):
+        raise Refused("the intent names no host (host.hostname)")
+    pending_path = private_dir(workdir / "onsite") / f"{name}-pending.json"
+    target = private_dir(workdir / "bundle") / name
+    if target.is_symlink() or pending_path.is_symlink():
+        raise Refused(f"{target} or {pending_path}: a link")
+    now = plan.utcnow()
+    if args.authorized_digest is None:
+        made = made_at(now)
+        shutil.rmtree(target, ignore_errors=True)  # a new decision is being prepared: no earlier bundle stays
+        if target.exists():
+            raise Refused(f"{target}: an earlier bundle could not be removed: remove it before going on")
+        iso.write_private(pending_path, (json.dumps({"pending_authorization": made}, indent=2, sort_keys=True)
+                                         + "\n").encode())
+        print(f"The on-site authorization for {name} (decision {made['decision']['reference']}) permits:")
+        for line in envelope.authorization_lines(made):
+            print(f"  {line}")
+        print(f"authorization digest {made['digest']}")
+        print("Nothing usable is written: once the operator has authorized this digest, run this stage again with the "
+              "same options and --authorized-digest <digest>.")
+        return
+    if not SHA256.fullmatch(args.authorized_digest):
+        raise Refused("--authorized-digest: the authorization digest the operator authorized (64 hex digits)")
+    try:
+        pending = json.loads(pending_path.read_text())["pending_authorization"]
+        created = envelope.parse(pending["created"])
+    except (OSError, ValueError, KeyError, TypeError, Refused):
+        raise Refused(f"{pending_path}: no authorization waits: run this stage without --authorized-digest first") \
+            from None
+    made = made_at(created)
+    if made != pending:
+        raise Refused("the authorization the inputs give now is not the one waiting (the intent, the settings, the "
+                      "decision or the validity differ): run the first step again and have its digest authorized")
+    if args.authorized_digest != made["digest"]:
+        raise Refused(f"the authorized digest {args.authorized_digest} is not this authorization's ({made['digest']})")
+    envelope.read_onsite(made, settings, first_boot, now)
+    key = intent["secrets"]["root_password"]["key"]
+    password = os.environ.get(key)
+    if not password:
+        raise Refused(f"{key} is not in the environment: run under the secret store's runner for "
+                      f"{intent['secrets']['root_password']['path']}")
+    crypt = answer.hash_password(password, answer.onsite_salt(intent))
+    shutil.rmtree(target, ignore_errors=True)
+    target.mkdir(mode=0o700)
+    iso.write_private(target / "envelope.json", (json.dumps(made, indent=2, sort_keys=True) + "\n").encode())
+    iso.write_private(target / "settings.json", (json.dumps(settings, indent=2, sort_keys=True) + "\n").encode())
+    iso.write_private(target / stick.CRYPT_FILE, (crypt + "\n").encode())
+    stick.check_bundle(target, settings, now, first_boot)
+    if not args.keep_pending:  # kept, the caller removes it once what it builds from the bundle exists
+        pending_path.unlink()
+    print(f"{target}: on-site bundle for {name}, authorization {made['digest']}, valid until {made['expires']}; "
+          "sensitive: the root password's crypt, deleted from the stick once used or refused")
+
+
 CRYPT = re.compile(r'^root-password-hashed = "([^"\n]*)"$', re.M)
 
 
@@ -482,6 +568,15 @@ def parser():
             s.add_argument("--card", action="append", help="one more card allowed for the management address")
             s.add_argument("--authorized-envelope-digest", help="the envelope digest the operator authorized (the "
                                                                 "second step, for an envelope that opens more)")
+    s = sub.add_parser("onsite-bundle")
+    s.add_argument("--settings", required=True, type=Path)
+    s.add_argument("--intent", required=True, type=Path, help="the host's intent: a deployment input without hardware")
+    s.add_argument("--workdir", required=True, type=Path)
+    s.add_argument("--decision", required=True, help="where the operator's decision is recorded")
+    s.add_argument("--valid-hours", type=int, default=int(envelope.ONSITE_DEFAULT.total_seconds() // 3600))
+    s.add_argument("--authorized-digest", help="the authorization digest the operator authorized (the second step)")
+    s.add_argument("--keep-pending", action="store_true",
+                   help="keep the pending authorization after the bundle is made (the caller removes it)")
     s = sub.add_parser("media-stick")
     s.add_argument("--settings", required=True, type=Path)
     s.add_argument("--workdir", required=True, type=Path)
@@ -525,6 +620,8 @@ def main(argv=None, run=subprocess.run):
             command_envelope(args)
         elif args.command == "bundle":
             command_bundle(args)
+        elif args.command == "onsite-bundle":
+            command_onsite_bundle(args)
         elif args.command == "media-stick":
             command_media_stick(args, run)
         elif args.command == "tui":

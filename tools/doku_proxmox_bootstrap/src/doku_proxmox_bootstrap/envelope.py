@@ -24,6 +24,12 @@ nothing here lets it make, widen or extend one, and an altered envelope fails it
 The clock: created and expires are read against the reader's clock. Offline that is the machine's own, which may be
 wrong; connected, the controller's. A clock before the creation time is refused as firmly as one after the expiry, and
 both times are shown (window).
+
+On-site selection (#1236, the lead's comment of 2027-01-01 and comment 5546) is a second schema beside it,
+doku.onsite-authorization/1: one named host's intent with no hardware identity, for the machine the stick starts on.
+The console derives the input from the fresh observation and the operator's two choices (derive), and
+onsite_refusals holds it to the intent exactly; everything after (the plan, the typed host name bound to its digest,
+the boot step) is the same as for a known machine, whose envelope keeps its exact-match rule.
 """
 import copy
 import datetime
@@ -31,8 +37,9 @@ import hashlib
 import json
 import re
 
-from . import Refused, __version__, contracts
-from .deployment_input import digest as input_digest, meaning, pin
+from . import Refused, __version__, contracts, observation
+from .deployment_input import SCHEMA_ID as INPUT_SCHEMA, VALIDATION_DOMAIN, VALIDATION_ONLY_PROFILES, \
+    digest as input_digest, intent_meaning, meaning, pin
 from .plan import STAMP, expiry as plan_expiry
 
 SCHEMA = "doku.authorization-envelope/1"
@@ -285,4 +292,156 @@ def derived_refusals(envelope, base, derived):
         reasons.append(f"network.interfaces: the management card {cards[0]} is not one the envelope allows")
     if derived["profile"] not in envelope["layouts"]:
         reasons.append(f"profile {derived['profile']}: not a layout the envelope allows")
+    return reasons
+
+
+# ── On-site selection (doku.onsite-authorization/1) ─────────────────────────────────────────────────────────────
+
+
+ONSITE = "doku.onsite-authorization/1"
+ONSITE_MAX = datetime.timedelta(hours=72)      # the lead's decision: several machines racked over more than one day
+ONSITE_DEFAULT = datetime.timedelta(hours=24)
+# A deployment input's hardware: what the intent leaves out and the console derives from the fresh observation.
+HARDWARE_FIELDS = (("source", "observation"), ("target", "identity"), ("network", "interfaces"), ("disks",))
+
+
+def is_onsite(document):
+    return isinstance(document, dict) and document.get("schema") == ONSITE
+
+
+def intent_of(document):
+    """A deployment input without its schema and its hardware: what an on-site authorization fixes."""
+    intent = copy.deepcopy(document)
+    intent.pop("schema", None)
+    for path in HARDWARE_FIELDS:
+        node = intent
+        for key in path[:-1]:
+            node = node.get(key) if isinstance(node, dict) else None
+        if isinstance(node, dict):
+            node.pop(path[-1], None)
+    return intent
+
+
+def canonical_sha256(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def plan_inputs(settings, first_boot):
+    return {"settings_sha256": canonical_sha256(settings), "first_boot_sha256": hashlib.sha256(first_boot).hexdigest()}
+
+
+def intent_refusals(intent, settings):
+    """Why the intent cannot be installed on site (empty: it can): the profile one disk, the release the pinned one,
+    the intent's own meaning (deployment_input.intent_meaning)."""
+    profiles = settings["deployment_profiles"]
+    name = intent["profile"]
+    if name not in profiles:
+        return [f"profile {name}: not among the settings' profiles ({sorted(profiles)})"]
+    profile = profiles[name]
+    reasons = []
+    if profile["disks"] != 1:
+        reasons.append(f"profile {name} installs on {profile['disks']} disks: on-site selection chooses exactly one "
+                       "target disk (a profile of one disk only)")
+    if name in VALIDATION_ONLY_PROFILES and intent["host"]["domain"] != VALIDATION_DOMAIN:
+        reasons.append(f"profile {name}: a validation profile, for a machine of the domain {VALIDATION_DOMAIN} only")
+    if intent["os"]["release"] != settings["iso"]["release"]:
+        reasons.append(f"os.release {intent['os']['release']}: the pinned ISO is {settings['iso']['release']}")
+    return reasons + intent_meaning(intent, profile)
+
+
+def build_onsite(intent, settings, first_boot, *, decision, created, expires):
+    """The on-site authorization of one named host's intent. Refused: an intent the schema or its meaning refuses (a
+    hardware field in it among them), a profile of more than one disk, a decision without a reference, an expiry not
+    after the creation or more than ONSITE_MAX after it. Controller-side code only (the onsite-bundle stage)."""
+    if not isinstance(decision, str) or not DECISION.fullmatch(decision):
+        raise Refused("the decision: where the operator's decision is recorded (a work package and its comment)")
+    if expires <= created:
+        raise Refused(f"the authorization would expire ({stamp(expires)}) before it is made ({stamp(created)})")
+    if expires - created > ONSITE_MAX:
+        raise Refused(f"an on-site authorization lasts at most {ONSITE_MAX.total_seconds() / 3600:.0f} hours")
+    made = {"schema": ONSITE, "generator": __version__, "selection": "on-site", "intent": copy.deepcopy(intent),
+            "plan_inputs": plan_inputs(settings, first_boot), "created": stamp(created), "expires": stamp(expires),
+            "decision": {"reference": decision}}
+    made["digest"] = envelope_digest(made)
+    contracts.check(made, ONSITE, "the on-site authorization")
+    reasons = intent_refusals(made["intent"], settings)
+    if reasons:
+        raise Refused("the intent cannot be installed on site:\n  " + "\n  ".join(reasons))
+    return made
+
+
+def authorization_lines(made):
+    """What the operator authorizes by the digest: the host, the window, and exactly what may be erased."""
+    intent = made["intent"]
+    host, net = intent["host"], intent["network"]
+    return [f"HOST  {host['hostname']}.{host['domain']}  (NetBox device {intent['source']['netbox']['device_id']}, "
+            f"asset {intent['target']['asset_tag']}), profile {intent['profile']}, Proxmox VE {intent['os']['release']}",
+            f"NETWORK  {net['address']}  gateway {net['gateway']}  DNS {net['dns']}  (the card chosen on site)",
+            f"VALID  {made['created']} to {made['expires']}, by the clock of the machine it is used on",
+            "MAY BE ERASED  exactly one internal, non-removable disk, chosen on the console of the machine this stick "
+            "starts, each of its signatures acknowledged there; every other disk is excluded and never written"]
+
+
+def verify_onsite(made, settings, first_boot):
+    """The authorization, if it is one, unaltered, of this package and made with these settings and this first-boot
+    script (its window aside); Refused otherwise."""
+    contracts.check(made, ONSITE, "the on-site authorization")
+    if envelope_digest(made) != made["digest"]:
+        raise Refused("the authorization was altered after it was made: its digest does not match its content")
+    for name in ("created", "expires"):
+        try:
+            parse(made[name])
+        except Refused as refusal:
+            raise Refused(f"the authorization's {name}: {refusal}") from None
+    if parse(made["expires"]) - parse(made["created"]) > ONSITE_MAX:
+        raise Refused(f"the authorization lasts longer than {ONSITE_MAX.total_seconds() / 3600:.0f} hours")
+    if made["generator"] != __version__:
+        raise Refused(f"the authorization was made by doku_proxmox_bootstrap {made['generator']}, this stick runs "
+                      f"{__version__}: a new bundle")
+    if made["plan_inputs"] != plan_inputs(settings, first_boot):
+        raise Refused("the authorization was made with other settings or another first-boot script than this stick's: "
+                      "a new bundle")
+    reasons = intent_refusals(made["intent"], settings)
+    if reasons:
+        raise Refused("the intent cannot be installed on site: " + "; ".join(reasons))
+    return made
+
+
+def read_onsite(made, settings, first_boot, now):
+    verify_onsite(made, settings, first_boot)
+    ok, line = window(made, now)
+    if not ok:
+        raise Refused(line)
+    return made
+
+
+def derive(made, seen, targets=(), approved=(), card=None):
+    """The deployment input of the observed machine under the authorization's intent: targets (udev values) the target
+    and every other disk excluded, approved the target's acknowledged fingerprints, card the management card's MAC
+    (None: none chosen yet). Nothing is preselected: with no targets no disk is the target, and the input is refused
+    until the operator chose one. Refused when the observation cannot give an input (a disk without a stable identity,
+    which could not be excluded with certainty, among them)."""
+    document = {"schema": INPUT_SCHEMA, **copy.deepcopy(made["intent"])}
+    document["source"]["observation"] = observation.source(seen)
+    document["target"]["identity"] = observation.identity(seen)
+    document["network"]["interfaces"] = observation.interfaces(seen, card)
+    document["disks"] = observation.disks(seen, targets, approved)
+    return document
+
+
+def onsite_refusals(made, derived, profiles):
+    """Why a derived input is not one the on-site authorization allows; empty when it is. The intent's every field
+    exactly (a difference is a change for the controller), one target at most (meaning() then asks for exactly the
+    profile's one). The caller still runs deployment_input.check on it."""
+    found = contracts.errors(derived, INPUT_SCHEMA)
+    if found:
+        return found
+    reasons = [f"{path}: differs from the authorized intent: a change for the controller (a new bundle), not made here"
+               for path in differences(made["intent"], intent_of(derived))]
+    profile = profiles.get(derived["profile"], {})
+    if profile.get("disks") != 1:
+        reasons.append(f"profile {derived['profile']}: on-site selection installs on exactly one disk")
+    targets = [d for d in derived["disks"] if d["role"] == "target"]
+    if len(targets) > 1:
+        reasons.append(f"disks: {len(targets)} targets: on-site selection chooses exactly one")
     return reasons

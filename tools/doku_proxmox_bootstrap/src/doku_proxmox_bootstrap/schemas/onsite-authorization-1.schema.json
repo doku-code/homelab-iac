@@ -1,0 +1,340 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://doku.invalid/schemas/doku.onsite-authorization/1",
+ "title": "doku.onsite-authorization/1",
+ "description": "OnsiteAuthorization: the operator's decision that one named host may be installed on a machine chosen on site (#1236, comment 5546), made by controller-side code only (envelope.build_onsite) and authorized by its digest. It holds the intent, a doku.deployment-input/1 without its hardware (no observation source, no target identity, no network interfaces, no disks: no serial, UUID, disk or MAC), and no hardware identity at all. On the machine's console the deployment input is derived from the fresh observation and the operator's choices (the one target disk, each of its signatures acknowledged; the management card); every field of the intent must stay exactly as here, a different value is a change for the controller. plan_inputs binds what the plan is made from (the settings, the first-boot script), in place of a plan digest, which needs the hardware. A profile of one disk only. Valid from created to expires (at most 72 hours) by the reader's clock. digest is the SHA-256 of the canonical JSON of every other property. It names the host's addresses and keys: private, never committed.",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "schema",
+  "generator",
+  "selection",
+  "intent",
+  "plan_inputs",
+  "created",
+  "expires",
+  "decision",
+  "digest"
+ ],
+ "properties": {
+  "schema": {
+   "const": "doku.onsite-authorization/1"
+  },
+  "generator": {
+   "description": "the doku_proxmox_bootstrap version that made the envelope",
+   "type": "string",
+   "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+  },
+  "selection": {
+   "description": "what the console chooses: the target disk and the management card, on site",
+   "const": "on-site"
+  },
+  "intent": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "source",
+    "target",
+    "os",
+    "profile",
+    "host",
+    "network",
+    "ssh_public_keys",
+    "secrets",
+    "discrepancies"
+   ],
+   "properties": {
+    "source": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "netbox"
+     ],
+     "properties": {
+      "netbox": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "device_id",
+        "last_updated"
+       ],
+       "properties": {
+        "device_id": {
+         "type": "integer",
+         "minimum": 1
+        },
+        "last_updated": {
+         "type": "string",
+         "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(Z|[+-][0-9]{2}:[0-9]{2})$"
+        }
+       }
+      }
+     }
+    },
+    "target": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "name",
+      "asset_tag",
+      "kind",
+      "lifecycle",
+      "in_cluster",
+      "intended_cluster",
+      "previous"
+     ],
+     "properties": {
+      "name": {
+       "type": "string",
+       "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+      },
+      "asset_tag": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9._-]{1,50}$"
+      },
+      "kind": {
+       "enum": [
+        "new",
+        "replacement",
+        "repurposed"
+       ]
+      },
+      "lifecycle": {
+       "enum": [
+        "offline",
+        "active",
+        "planned",
+        "staged",
+        "failed",
+        "inventory",
+        "decommissioning"
+       ]
+      },
+      "in_cluster": {
+       "type": "boolean"
+      },
+      "intended_cluster": {
+       "type": [
+        "string",
+        "null"
+       ],
+       "pattern": "^[a-z0-9-]{1,40}$"
+      },
+      "previous": {
+       "type": [
+        "object",
+        "null"
+       ],
+       "additionalProperties": false,
+       "required": [
+        "name",
+        "retired",
+        "work_package"
+       ],
+       "properties": {
+        "name": {
+         "type": "string",
+         "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+        },
+        "retired": {
+         "type": "boolean"
+        },
+        "work_package": {
+         "type": "string",
+         "pattern": "^#[0-9]{1,7}$"
+        }
+       }
+      }
+     }
+    },
+    "os": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "product",
+      "release"
+     ],
+     "properties": {
+      "product": {
+       "const": "proxmox-ve"
+      },
+      "release": {
+       "type": "string",
+       "pattern": "^[0-9]+\\.[0-9]+-[0-9]+$"
+      }
+     }
+    },
+    "profile": {
+     "type": "string",
+     "pattern": "^[a-z0-9-]{1,40}$"
+    },
+    "host": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "hostname",
+      "domain",
+      "timezone",
+      "keyboard",
+      "country",
+      "mailto"
+     ],
+     "properties": {
+      "hostname": {
+       "type": "string",
+       "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+      },
+      "domain": {
+       "type": "string",
+       "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+      },
+      "timezone": {
+       "type": "string",
+       "pattern": "^[A-Za-z_]+(/[A-Za-z0-9_+-]+){0,2}$"
+      },
+      "keyboard": {
+       "type": "string",
+       "pattern": "^[a-z]{2}(-[a-z]{2,8})?$"
+      },
+      "country": {
+       "type": "string",
+       "pattern": "^[a-z]{2}$"
+      },
+      "mailto": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+$"
+      }
+     }
+    },
+    "network": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "address",
+      "gateway",
+      "dns"
+     ],
+     "properties": {
+      "address": {
+       "type": "string",
+       "pattern": "^[0-9.]+/[0-9]{1,2}$"
+      },
+      "gateway": {
+       "type": "string",
+       "pattern": "^[0-9.]+$"
+      },
+      "dns": {
+       "type": "string",
+       "pattern": "^[0-9.]+$"
+      }
+     }
+    },
+    "ssh_public_keys": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "type": "string",
+      "pattern": "^(ssh-ed25519|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|ssh-rsa) [A-Za-z0-9+/]+={0,3}( [A-Za-z0-9@._()+:-][A-Za-z0-9@._()+: -]{0,99})?$"
+     }
+    },
+    "secrets": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "root_password"
+     ],
+     "properties": {
+      "root_password": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "store",
+        "path",
+        "key"
+       ],
+       "properties": {
+        "store": {
+         "const": "phase"
+        },
+        "path": {
+         "type": "string",
+         "pattern": "^/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$"
+        },
+        "key": {
+         "type": "string",
+         "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+        }
+       }
+      }
+     }
+    },
+    "discrepancies": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "field",
+       "detail"
+      ],
+      "properties": {
+       "field": {
+        "type": "string",
+        "pattern": "^[a-z0-9_.\\[\\]-]{1,80}$"
+       },
+       "detail": {
+        "type": "string",
+        "pattern": "^[^\\u0000-\\u001f]{1,200}$"
+       }
+      }
+     }
+    }
+   }
+  },
+  "plan_inputs": {
+   "description": "what the plan is made from: the SHA-256 of the settings' canonical JSON and of the first-boot script; the console refuses a bundle made with others",
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "settings_sha256",
+    "first_boot_sha256"
+   ],
+   "properties": {
+    "settings_sha256": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$"
+    },
+    "first_boot_sha256": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$"
+    }
+   }
+  },
+  "created": {
+   "type": "string",
+   "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+  },
+  "expires": {
+   "type": "string",
+   "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+  },
+  "decision": {
+   "description": "where the operator's decision is recorded (a work package and its comment)",
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "reference"
+   ],
+   "properties": {
+    "reference": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9#:._/ -]{1,120}$"
+    }
+   }
+  },
+  "digest": {
+   "type": "string",
+   "pattern": "^[0-9a-f]{64}$"
+  }
+ }
+}

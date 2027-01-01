@@ -2653,6 +2653,20 @@ DOWN = b"\x1b[B"  # the cursor key as vt220 sends it (the launcher's TERM on a s
 STEP_REASON = re.compile(r"DOKU-MEDIA boot-step reason: (.*)")
 CONTROLS = {"stale": "plan: the saved plan was altered after it was made", "expired": "envelope: the envelope expired"}
 NO_CREDENTIAL = "(no credential left: review only)"
+
+
+def control_after(case, name):
+    """The line a control's live system prints after the pause, once the operator pressed a key: the stale plan's
+    bundle offered without its credential; the expired one refused, no crypt left. Never a line of the refusal itself
+    ("bundle X: its crypt was removed" comes before the pause: the third single-media run waited on it)."""
+    if case == "stale":
+        return rf"{MARK} bundle {re.escape(name)}: offered {re.escape(NO_CREDENTIAL)}"
+    return (rf"{MARK} bundle {re.escape(name)}: its authorization expired at \S+ by this clock: not offered "
+            r"\(it holds no crypt\)")
+
+
+# The launcher on a machine a used/ handoff names (#1236 review 5559, finding 1): no bundle offered at all.
+INSTALLED_HERE = "this machine was installed from this stick already"
 # What shows each of the twelve points: a check's name, or a prefix ending in a dot.
 POINTS = {1: ("media.booted", "media.grub_part_uuid", "media.network_silent"),
           2: ("media.discovered", "media.bundle_offered"), 3: ("media.reviewed",),
@@ -2725,9 +2739,17 @@ class Live:
                 return shown()
         return True
 
-    def text(self, pattern, seconds):
-        """Whether the transcript shows `pattern` within `seconds` (the launcher's lines)."""
-        return self.wait(lambda: re.search(pattern, self.console.transcript) is not None, seconds)
+    def text(self, pattern, seconds, after=0):
+        """Whether the transcript shows `pattern` within `seconds` (the launcher's lines); with `after` (a mark), only in
+        what arrived since that mark, so an earlier line cannot satisfy it."""
+        return self.wait(lambda: re.search(pattern, self.since(after)) is not None, seconds)
+
+    def mark(self):
+        """Where the console is now (its raw bytes so far): text(after=) and since() read from there."""
+        return len(self.console.raw)
+
+    def since(self, mark):
+        return live_route.clean(self.console.raw[mark:].decode("utf-8", "replace"))
 
     def shows(self, needle, seconds=SCREEN_WAIT):
         """Whether the screen shows `needle` within `seconds` (the terminal interface)."""
@@ -2760,7 +2782,7 @@ class SingleMedia(StorageProtection):
          with it off (READ_INSTALLED, READ_INSTALLED_ZFS), the key pinned, the checks over SSH, what waits for
          Proxmox's first-boot units.
       6. Points 10 and 11: a live boot of the stick reads the report back (its SHA-256 the one the system's files give),
-         offers the bundle without a credential, installs nothing and writes no disk.
+         names the machine's used/ handoff and offers no bundle (review only), installs nothing and writes no disk.
     The installation result is the plan the console handed off (validation.changed_target for ext4)."""
     MACHINE = PROTECT_MACHINE
 
@@ -2773,6 +2795,7 @@ class SingleMedia(StorageProtection):
         self.zfs, self.zfs_built = self.spec["profile"] == MIRROR, False
         self.slots = [s for s in PROTECT_BYTES if not s.startswith("nvme")]
         self.protection_path = self.stage_settings = self.bundle = self.seen = self.stick_value = None
+        self.crypt_dropped = False
         self.installed_plan = self.installed_document = self.claimed = self.kept_before = None
         self.ssh_seen, self.report_bytes, self.names = None, None, {}
 
@@ -2996,9 +3019,11 @@ class SingleMedia(StorageProtection):
                                    "the boot step's refusal", MEDIA_BOOT_WAIT)
             self.awaited(live, case, live.text(rf"{MARK} boot-step: the handoff was refused", SCREEN_WAIT),
                          "the refusal's pause", SCREEN_WAIT)
+            pressed = live.mark()
             live.key(b"\r", "Enter")  # the pause: the operator has read the reasons
-            offered = self.awaited(live, case, live.text(rf"{MARK} bundle \S+: ", MEDIA_BOOT_WAIT),
-                                   "the bundle's line", MEDIA_BOOT_WAIT)
+            # the case's own line, after the Enter; without it the crypt check below fails, and the first screen is
+            # still awaited before q (the second run's q went to the pause)
+            offered = live.text(control_after(case, self.name), MEDIA_BOOT_WAIT, after=pressed)
             self.awaited(live, case, live.shows(console_screens.FOOTERS[1][:40]), "the console's first screen",
                          SCREEN_WAIT)
             self.shot(live, f"{case}-console-after-the-refusal")
@@ -3019,10 +3044,14 @@ class SingleMedia(StorageProtection):
             f"no refusal of the boot step within {MEDIA_BOOT_WAIT} s (console-control-{case}.txt)"))
         self.verdict(result, f"{case}.no_installer", validation.check(
             STICK_FOUND not in text, "no line of the installer" if STICK_FOUND not in text else "the installer started"))
-        removed = offered and NO_CREDENTIAL in text
+        # the refusal removed the crypt (its line), and the stick then offers the bundle without one (stale) or, its
+        # authorization expired, refuses it and says it holds no crypt (#1236 review 5565, M3)
+        dropped = f"{MARK} bundle {self.name}: its crypt was removed" in text
+        removed = offered and dropped
         self.verdict(result, f"{case}.crypt_removed", validation.check(
-            removed, "its bundle offered without a credential after the refusal" if removed else
-            "the bundle still holds its credential, or was not offered"))
+            removed, "the refusal removed its crypt, and after the key the stick holds none for it" if removed else
+            f"crypt removed by the refusal: {dropped}; after the key, none for it: {offered} "
+            f"(console-control-{case}.txt)"))
         self.unchanged(case, before, self.slot_digests(vmid, ()))
         self.free_stick(self.name, vmid, up, case)
 
@@ -3158,6 +3187,7 @@ class SingleMedia(StorageProtection):
             armed, "the next boot's step checked the handoff and armed the installer, once" if armed else
             f"the boot step did not arm plan {expected['digest'][:12]} within {MEDIA_BOOT_WAIT} s"), stop=True)
         self.installed_plan = expected
+        self.crypt_dropped = f"{MARK} bundle {self.name}: its crypt was removed" in live.console.transcript
         result["keys"] = list(live.keys)
 
     def install_from(self, live, vmid, result):
@@ -3251,12 +3281,12 @@ class SingleMedia(StorageProtection):
     # 6. Points 10 and 11.
     def result_boot(self, vmid, up, result):
         """A live boot of the stick after the installation, ahead of the installed disk: the report read back, the
-        bundle without its credential, no boot step, no installer, no disk written."""
+        machine's used/ handoff named and no bundle offered, no boot step, no installer, no disk written."""
         before = self.slot_digests(vmid, self.spec["installed"])
         self.boot_media("media", "live", self.spec["installed"][0], vmid, up)
         live = Live(self, vmid, "result-boot")
         try:
-            reached = live.text(rf"{MARK} bundle {re.escape(self.name)}: ", MEDIA_BOOT_WAIT)
+            reached = live.text(rf"{MARK} bundles: {re.escape(INSTALLED_HERE)} \(used/", MEDIA_BOOT_WAIT)
             if live.shows(console_screens.FOOTERS[1][:40]):
                 self.shot(live, "result-boot")
             live.key(b"q", "q")
@@ -3279,13 +3309,15 @@ class SingleMedia(StorageProtection):
         self.claimed = installation.read_report(json.loads(self.report_bytes)) if same else None
         self.verdict(result, "media.safe_reboot", validation.check(
             reached, "the live system came up with the stick ahead of the installed disk" if reached else
-            "no launcher line of the bundle"))
+            "no launcher line naming this machine's used/ handoff"))
         quiet = "boot-step" not in text and STICK_FOUND not in text
         self.verdict(result, "media.no_second_installation", validation.check(
             quiet, "no handoff in force, no installer" if quiet else "a boot step or the installer ran"))
+        removed = self.crypt_dropped and INSTALLED_HERE in text
         self.verdict(result, "media.crypt_removed", validation.check(
-            NO_CREDENTIAL in text, "the bundle is offered without its credential: the boot step removed it" if
-            NO_CREDENTIAL in text else "the bundle still holds its credential, or was not offered"))
+            removed, "the boot step removed the bundle's crypt, and the stick offers no bundle to the machine it "
+            "installed" if removed else f"crypt removed at the boot step: {self.crypt_dropped}; the launcher "
+            f"{'said' if INSTALLED_HERE in text else 'did not say'} {INSTALLED_HERE!r}"))
         self.unchanged("safe", before, self.slot_digests(vmid, self.spec["installed"]))
 
     def installation_result(self, result):

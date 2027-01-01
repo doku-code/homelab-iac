@@ -74,8 +74,9 @@ def filters(document):
     return found
 
 
-def meaning(document, profile):
-    """What the schema cannot say: one target identity, no ambiguity, nothing installed over a live or unapproved disk."""
+def intent_meaning(document, profile):
+    """What the schema cannot say about the intent, the hardware aside (the target's lifecycle and membership, the
+    addresses, the keys, the name): the part an on-site authorization fixes (#1236, comment 5546) and meaning()'s."""
     errors = []
     target = document["target"]
     if target["lifecycle"] not in INSTALLABLE:
@@ -109,6 +110,21 @@ def meaning(document, profile):
             errors.append(f"network: {address} is not a host address")
     except ValueError as error:
         errors.append(f"network: {error}")
+    for index, key in enumerate(document["ssh_public_keys"]):
+        if not public_key_ok(key):
+            errors.append(f"ssh_public_keys[{index}]: not a public key of its stated type (value not shown)")
+    if len(f"{host['hostname']}.{host['domain']}") > 253:
+        errors.append("host: the FQDN is longer than 253 characters")
+    if document["discrepancies"]:
+        errors.append(f"discrepancies: {len(document['discrepancies'])} between NetBox and the observation: resolved in "
+                      "NetBox (reconcile) before an installer is made")
+    return errors
+
+
+def meaning(document, profile):
+    """What the schema cannot say: one target identity, no ambiguity, nothing installed over a live or unapproved disk."""
+    errors = intent_meaning(document, profile)
+    net = document["network"]
     macs = [i["mac"] for i in net["interfaces"]]
     if len(set(macs)) != len(macs):
         errors.append("network.interfaces: a MAC address appears twice: the card is ambiguous")
@@ -119,11 +135,6 @@ def meaning(document, profile):
         first = int(mac[:2], 16)
         if first & 1 or mac == "00:00:00:00:00:00":
             errors.append(f"network.interfaces: {mac} is not a unicast card address")
-    for index, key in enumerate(document["ssh_public_keys"]):
-        if not public_key_ok(key):
-            errors.append(f"ssh_public_keys[{index}]: not a public key of its stated type (value not shown)")
-    if len(f"{host['hostname']}.{host['domain']}") > 253:
-        errors.append("host: the FQDN is longer than 253 characters")
     disks = document["disks"]
     targets = [d for d in disks if d["role"] == "target"]
     if len(targets) != profile["disks"]:
@@ -173,9 +184,6 @@ def meaning(document, profile):
         twins = [i for i, other in enumerate(disks) if i != index and other["udev"].get(name) == value]
         if twins:
             errors.append(f"{where}: {name} {value!r} is also the {name} of disks{twins}: the filter would match both")
-    if document["discrepancies"]:
-        errors.append(f"discrepancies: {len(document['discrepancies'])} between NetBox and the observation: resolved in "
-                      "NetBox (reconcile) before an installer is made")
     return errors
 
 

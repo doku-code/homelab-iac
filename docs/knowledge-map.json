@@ -10425,6 +10425,7 @@
         "First boot",
         "The single stick (#1236, to be proven on a VM)",
         "The single-media flow (#1236 increment 3, built, not run yet)",
+        "On-site selection (#1236, the operator's reprioritization of 2027-01-01; built, offline tests only)",
         "The console on the machine (#1235, to be proven on a VM)",
         "The ISO: validity and disposal",
         "Tests",

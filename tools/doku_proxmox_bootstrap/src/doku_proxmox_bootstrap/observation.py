@@ -131,14 +131,15 @@ def interfaces(observation, management_mac):
     """The deployment input's cards: each wired card by its permanent MAC, one marked management. A card whose
     permanent MAC is unknown is left out (its current one may be a bond's); the management card must have one, and the
     name the installer's filter matches (ID_NET_NAME_MAC) must be `enx` and that MAC, or the filter would match
-    nothing."""
-    wanted, cards, found = management_mac.lower(), [], False
+    nothing. management_mac None: every card listed, none the management card yet (an on-site selection before the
+    operator chose one, #1236 comment 5546; the input is refused until one is)."""
+    wanted, cards, found = management_mac.lower() if management_mac is not None else None, [], False
     for card in observation["network"]:
         if card["wireless"]:
             continue
         mac = card["mac_permanent"]
         if mac is None:
-            if card["mac_current"] == wanted:
+            if wanted is not None and card["mac_current"] == wanted:  # no card chosen yet matches nothing (review 5559)
                 raise Refused(f"{printable(card['name_kernel'])}: its permanent MAC is unknown (the current one may not be the "
                               "card's own): it cannot be the management card")
             continue
@@ -149,7 +150,7 @@ def interfaces(observation, management_mac):
                           f"'enx{mac.replace(':', '')}': the installer's card filter would match nothing")
         found |= management
         cards.append({"mac": mac, "management": management})
-    if not found:
+    if not found and wanted is not None:
         raise Refused("the management card's MAC is not among the observed wired cards")
     return cards
 
