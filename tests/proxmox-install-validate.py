@@ -595,6 +595,13 @@ INSTALLED_MAC = next(c["mac_permanent"] for c in installer_observation()["networ
 class InstallProxmox:
     def __init__(self, world):
         self.world, self.status = world, "running"
+        self.others = {}  # other VMs of the cluster: vmid -> config
+
+    def vms(self):
+        return [{"vmid": vmid, "node": "pve-lab"} for vmid in self.others]
+
+    def vm_config(self, node, vmid):
+        return self.others[vmid]
 
     def vm_status(self, node, vmid):
         assert (node, vmid) == ("pve-lab", 902)
@@ -2907,6 +2914,27 @@ def test_the_storage_protection_runs():
         assert "NVMe images not removed: refused: VM 902 is neither stopped nor absent" in teardown["generated"], teardown
         assert "qm stop 902, then pvesm free local:iso/doku-validation-902-nvme-1.img" in teardown["nvme"], teardown
         assert "qm stop 902, then pvesm free" in result["leftovers"], result["leftovers"]
+
+    # One storage-protection VM at a time (finding 4): a second run on this workstation is refused while the first
+    # holds the lock, and a run is refused while another VM of this machine exists; other VMs do not matter.
+    with install_world(ProtectWorld) as w:
+        held = pv.dv.Lock(w.d.state_dir / ".storage-protection.lock", w.d, "test").acquire(0)
+        try:
+            code, result = protection(w, "mirror")
+        finally:
+            held.release()
+        assert code == dv.EXIT_CONFLICT and "one storage-protection run at a time" in result["error"], result.get("error")
+        assert not w.scripts and not w.events, (w.scripts, w.events)
+    with install_world(ProtectWorld) as w:
+        w.proxmox.others = {903: {"scsi0": "local-lvm:vm-903-disk-1", "scsi4": "local-lvm:vm-903-disk-5"}}
+        code, result = protection(w, "mirror")
+        assert code == dv.EXIT_GUARD and "another storage-protection machine exists (VM 903)" in result["error"], result
+        assert not w.events, w.events
+    with install_world(ProtectWorld) as w:
+        w.proxmox.others = {903: {"scsi0": "local-lvm:vm-903-disk-1"}, 120: {"scsi4": "other"}}
+        code, result = protection(w, "mirror")
+        assert code == 0, result.get("error")
+        pv.dv.Lock(w.d.state_dir / ".storage-protection.lock", w.d, "test").acquire(0).release()  # let go at the end
 
 
 def test_storage_protection_entry_and_target():

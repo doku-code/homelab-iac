@@ -2339,6 +2339,28 @@ class StorageProtection(SingleStick):
     def host_made(self):
         return super().host_made() or self.nvme_made
 
+    # One storage-protection VM at a time (decision 4; review of comment 5378, finding 4): an exclusive lock for the
+    # whole run on the workstation, and no run while another VM of this machine exists on the cluster.
+    def steps(self, result):
+        lock = dv.Lock(self.w.d.state_dir / ".storage-protection.lock", self.w.d, "the storage-protection run")
+        try:
+            lock.acquire(0)
+        except dv.Failure as error:
+            return self.finish(error.code, result, f"{error}: one storage-protection run at a time")
+        try:
+            return super().steps(result)
+        finally:
+            lock.release()
+
+    def before_up(self):
+        super().before_up()
+        proxmox = self.w.d.proxmox
+        others = sorted(r["vmid"] for r in proxmox.vms() if r.get("vmid") in dv.VMID_RANGE
+                        and "scsi4" in proxmox.vm_config(r["node"], r["vmid"]))
+        if others:
+            raise Failure(dv.EXIT_GUARD, f"another storage-protection machine exists (VM {', '.join(map(str, others))}): "
+                                         "one at a time; refused before anything is leased")
+
     def kept(self):
         kept = super().kept()
         if self.nvme_made:  # free-nvme refuses a VM that runs: QEMU holds the images
