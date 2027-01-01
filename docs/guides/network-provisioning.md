@@ -80,7 +80,8 @@ Changing pfSense is the operator's decision, each time.
 
 ## The machine
 
-- UEFI only, **Secure Boot off**, IPv4 network boot on, at least 8 GB of memory (the image is held in memory).
+- UEFI only, **Secure Boot off**, IPv4 network boot on, at least 10 GB of memory: the whole image is held in
+  memory, and the installer stopped at 6 and 7 GB in the test, and started at 9 ("Initramfs unpacking failed: write error").
 - After the installation, put the disk before the network in the boot order.
 - **A machine whose old disk must not start on this network:** the firmware starts the next boot entry when network boot
   fails, which can be that disk. Before connecting the cable, turn the disk's entry off in the firmware and restart once
@@ -89,8 +90,9 @@ Changing pfSense is the operator's decision, each time.
 
 ## Hardware discovery
 
-The menu's first entry loads the stock Debian live system whole into memory (at least 4 GB), runs the project's collector
-and sends the observation to the VM. It writes to no disk. The console shows `DISCOVERY SENT` and a digest.
+The menu's first entry loads the stock Debian live system whole into memory (tested with 6 GB), runs the project's collector
+and sends the observation to the VM. It writes to no disk. The screen shows `DISCOVERY SENT` and a digest
+(Alt+F8 brings it back).
 
 ```sh
 make provisioning-live-release        # once per Debian release, before publishing

@@ -191,6 +191,7 @@ def test_discovery():
     assert all(key in schema["required"] and f"seen.get('{key}')" in sent for key in ("storage", "network", "anomalies"))
     hook = code(render("discovery-hook.sh.j2"))
     assert not re.search(r"\b(mount|mkfs|dd|wipefs|sfdisk|sgdisk|parted|vgchange)\b", hook), "it touches no disk"
+    assert "TTYPath=/dev/tty8" in hook and "show(8)" in sent, "the result has a screen no login clears"
     subprocess.run(["sh", "-n"], input=hook, text=True, check=True)
     for name in ("send.py", "provisioning-receiver.py"):
         compile((ROLE / "files" / name).read_text(), name, "exec")
