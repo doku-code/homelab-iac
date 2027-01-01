@@ -489,7 +489,9 @@ machine into the boot step, which reads everything again and either arms the ins
 - From `h` on, while the handoff is in force, every screen shows a line saying that `q` restarts into the installation
   and `x` cancels the handoff; `x` works on every screen. Any other end of the console (an error, a termination, the
   terminal gone) clears the handoff and says so; Ctrl-C is ignored while the flow runs. A refusal's reasons stay on the
-  screen until a key is pressed, and beside the refused handoff (`PROVDATA/refused/<time>-<digest>/refusal.txt`).
+  screen until a key is pressed, and beside the refused handoff (`PROVDATA/refused/<time>-<digest>/refusal.txt`). Only a
+  key pressed once its prompt shows counts: keys typed before it are dropped, as is a line typed before the question
+  that picks one of several bundles.
 - No network is configured. Each wired card that is down is set up for a moment to read its link (#1236, comment
   5510): IPv6 disabled on it first (no link-local address, so no router or neighbour solicitation and no duplicate
   address detection), no address, no DHCP; every such card set up first, then one wait of at most 20 s for all of them (a slow port is not read as without a link); its carrier and speed read; the card set down again. Whether a card is up is read from IFF_UP in its flags, not its operstate. A card already up, or
@@ -514,7 +516,8 @@ point 4 as the refused exchange, a target kept out and the undo. In order:
    (for `ext4` the second 32 GB disk one more candidate, authorized in its second step), the bundle, the machine's stick.
 3. Point 12: a stale plan and an expired envelope, each on a stick of its own built offline with a handoff already on it;
    the boot step itself must refuse each (its reasons in the report), nothing installed, the crypt removed, every disk
-   as it was.
+   as it was. After the key the run waits for the case's own line (the stale bundle offered without its credential,
+   the expired one refused with no crypt left), never for a line of the refusal, and only then types `q`.
 4. Points 1 to 7: the launcher's lines, screens 1 to 7, point 4, the host name, the handoff, `q`; the next boot's step
    arms; the installation powers off; only the targets written. The VM's card is counted on the host (its tap): the
    guest must have sent no frame over both live boots, or `media.network_silent` fails.

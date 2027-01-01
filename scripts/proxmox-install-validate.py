@@ -2638,6 +2638,18 @@ DOWN = b"\x1b[B"  # the cursor key as vt220 sends it (the launcher's TERM on a s
 STEP_REASON = re.compile(r"DOKU-MEDIA boot-step reason: (.*)")
 CONTROLS = {"stale": "plan: the saved plan was altered after it was made", "expired": "envelope: the envelope expired"}
 NO_CREDENTIAL = "(no credential left: review only)"
+
+
+def control_after(case, name):
+    """The line a control's live system prints after the pause, once the operator pressed a key: the stale plan's
+    bundle offered without its credential; the expired one refused, no crypt left. Never a line of the refusal itself
+    ("bundle X: its crypt was removed" comes before the pause: the third single-media run waited on it)."""
+    if case == "stale":
+        return rf"{MARK} bundle {re.escape(name)}: offered {re.escape(NO_CREDENTIAL)}"
+    return (rf"{MARK} bundle {re.escape(name)}: its authorization expired at \S+ by this clock: not offered "
+            r"\(it holds no crypt\)")
+
+
 # The launcher on a machine a used/ handoff names (#1236 review 5559, finding 1): no bundle offered at all.
 INSTALLED_HERE = "this machine was installed from this stick already"
 # What shows each of the twelve points: a check's name, or a prefix ending in a dot.
@@ -2693,9 +2705,17 @@ class Live:
                 return shown()
         return True
 
-    def text(self, pattern, seconds):
-        """Whether the transcript shows `pattern` within `seconds` (the launcher's lines)."""
-        return self.wait(lambda: re.search(pattern, self.console.transcript) is not None, seconds)
+    def text(self, pattern, seconds, after=0):
+        """Whether the transcript shows `pattern` within `seconds` (the launcher's lines); with `after` (a mark), only in
+        what arrived since that mark, so an earlier line cannot satisfy it."""
+        return self.wait(lambda: re.search(pattern, self.since(after)) is not None, seconds)
+
+    def mark(self):
+        """Where the console is now (its raw bytes so far): text(after=) and since() read from there."""
+        return len(self.console.raw)
+
+    def since(self, mark):
+        return live_route.clean(self.console.raw[mark:].decode("utf-8", "replace"))
 
     def shows(self, needle, seconds=SCREEN_WAIT):
         """Whether the screen shows `needle` within `seconds` (the terminal interface)."""
@@ -2949,9 +2969,12 @@ class SingleMedia(StorageProtection):
         live = Live(self, vmid)
         try:
             refused = live.text(rf"{MARK} boot-step refused", MEDIA_BOOT_WAIT)
-            if refused and live.text(rf"{MARK} boot-step: the handoff was refused", SCREEN_WAIT):
+            paused = refused and live.text(rf"{MARK} boot-step: the handoff was refused", SCREEN_WAIT)
+            pressed = live.mark()
+            if paused:
                 live.key(b"\r", "Enter")  # the pause: the operator has read the reasons
-            offered = live.text(rf"{MARK} bundle \S+: ", MEDIA_BOOT_WAIT)
+            # the case's own line, after the Enter; q only once it came (the second run's q went to the pause)
+            offered = paused and live.text(control_after(case, self.name), MEDIA_BOOT_WAIT, after=pressed)
             if live.shows(console_screens.FOOTERS[1][:40]):
                 self.shot(live, f"{case}-console-after-the-refusal")
             live.key(b"q", "q")
@@ -2972,13 +2995,11 @@ class SingleMedia(StorageProtection):
         # the refusal removed the crypt (its line), and the stick then offers the bundle without one (stale) or, its
         # authorization expired, refuses it and says it holds no crypt (#1236 review 5565, M3)
         dropped = f"{MARK} bundle {self.name}: its crypt was removed" in text
-        after = NO_CREDENTIAL in text if case == "stale" else re.search(
-            rf"{MARK} bundle {re.escape(self.name)}: its authorization expired at \S+ by this clock: not offered "
-            r"\(it holds no crypt\)", text) is not None
-        removed = offered and dropped and after
+        removed = offered and dropped
         self.verdict(result, f"{case}.crypt_removed", validation.check(
-            removed, "the refusal removed its crypt, and the stick holds none for it afterwards" if removed else
-            f"crypt removed by the refusal: {dropped}; none afterwards: {after}"))
+            removed, "the refusal removed its crypt, and after the key the stick holds none for it" if removed else
+            f"crypt removed by the refusal: {dropped}; after the key, none for it: {offered} "
+            f"(console-control-{case}.txt)"))
         self.unchanged(case, before, self.slot_digests(vmid, ()))
         self.free_stick(self.name, vmid, up, case)
 

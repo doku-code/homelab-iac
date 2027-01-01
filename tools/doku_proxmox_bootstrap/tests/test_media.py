@@ -135,6 +135,69 @@ class FakeHost:
         return answers[0] if answers else ""
 
 
+class TerminalPrompts(unittest.TestCase):
+    """Host.pause and Host.ask on a real terminal (a pty; the third single-media run): a key sent the moment the prompt
+    shows is the answer, even when setting the terminal's mode is slow; a key typed before the prompt is not."""
+
+    SLOW_MODE = 0.5  # setcbreak made slow, so a key sent right after the prompt arrives before it returns if it came last
+
+    def prompt(self, method, before=b"", answer=b"\r", wait=5.0):
+        """The child calls Host().<method>("PROMPT") on the pty, then prints DONE; `before` is sent at once, `answer`
+        the moment PROMPT shows. Whether DONE came within `wait` seconds of the answer."""
+        import pty
+        import select
+        import time
+        import tty
+        pid, fd = pty.fork()
+        if pid == 0:  # the child: nothing of unittest's, only the call and its end
+            try:
+                real = tty.setcbreak
+
+                def slow(*args, **kwargs):
+                    time.sleep(self.SLOW_MODE)
+                    return real(*args, **kwargs)
+                tty.setcbreak = slow
+                getattr(media.Host(), method)("PROMPT")
+                print("DONE", flush=True)
+            finally:
+                os._exit(0)
+        try:
+            os.write(fd, before)
+            seen, ends = b"", time.monotonic() + 10
+            while b"PROMPT" not in seen and time.monotonic() < ends:
+                if select.select([fd], [], [], 0.5)[0]:
+                    seen += os.read(fd, 1024)
+            self.assertIn(b"PROMPT", seen)
+            os.write(fd, answer)
+            seen, ends = b"", time.monotonic() + wait
+            while b"DONE" not in seen and time.monotonic() < ends:
+                if select.select([fd], [], [], 0.2)[0]:
+                    try:
+                        seen += os.read(fd, 1024)
+                    except OSError:
+                        break
+            return b"DONE" in seen
+        finally:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            os.waitpid(pid, 0)
+            os.close(fd)
+
+    def test_a_key_sent_the_moment_the_prompt_shows_is_taken(self):
+        self.assertTrue(self.prompt("pause"), "the answer to the prompt was flushed")
+
+    def test_a_key_typed_before_the_prompt_is_not_the_answer(self):
+        self.assertFalse(self.prompt("pause", before=b"x", answer=b"", wait=2 * self.SLOW_MODE + 1),
+                         "a key typed before the prompt answered it")
+
+    def test_a_line_typed_before_the_question_is_not_its_answer(self):
+        self.assertFalse(self.prompt("ask", before=b"lab-disp-01\r", answer=b"", wait=1.5),
+                         "a line typed before the question answered it")
+        self.assertTrue(self.prompt("ask", answer=b"lab-disp-01\r"))
+
+
 class Stick(unittest.TestCase):
     """A stick image's three partitions as directories, a bundle for the synthetic machine, and its boots."""
 

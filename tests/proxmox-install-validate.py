@@ -3330,6 +3330,10 @@ class LiveHost(fake_media.FakeHost):
         return {}
 
     def pause(self, prompt):
+        """As Host.pause on a terminal: the keys typed before the prompt dropped (setcbreak's flush), then the prompt,
+        then one key."""
+        with self.launcher.cond:
+            self.launcher.keys.clear()
         self.launcher.emit(prompt + "\r\n")
         self.launcher.key()
 
@@ -3755,14 +3759,36 @@ def test_the_single_media_runs():
             assert "| 12 | `expired." in report and "Status: ok" in report, report[:2000]
 
 
+def test_a_control_waits_for_its_own_line():
+    """The third single-media run: control() waited on "bundle \\S+: ", which the refusal's own crypt line satisfied,
+    so it never waited for the offer (and in the second run its q went to the pause). Each case's line matches what the
+    launcher prints after the key, never a line printed before it; since() reads only what came after a mark."""
+    name = "lab-disp-02"
+    before = f"{pv.MARK} bundle {name}: its crypt was removed"
+    lines = {"stale": f"{pv.MARK} bundle {name}: offered {pv.NO_CREDENTIAL}",
+             "expired": f"{pv.MARK} bundle {name}: its authorization expired at 2027-01-01T12:00:00Z by this clock: "
+                        "not offered (it holds no crypt)"}
+    for case, line in lines.items():
+        assert re.search(pv.control_after(case, name), line), case
+        assert not re.search(pv.control_after(case, name), before), case
+        assert not re.search(pv.control_after(case, name), line.replace(name, "lab-disp-01")), case
+    assert not re.search(pv.control_after("expired", name), lines["expired"].replace("holds no crypt", "crypt stays"))
+    live = object.__new__(pv.Live)
+    live.console = pv.live_route.Console(None, None)
+    live.console.raw = (before + "\r\n").encode()
+    mark = live.mark()
+    live.console.raw += b"\x1b[1mafter\x1b[0m\r\n"
+    assert before in live.since(0) and before not in live.since(mark) and "after" in live.since(mark), live.since(mark)
+
+
 def test_single_media_failures():
     """A frame from the guest, a report on the stick that is not the system's, a first boot that wrote none, a control
     refused for another reason than its own, a crypt the refusal left, an old stick the launcher did not see, a flag
-    GRUB did not clear: the run fails on that check and still tears down."""
+    GRUB did not clear, no offer after the pause's key: the run fails on that check and still tears down."""
     cases = [("rx", "media.network_silent"), ("report", "media.result_recovered"),
              ("no-report", "media.result_recovered"), ("other-reason", "stale.refused_by_the_boot_step"),
              ("keep-crypt", "stale.crypt_removed"), ("hidden-old-stick", "kept.launcher_refused"),
-             ("flag-kept", "media.no_second_installation")]
+             ("flag-kept", "media.no_second_installation"), ("no-offer", "stale.crypt_removed")]
     real_handoff = validation.offline_handoff
 
     def unaltered(*args, alter=None, **kwargs):  # the stale control's plan as it was confirmed
@@ -3779,6 +3805,8 @@ def test_single_media_failures():
                 patches.enter_context(unittest.mock.patch.object(validation, "offline_handoff", unaltered))
             if injection == "keep-crypt":
                 patches.enter_context(unittest.mock.patch.object(media, "drop_crypt", lambda *args: None))
+            if injection == "no-offer":  # after the key the launcher offers nothing: the control must not pass
+                patches.enter_context(unittest.mock.patch.object(media, "offered", lambda *args, **kwargs: None))
             code, result = single_media(w, "ext4")
             assert not w.thread_errors, w.thread_errors
             assert code == dv.EXIT_VERIFY and check in failed_checks(result), (injection, code, failed_checks(result))
@@ -3915,7 +3943,7 @@ def main():
                  test_blank_probe, test_metadata_beside_the_enumeration, test_zfs_for_every_kernel, test_the_storage_protection_runs, test_storage_protection_entry_and_target,
                  test_secret_lines, test_stage_detail, test_single_stick_entry_and_target,
                  test_ppm_to_png, test_media_host_scripts, test_single_media_entry_and_target,
-                 test_the_single_media_runs, test_single_media_failures):
+                 test_the_single_media_runs, test_a_control_waits_for_its_own_line, test_single_media_failures):
         test()
         print(f"ok {test.__name__}")
     print("proxmox-install-validate: all checks passed")

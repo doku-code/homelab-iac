@@ -137,23 +137,38 @@ class Host:
         os.sync()
 
     def pause(self, prompt):
-        """The prompt, then one key read from the console: what is on the screen stays until the operator has read it."""
-        print(prompt, flush=True)
+        """One key read from the console after the prompt: what is on the screen stays until the operator has read it.
+        The terminal is put in cbreak before the prompt is printed: setcbreak's flush (TCSAFLUSH) then drops only keys
+        typed before the prompt, never the answer to it (the third single-media run: an Enter sent the moment the
+        prompt showed was flushed, and the launcher waited for ever)."""
         try:
             import termios
             import tty
             fd = sys.stdin.fileno()
             saved = termios.tcgetattr(fd)
-            try:
-                tty.setcbreak(fd)
-                os.read(fd, 1)
-            finally:
-                termios.tcsetattr(fd, termios.TCSADRAIN, saved)
-        except Exception:  # noqa: BLE001 no terminal (termios.error, OSError): nothing to wait for
+        except Exception:  # noqa: BLE001 no terminal (termios.error, OSError, ValueError): nothing to wait for
+            print(prompt, flush=True)
+            return
+        try:
+            tty.setcbreak(fd)
+            print(prompt, flush=True)
+            os.read(fd, 1)
+        except Exception:  # noqa: BLE001 the terminal went away: nothing more to wait for
             pass
+        finally:
+            try:
+                termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+            except Exception:  # noqa: BLE001
+                pass
 
     def ask(self, prompt):
-        """The prompt, then one line read from the console (at most 64 characters kept); empty when none can be."""
+        """The prompt, then one line read from the console (at most 64 characters kept); empty when none can be. A line
+        typed before the prompt is dropped first (TCIFLUSH): only an answer to this prompt chooses a bundle."""
+        try:
+            import termios
+            termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+        except Exception:  # noqa: BLE001 no terminal: nothing typed ahead to drop
+            pass
         print(prompt, flush=True)
         try:
             return sys.stdin.readline(256).strip()[:64]
