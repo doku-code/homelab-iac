@@ -4,24 +4,24 @@ description: 'NetBox is the authoritative inventory and IPAM of physical infrast
 published: true
 tags:
 - decision
-- proposed
+- accepted
 - netbox
 - inventory
 - ipam
 - provisioning
 - ownership
 editor: markdown
-date: '2026-12-31T00:00:00.000Z'
+date: '2027-01-01T00:00:00.000Z'
 dateCreated: '2026-12-31T00:00:00.000Z'
 ---
 
 # ADR-034 — Field-level ownership of physical infrastructure data
 
-> **ID:** ADR-034 · **Type:** decision · **Status:** proposed · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [1f5a31ac3f17](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/1f5a31ac3f17963b91760e9ec8ce1c6089180f43/docs/decisions/ADR-034-field-level-ownership-of-physical-infrastructure-data.md) · `docs/decisions/ADR-034-field-level-ownership-of-physical-infrastructure-data.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-034-field-level-ownership-of-physical-infrastructure-data.md)
+> **ID:** ADR-034 · **Type:** decision · **Status:** accepted · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [8dfc9bd3b4cb](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8dfc9bd3b4cbfae35a942f76a7523a6733f242a5/docs/decisions/ADR-034-field-level-ownership-of-physical-infrastructure-data.md) · `docs/decisions/ADR-034-field-level-ownership-of-physical-infrastructure-data.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-034-field-level-ownership-of-physical-infrastructure-data.md)
 >
 > **Related:** [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-018 — NetBox holds the physical inventory: Git says what a device is, machines report their hardware, people place it](/docs/decisions/adr-018-netbox-holds-the-physical-inventory-git-says-what-a-device-i)
 
-Proposed (#1155, the operator's requirement of 2026-12-31 on #1099). Acceptance is the operator's. It extends
+Accepted by the operator on 2027-01-01 (#1233, #1099 comment 5545); proposed in #1155. It extends
 [ADR-016](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) (who owns which table) and
 [ADR-018](/docs/decisions/adr-018-netbox-holds-the-physical-inventory-git-says-what-a-device-i) (three owners per device) down to
 the field, for the NetBox-first host lifecycle (#1099) and its provisioning contracts (#1152: the guide

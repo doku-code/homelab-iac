@@ -16,7 +16,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Garage
 
-> **ID:** GUIDE-garage · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [812f5f453d8f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/812f5f453d8ffbd262a655e1ba19ac42ca92d4ed/docs/guides/garage.md) · `docs/guides/garage.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/garage.md)
+> **ID:** GUIDE-garage · **Type:** guide · **Status:** current · **Updated:** 2026-12-23 · **Source:** Homelab/homelab-iac · commit [a276b1bafc0f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a276b1bafc0f13c007e86dbb4f5fc06e6693113f/docs/guides/garage.md) · `docs/guides/garage.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/garage.md)
 >
 > **Related:** [Garage web admin 0.2.2 behind forward authentication](/docs/reference/external/garage-web-admin-0-2-2-behind-forward-authentication) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [TASK-101 — Garage for people: the native administration interface at garage.doku-lab.net and an S3 object browser at storage.doku-lab.net behind Authentik](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-101-garage-for-people-the-native-administration-interface-at-gar.md) · [TASK-068 — Garage on TrueNAS: s3.doku-lab.net, scoped buckets and keys, compatibility and negative-access tests](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-068-garage-on-truenas-s3-doku-lab-net-scoped-buckets-and-keys-co.md) · [TASK-065 — Storage foundation on backup-pool: datasets, zvols and quotas as code, capacity monitoring](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-065-storage-foundation-on-backup-pool-datasets-zvols-and-quotas.md) · [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md) · [TASK-071 — Object-storage consolidation: Plane's bundled MinIO and other S3 consumers move to Garage](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-071-object-storage-consolidation-plane-s-bundled-minio-and-other.md) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [Garage v2 admin API](/docs/reference/external/garage-v2-admin-api) · [TrueNAS 25.10 periodic snapshot and replication tasks](/docs/reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks) · [Plane 1.5.1 on an external S3 store, and Garage v2.6.0's S3 API](/docs/reference/external/plane-1-5-1-external-s3-and-garage-s3-api) · [Plane Community Edition on k3s](/docs/guides/plane) · [Data services: inventory and consolidation](/docs/architecture/data-services) · [TrueNAS: metrics, alerts, apps and storage as files](/docs/guides/truenas-metrics-alerts-and-apps-as-files) · [Adding a service](/docs/guides/adding-a-service)
 
@@ -32,7 +32,7 @@ API reference: [REF-garage-v2-admin-api](/docs/reference/external/garage-v2-admi
 |---|---|---|
 | Garage, one node, replication factor 1 | TrueNAS app `garage`, 2 CPUs, 2 GiB | one copy of every object: **not resilient** |
 | Disk (since 2026-12-06) | pool `fast-pool`: one NVMe disk (1 TB, pve-core's former boot disk), a single-disk stripe | **one disk, not redundant**. Moved from `backup-pool` (USB) on 2026-12-06 (the old datasets there deleted on 2026-12-07). Its copy: hourly ZFS snapshots replicated to `backup-pool` (#720, [Backup and recovery](#backup-and-recovery)) |
-| Data | `/mnt/fast-pool/garage/data` (refquota 120 GiB: a quota until #720, TASK-065) | on `fast-pool` |
+| Data | `/mnt/fast-pool/garage/data` (refquota 256 GiB since 2027-01-01, #1107; 120 before) | on `fast-pool` |
 | Metadata (LMDB) | `/mnt/fast-pool/garage/meta` (quota 10 GiB) | fsync on; Garage's own snapshot every hour |
 | Metadata snapshots | `/mnt/fast-pool/garage/metadata-snapshots` (quota 1 GiB, #720; before: the app's volume in `fast-pool/ix-apps`) | Garage keeps the last two; inside the recursive ZFS snapshot of `fast-pool/garage`, so they travel to `backup-pool` with the rest |
 | Configuration file | the app's volume `config` | rewritten from the form at every start |
@@ -334,11 +334,11 @@ In order; each step says what it prints. Steps 1 to 3 assume TASK-065 created th
 ### Quotas
 
 A bucket may carry a quota (`quota.max_size` in `services/garage/buckets.yaml`). `tests/garage.py` holds the sum of
-all quotas to **at most two thirds** of the layout's capacity (120 GiB: at most 80 GiB). Today the sum is exactly 80:
-`doku-pg-backup` 40, `openproject-attachments` 20, `penpot-assets` 20. A further quota, or a larger one, means lowering
+all quotas to **at most two thirds** of the data dataset's refquota (256 GiB since 2027-01-01, #1107: at most 170 GiB).
+Today the sum is 160: `doku-pg-backup` 40, `openproject-attachments` 20, `penpot-assets` 20, `boot-images` 80. A further quota, or a larger one, means lowering
 another first, or a decision to raise the bound.
 
-Why two thirds. The bound was one half when TASK-070 set it (commit `9b29c557c`). It kept room for the buckets without
+Why two thirds (the figures of the time, 120 GiB). The bound was one half when TASK-070 set it (commit `9b29c557c`). It kept room for the buckets without
 a quota (Plane's uploads at the time), not for an operational or recovery reason. #683 raised it so that Penpot's
 assets could get a cap instead of none. The operator approved the change on 2026-12-21 (#683), after the lead checked
 (read-only, the same day):
@@ -454,18 +454,18 @@ state: the metadata database (buckets, keys, object index, the node's identity a
   pools; nothing leaves the house (the backup matrix's *Outside `backup-pool`*). Garage has **no S3 versioning or
   object lock**: an object overwritten or deleted through S3 is gone from Garage at once and lives on only in the
   snapshots, 48 h for the hourly ones and 35 d for the daily ones; one you must keep longer is gone after that.
-- **Room on `fast-pool`**: Garage's three live datasets are capped by `refquota` (120 GiB, 10 GiB, 1 GiB), which
+- **Room on `fast-pool`**: Garage's three live datasets are capped by `refquota` (256 GiB, 10 GiB, 1 GiB), which
   counts only their live data, not by a `quota`, which would count their snapshots. With a quota, the snapshots would
   turn into write errors in production Garage. Those snapshots are 35 days of deleted blocks on `data`, a full copy
   of the metadata database every hour on `metadata-snapshots` (about 83 kept), and everything the replication holds
   while it fails. They take room from `fast-pool` itself instead (`TrueNASPoolFilling`), and `GarageAlmostFull`
   watches the room under each refquota. Applying the file removes the quotas set before #720: raising a ceiling is
   never refused. The safeguard removed, and why (the operator asked for it in writing, #720): the quota of 120 GiB on
-  `data` and 10 GiB on `meta`. What stays is the same figure as refquota, so Garage's own writes are capped exactly as
+  `data` and 10 GiB on `meta`. What stayed is the same figure as refquota, so Garage's own writes are capped exactly as
   before. What is no longer capped per dataset is the room the snapshots take, bounded instead by their retention,
   by `fast-pool`'s capacity and by two alerts (`TrueNASSnapshotSpaceLarge`, `TrueNASPoolFilling`).
-- **Room on `backup-pool`**: the replica's parent `backup-pool/backups/garage` holds 25 GiB (the operator's decision
-  on #743: the repository grew 0.33 GiB a day); `TrueNASQuotaFilling` warns at 80 %. The replica holds what Garage holds (3.6 GiB in
+- **Room on `backup-pool`**: the replica's parent `backup-pool/backups/garage` holds 256 GiB (the operator's decision
+  of 2027-01-01, #1107: the boot images are in the copy; 25 GiB before, #743); `TrueNASQuotaFilling` warns at 80 %. The replica holds what Garage holds (3.6 GiB in
   2026-12) plus what was written and deleted within 35 days. PostgreSQL's repository is most of that: each weekly full
   backup of size F stays pinned 35 days after it expires, about 5 x F, plus the WAL of those days. **Before the
   apply** the lead reads the repository's size (`make postgresql-backup-info`). If 5 x F and the WAL do not fit in
@@ -493,7 +493,7 @@ A backup failure never stops Garage: no limit that counts snapshots or the repli
 
 ### Applying it (the lead)
 
-1. The repository's size first (`make postgresql-backup-info`, "Room on `backup-pool`" above): the 25 GiB must hold
+1. The repository's size first (`make postgresql-backup-info`, "Room on `backup-pool`" above): the replica's quota must hold
    about five full backups and their WAL, or the quota is raised by a decision before the apply. The media's
    consumption too (#743 lowers its quota to 25 GiB; the tool refuses a quota below what is used).
 2. `make truenas-storage-plan` (store path `/truenas`): it shows `fast-pool/garage/metadata-snapshots` and

@@ -8,7 +8,7 @@ editor: markdown
 
 # AGENTS.md
 
-> **Source:** doku-automation/doku-netbox-sdk · commit [98762c7648f9](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/commit/98762c7648f96b79bee9282f4e2e9ad4436a5933/AGENTS.md) · `AGENTS.md` · [on v0.5.0](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.5.0/AGENTS.md)
+> **Source:** doku-automation/doku-netbox-sdk · commit [c699ccf88d63](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/commit/c699ccf88d63d4d77f73c932818eb28099939ed6/AGENTS.md) · `AGENTS.md` · [on v0.7.0](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.7.0/AGENTS.md)
 
 Guidance for people and coding agents working on `doku-netbox`.
 
@@ -25,7 +25,7 @@ src/doku_netbox/
   plan.py        compute_plan: read-only reconciliation -> Plan; Planner (public: planner_factory, Planner.key)
   apply.py       apply_plan: preflight checks, then creates/updates from the plan only
   allocation.py  allocation check of a saved OpenTofu plan; next free VMID/address
-  hardware.py    a hardware observation (`doku.hardware-observation/1`) bound to a device and reconciled as a plan
+  hardware.py    a hardware observation (`doku.hardware-observation/1`) bound to a device and reconciled as a plan; `fill_device`, `fill_primary_mac`, `fill_inventory_item`: the fill-only rule for single observed fields, public (conflicts in `Planner.conflicts`)
   guards.py      facts a plan read and relied on without writing (`guard` of an operation): checked in apply's preflight and again at the write
   installation.py an installation result (`doku.installation-result/1`) read with the contract's consumer rules and reconciled as a lifecycle move
   hosts.py       resolve a host, reserve addresses, lifecycle state, host intent (`doku.host-intent/1`)

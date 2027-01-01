@@ -16,7 +16,7 @@ dateCreated: '2026-12-04T00:00:00.000Z'
 
 # Disposable VM
 
-> **ID:** GUIDE-disposable-vm · **Type:** guide · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [eb5783714521](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/eb578371452140e2f28dbc664e6ac21671bd5cc1/docs/guides/disposable-vm.md) · `docs/guides/disposable-vm.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/disposable-vm.md)
+> **ID:** GUIDE-disposable-vm · **Type:** guide · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [14e3b293b491](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/14e3b293b4913796035dfe1cdb8f075b0d3a8e49/docs/guides/disposable-vm.md) · `docs/guides/disposable-vm.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/disposable-vm.md)
 >
 > **Related:** [TASK-058 — First operational workflow: provision a disposable Linux VM from one CLI](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-058-first-operational-workflow-provision-a-disposable-linux-vm-f.md) · [TASK-061 — doku-netbox v0.2.0: disposable leases and plan-file allocation checks](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-061-doku-netbox-v0-2-0-disposable-leases-and-plan-file-allocatio.md) · [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-021: autonomous engineering program, standing authorization and repository organizations](/docs/decisions/adr-021-autonomous-engineering-program-standing-authorization-approv) · [Proxmox installation media on the shared storage `media`](/docs/guides/proxmox-installation-media)
 
@@ -83,7 +83,9 @@ and its three custom fields once and leaves a released slot's VM record alone.
 disk; `up --machine installer` (medium only) that of the installation run (#1107 step 3, `make
 proxmox-install-validate-install`): UEFI, 4 GiB, a 32 GB installation target and a 4 GB disk that must survive; `up --machine single-stick` (medium
 only) that of the single-stick run (#1236, `make proxmox-install-validate-single-stick`): the installer's disks with
-8 GiB, for the installer image held in memory. The
+6 GiB, for the installer image held in memory; `up --machine storage-protection` (medium only) that of the
+storage-protection cases (#1236 increment 2): UEFI, 6 GiB, two 32 GB targets on scsi1 and scsi2 (a ZFS mirror) and two
+4 GB disks on scsi3 and scsi4 that must survive. The
 plan policy refuses any other shape (firmware, EFI disk, disks, memory) for such a lease, and the standard machine is
 unchanged. The VM gets the operator's public key
 (`--ssh-public-key-file`, default `~/.ssh/id_ed25519.pub`): Ed25519 only, any other key is refused (exit 2) before
@@ -96,8 +98,9 @@ shared on `pve-lab`, `up` stops with exit 2: a copy in `local:import` is never u
 ## What `up` does
 
 1. Takes `.local/disposable/.lock` (flock; another run waits up to five minutes, then exit 3).
-2. Preflight, read-only through the Proxmox API: `pve-lab` online, enough free memory (VM plus 1 GiB), the `media` storage
-   active and shared with the `import` content type, the image present, at least one slot VMID free.
+2. Preflight, read-only through the Proxmox API: `pve-lab` online, enough free memory (VM plus 1 GiB), the thin pool
+   `local-lvm` with the machine's disks in full free plus 8 GiB for the guests beside it (`DISK_HEADROOM`), the `media`
+   storage active and shared with the `import` content type, the image present, at least one slot VMID free.
 3. `doku-netbox lease acquire --role disposable --owner … --ttl …`: the slot's address becomes `active`, its VM
    record `active` with the lease fields. Exit 3 (slot taken meanwhile) is retried twice; any other failure is not.
    The lease must match the slot table above; its VMID must not exist and no `vm-<id>-*` volume of it may be left

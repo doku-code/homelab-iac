@@ -10,13 +10,13 @@ tags:
 - hardware
 - network
 editor: markdown
-date: '2026-12-31T00:00:00.000Z'
+date: '2027-01-01T00:00:00.000Z'
 dateCreated: '2026-11-21T00:00:00.000Z'
 ---
 
 # Infrastructure inventory
 
-> **ID:** DOC-infrastructure-inventory · **Type:** reference · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [fdec88d614f7](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/fdec88d614f7f110f0b2667c48fe7d4feddecdd7/docs/reference/infrastructure-inventory.md) · `docs/reference/infrastructure-inventory.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/infrastructure-inventory.md)
+> **ID:** DOC-infrastructure-inventory · **Type:** reference · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [a2f38e7c8062](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a2f38e7c806257b7c80aa0c50569af66a0e91a3f/docs/reference/infrastructure-inventory.md) · `docs/reference/infrastructure-inventory.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/infrastructure-inventory.md)
 >
 > **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [M013 — NetBox inventory and IPAM](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M013-netbox-inventory-and-ipam.md) · [TASK-030 — NetBox as the full inventory: real hardware, ports, cables, guests and diagram plugins](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues.md) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)
 
@@ -46,9 +46,19 @@ The reviewed plan is the plan applied (ADR-034). `make netbox-plan` saves the pl
 NETBOX_PLAN_DIGEST=sha256:…` writes that file as it is, nothing computed again. It refuses, with nothing written:
 - another digest or an edited file;
 - a plan older than its snapshots allow (24 hours);
-- a plan whose objects changed in NetBox since it was made.
+- a plan whose objects changed in NetBox since it was made;
+- a plan that holds a conflict (`make netbox-plan` refuses it too, with nothing saved).
 
 The 15-minute autosync plans and applies in one run (`netbox-sync.py sync`).
+
+What a host reports about itself only fills what NetBox holds empty (doku-netbox's fill-only rule, ADR-034, since
+doku-netbox 0.6.0): the device's serial number, each port's primary hardware address, and the processor, memory
+modules and disks as inventory items (matched by serial number, then by name). A different value that NetBox holds
+is a conflict, never an operation: another serial number, another primary address on the port, an address recorded
+on another device, a part recorded with another serial or part number. NetBox keeps it until a person corrects NetBox
+or the observation. The autosync writes everything else and prints each conflict, with values shown only as
+fingerprints or shortened addresses. It also keeps the conflicts of its last run in `.local/netbox/sync-conflicts.txt`
+(mode 0600, rewritten on every run, a first line with the time and the count).
 
 A device marked `lifecycle: true` in `services/netbox/inventory.yaml` belongs to the host lifecycle (doku-netbox, ADR-034).
 The reconciliation never writes the fields that lifecycle owns: its status, serial, asset tag, configuration context,

@@ -15,7 +15,7 @@ dateCreated: '2026-12-30T00:00:00.000Z'
 
 # Proxmox VE automated installation
 
-> **ID:** GUIDE-proxmox-ve-automated-installation · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [38db861ffe8e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/38db861ffe8e79af5eb5fd18a73296a23b0c6a0e/docs/guides/proxmox-ve-automated-installation.md) · `docs/guides/proxmox-ve-automated-installation.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-ve-automated-installation.md)
+> **ID:** GUIDE-proxmox-ve-automated-installation · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [0dd80e08f2a5](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/0dd80e08f2a50254879122330d3e516a5cd6828b/docs/guides/proxmox-ve-automated-installation.md) · `docs/guides/proxmox-ve-automated-installation.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/proxmox-ve-automated-installation.md)
 >
 > **Related:** [Proxmox VE 9.3: automated installation (pins and the behaviour the generator relies on)](/docs/reference/external/proxmox-ve-9-3-automated-installation) · [Proxmox Backup Server 4.2: unattended installation, proxmox-backup-manager and the cluster side](/docs/reference/external/proxmox-backup-server-4-2-unattended-installation-proxmox-ba) · [ThinkStation P340 Tiny with Intel AMT: operator procedure, phases A to M](/docs/guides/operator-procedure-p340-amt) · [Beelink mini PC (`pve-rack`, former `pve-infra`): operator procedure, phases A to M](/docs/guides/operator-procedure-pve-rack) · [Discovery and installation USB sticks: preparation on the Mac](/docs/guides/operator-media-preparation-mac)
 
@@ -329,17 +329,27 @@ none for a standalone profile, a cluster's name for a member's.
 | Profile | For | Cluster | Storage |
 |---|---|---|---|
 | `rack-utility` | `pve-rack`: a non-critical rack utility host | standalone, permanently | one disk, LVM on ext4 |
-| `cluster-member` | the three P340, one profile shared | member | one disk, ZFS without redundancy |
+| `cluster-member` | the three P340, one profile shared | member | one disk, LVM on ext4; a second disk stays untouched |
 | `validation` | the disposable validation machines | standalone | one disk, LVM on ext4 |
 
 `validation` equals `rack-utility` on every key but its description and role (`tests/proxmox-install.py`), so the VM run
-proves what `pve-rack` installs. ZFS for the P340 is provisional: the operator confirms it with the first P340's plan.
-No VM run installs ZFS yet (the post-installation read expects an LVM volume group): a ZFS validation run is a
-prerequisite of the first P340 installation (phase B).
+proves what `pve-rack` installs, and the P340's storage with it: one NVMe for Proxmox, LVM on ext4, never a mirror; a
+second NVMe is optional, holds guests, and the installation never touches it (operator, 2027-01-01, #1099 comment 5545).
 
 Each installs on one disk of at least 32 GB and powers off when done: the stick would otherwise boot the automatic
-installer again. A mirror needs two exact identities, which one answer file cannot name (one value per filter key, no
-alternation; `disk-list` names devices): it waits for the gate of step 3.
+installer again. The package also installs one multi-disk shape, a two-disk ZFS mirror (`disks: 2`, `zfs.raid: raid1`;
+#1236): an answer file holds one value per filter key, so the first target is named by its first identity key
+(`ID_SERIAL`) and the second by the next key it has that the first does not use (`ID_SERIAL_SHORT`, else `ID_WWN`),
+with `filter-match = "any"`; the input is refused unless each filter matches exactly one disk of the input, and when the
+second target has no such key. That the installer then takes exactly these two disks is an assumption until a
+validation run shows it, and the plan says so. The mirror is a validation profile only (`validation-mirror-zfs`, made by
+`validation.validation_profiles`), not one of the site's, until a machine's plan confirms a layout (the lead, #1236
+comment 5322). So is `validation-nvme-ext4`, the storage-protection NVMe cases' profile: `validation` with a 16 GB
+minimum, because `validation` keeps rack-utility's 32 GB and an NVMe image of that size does not fit the validation
+host's `local` (the installer itself only needs the swap to be at most half the disk). Whatever settings file a stage
+is given, it refuses a profile on two disks that is not the validation mirror, and a profile of either name that is not
+exactly what that name makes from `validation` (`validation.check_validation_only`); an input naming either is
+refused unless its domain is `validation.invalid`, the validation machines' own.
 
 **`member` joins nothing.** A member profile installs the same standalone system as a standalone one: joining the
 cluster stays a separate, approved operation. The answer file and the first-boot script contain no cluster command
@@ -365,6 +375,8 @@ one file per fact, each recorded with its exit status. It configures one thing: 
 (`PermitRootLogin prohibit-password`), checked with `sshd -t` before ssh reloads and removed again when the check
 fails (#1107, review 2, decision 3); the console and the web interface keep the password. It joins nothing and sends
 nothing: the post-installation verification and the Ansible handoff read it over SSH (later steps).
+
+Its last step writes the report onto the provisioning stick, when exactly one is attached (#1236, comments 5488, 5493 and 5510): a whole disk that is removable and on USB, with one partition labelled PROVBOOT and one PROVDATA, whose PROVDATA holds the stick's manifest (`stick.json`, contract `doku.provisioning-stick/1`). PROVDATA is first mounted `ro,noload` to read the manifest, then unmounted; only a disk whose manifest is a provisioning stick's is mounted read-write, for the write only. Both mounts are `nosuid,nodev,noexec,nosymfollow` with `errors=remount-ro`, whatever the file system's own error behaviour. The report goes to `results/<host>-<time>.json` (`doku.first-boot-report/1`), created exclusively (an existing file is never overwritten). It runs once (its log, `/root/doku-install-report/stick`, written before it starts, marks it), detached from the first-boot script (`systemd-run --no-block`, at most 300 s), each command bounded to 20 s with a kill 5 s later, the mount point unmounted whenever it is mounted; every error is logged and ignored: it can neither fail nor hold up the first boot. Two such disks: none is used; none: nothing changes. Nothing on the stick is executed, and only its manifest is read. The file is a claim, not a proof: the controller compares it with what the verification reads over SSH and never marks a host installed from it alone.
 
 ## The single stick (#1236, to be proven on a VM)
 
@@ -396,7 +408,7 @@ committed, published or copied to the installation media share, and deleted with
 
 `make proxmox-install-validate-single-stick PROXMOX_VALIDATION_APPROVED=yes DISPOSABLE_OWNER=<who>` (optionally
 `PROXMOX_ISO_DOWNLOAD=yes`, which also fetches the pinned live image, and `DISPOSABLE_KEEP_ON_FAILURE=yes`) proves it on
-a `single-stick` slot (the installer machine with 8 GiB; Secure Boot off, no TPM), as the installation run does up to
+a `single-stick` slot (the installer machine with 6 GiB; Secure Boot off, no TPM), as the installation run does up to
 the plan and the release, then with four sticks on the same VM, each attached as a USB disk by one fixed QEMU `args` line whose only
 variable is the image's path (derived and checked by pattern on the host) and booted ahead of the blank target:
 
@@ -424,6 +436,189 @@ line naming a password or holding a crypt hash, as those lines do. The run is th
 after a security review of its host scripts. Not proven by it: Secure Boot and a TPM, power cuts around the flag, the
 RAM minimum, removing the stick early, a real machine (the assessment's experiments 3 to 9).
 
+The storage-protection cases (#1236 increment 2, built, not run yet) use the `storage-protection` machine (two 32 GB
+targets, two 4 GB disks to keep) and two NVMe disks, which Proxmox cannot give a VM: each is a sparse raw image on
+`local` (15 GiB, 16.1 GB, the NVMe cases' target, at or above their profile's 16 GB minimum; 2 GiB, a disk to keep, with an ext4 file system; before the lease the run asks for both images, a stick and 2 GiB free on `local`, about 23.4 GiB), root's only, named for the VM, attached by one fixed
+QEMU `args` template per slot with a synthetic serial. The host scripts attach them only to a machine with those disks,
+refuse to make them when either exists or `local` has less free than both images' whole size and 2 GiB, read the
+`args` back before every start, and accept at every stop exactly one of six combinations (the stick, the stick with
+both disks, both disks, both with the first booting first, both with the second given first for the "order" case, both
+with the second reporting the short serial QEMU gives `scsi2` for the "ambiguous" case), refusing any other; the
+leftovers read names the images too.
+
+`make proxmox-install-validate-storage-protection PROXMOX_PROTECTION_GROUP=<group>` (`PROXMOX_VALIDATION_APPROVED=yes`)
+runs one group of the cases on one VM at a time: `refusals` (a pool `rpool` or `dokuforeign` beside the mirror, a
+volume group `pve` beside ext4: each refused at the input stage for the signature of the disk kept out, nothing made
+after the input), `mirror`, `rpool-beside-ext4` and `pve-beside-zfs` (each on its own VM, so on blank targets), and
+`nvme` (the NVMe target, the "order" case observed with the NVMe disks in the other order and installed with them in
+the first, and the "ambiguous" case: a mirror whose second target's `ID_SERIAL_SHORT` an NVMe disk also reports,
+refused at the input stage; when the VM's observation shows no such collision, the report says "not provable on this
+VM" with what was seen). From the VM's Debian system the run installs lvm2 and, where a pool is made or listed, ZFS
+built by DKMS from contrib of the VM's own release (its time in the report), so that Debian's own boots activate no
+volume group and import no pool. ZFS is built for every kernel image in `/boot`, not only the one that runs: the first
+refusals run lost it at the first restart, where cloud-init's package upgrade had installed a newer kernel that booted
+then (#1236, comment 5409); apt's daily timers are masked so that no kernel arrives during the run, each boot of the
+Debian system must then load the module or the run stops there, naming the kernel, and the report and every listing
+record the kernel that runs and DKMS's state. It makes the foreign metadata, observes, and lists every disk's partition table,
+signatures (`blkid -p`), importable pools (listed, never imported) and volume groups (read-only) before and after each
+case. A refused case shows both that the refusing stage ran and that the protected disks are unchanged: every disk's
+SHA-256 with the VM stopped before and after the refusal, every disk's listing (the kernel's device name and number
+aside, which follow the enumeration from one boot to the next: #1236 comment 5433) and the kept pool or volume group
+compared after it (the operator's requirement of negative tests). An installed case compares every disk that is no
+target (the Debian disk and the 4 GiB ones whole, a larger one by its first 64 MiB) and its listing, and checks the mirror (one `rpool`, a mirror on exactly the two targets), the
+kept pool or volume group (same name, same disk); the report gives the kept disk's listing in full for
+`rpool-beside-ext4` and `pve-beside-zfs`. Not run yet: the host scripts and this run get a security review first.
+
+### The single-media flow (#1236 increment 3, built, not run yet)
+
+`... media-stick --settings S --workdir W --release R/release --live-iso L [--bundle W/bundle/<host>]...` writes a
+stick with no answer, no flag and no plan: its live entry starts the flow on the console (`media.py`), and each bundle
+(the `bundle` stage's directory: the input, the envelope, the settings and the root password's crypt, never the password)
+lies on `PROVDATA`. Without a bundle it is the universal stick: it discovers and reports, nothing can be installed. At
+each boot the flow identifies its own stick, clears what a live boot must not find in force (an answer file first, then
+the flag), runs the boot step when a handoff waits, then discovery and the console; a confirmed handoff restarts the
+machine into the boot step, which reads everything again and either arms the installer once or refuses.
+
+- The live entry passes `live-media=removable-usb`: live-boot looks for its image on removable USB disks only, and
+  mounts no other disk, not even read-only (which would replay an unclean ext4 journal). Its cost: a provisioning medium
+  that does not present itself as removable USB (an SSD in a USB enclosure) does not start the live system. The flow
+  refuses before any mount of its own when its disk is not removable USB, when the partition it started from is not the
+  one GRUB passed (`doku.partuuid=`), or when another disk carries one of the stick's labels or identities.
+- It also passes `nonetworking`: otherwise live-boot configures every wired card for DHCP, and the machine is on the
+  network before discovery. Cards stay down; the flow raises each one briefly, without an address, to read its link.
+- The launcher checks itself and the package against `SHA256SUMS`. That protects against an incomplete or corrupted
+  copy, not against someone who can write the stick. Physical custody of the stick is the operator's.
+- A stick is sensitive from the confirmation until its next live boot (the answer with its crypt is on it). Removing the
+  crypt is an unlink: the password's strength is what protects it afterwards.
+- The boot step refuses a confirmation more than 15 minutes old or from the future, and the envelope keeps its own
+  window. Both times are measured by the machine's clock. An RTC kept in local time shifts the windows by its offset,
+  and the confirmation's refusal shows both times. It compares the two boots without the kernel's device names, which
+  follow the enumeration, and inside one boot exactly.
+- From `h` on, while the handoff is in force, every screen shows a line saying that `q` restarts into the installation
+  and `x` cancels the handoff; `x` works on every screen. Any other end of the console (an error, a termination, the
+  terminal gone) clears the handoff and says so; Ctrl-C is ignored while the flow runs. A refusal's reasons stay on the
+  screen until a key is pressed, and beside the refused handoff (`PROVDATA/refused/<time>-<digest>/refusal.txt`). Only a
+  key pressed once its prompt shows counts: keys typed before it are dropped, as is a line typed before the question
+  that picks one of several bundles.
+- No network is configured. Each wired card that is down is set up for a moment to read its link (#1236, comment
+  5510): IPv6 disabled on it first (no link-local address, so no router or neighbour solicitation and no duplicate
+  address detection), no address, no DHCP; every such card set up first, then one wait of at most 20 s for all of them (a slow port is not read as without a link); its carrier and speed read; the card set down again. Whether a card is up is read from IFF_UP in its flags, not its operstate. A card already up, or
+  whose IPv6 could not be disabled, stays "not read", and then only the base plan's card can be chosen. The console
+  shows the link; the boot step leaves it out of its comparison across boots. A card whose own firmware sends frames
+  (LLDP) does so outside what the flow controls. The run proves the silence on the VM by the frames its card sent.
+- At each live boot the console names every first-boot report found on the stick (`results/`): its host, its time and
+  its SHA-256, read bounded and never trusted.
+
+`make proxmox-install-validate-single-media PROXMOX_MEDIA_GROUP=ext4|mirror|onsite` (`PROXMOX_VALIDATION_APPROVED=yes`, the
+storage-protection runs' gates; built, not run yet: its host scripts get a security review first) proves the twelve
+points of #1236 on one `storage-protection` VM with one reusable stick, the console driven over the serial port with
+keys as an operator would. `ext4` changes the target on the console to the envelope's other candidate (the installation
+result names the plan the console handed off); `mirror` installs the two-disk ZFS whose set the envelope fixes, and shows
+point 4 as the refused exchange, a target kept out and the undo; `onsite` is the on-site selection below (the next
+paragraph after the list). In order:
+
+1. The kept disks (comment 5499 (c)): an old stick image on a 4 GB disk (the stick's labels, the flag set, an answer, a
+   handoff) and an ext4 left unclean on the other (the VM stopped hard, its journal not replayed). A live boot of the
+   universal stick must refuse before any mount; every disk and the stick are compared. The old stick is wiped from
+   Debian before the rest (the flow refuses any copy of a stick).
+2. Debian with the stick attached, under Debian's generic kernel (the tools step installs `linux-image-amd64` and makes
+   it GRUB's default: the genericcloud kernel is built without USB, so the stick would not exist there; the first run,
+   2027-01-01). `media.usb_ready` refuses before the wipe and the observation unless the kernel that booted is not a
+   `-cloud-` one and exactly one removable USB disk is there. Then the observation, the input (the stick one more
+   excluded disk), the plan, the envelope
+   (for `ext4` the second 32 GB disk one more candidate, authorized in its second step), the bundle, the machine's stick.
+3. Point 12: a stale plan and an expired envelope, each on a stick of its own built offline with a handoff already on it;
+   the boot step itself must refuse each (its reasons in the report), nothing installed, the crypt removed, every disk
+   as it was. After the key the run waits for the case's own line (the stale bundle offered without its credential,
+   the expired one refused with no crypt left), never for a line of the refusal, and only then types `q`.
+4. Points 1 to 7: the launcher's lines, screens 1 to 7, point 4, the host name, the handoff, `q`; the next boot's step
+   arms; the installation powers off; only the targets written. The VM's card is counted on the host (its tap): the
+   guest must have sent no frame over both live boots, or `media.network_silent` fails.
+5. Points 8 and 9: the first boot with the stick attached (its report onto the stick), the installed system read with it
+   off (`READ_INSTALLED`, or `READ_INSTALLED_ZFS` for the mirror: the pool imported read-only under an alternate root),
+   the key pinned, the checks over SSH, and what waits for Proxmox's first-boot units (evidence).
+6. Points 10 and 11: a live boot of the stick reads the report back, its SHA-256 the one the system's files give, names
+   the machine's `used/` handoff and offers no bundle (review only; its crypt already removed), installs nothing and
+   writes no disk.
+
+`onsite` runs the same steps with an on-site selection's bundle: before the observation, Debian makes the first 32 GB
+disk an existing installation (an LVM physical volume, `OLD_INSTALL`); the controller's stage makes the authorization in
+its two steps from the intent (the input without its hardware), the run authorizing it as it does the ext4 group's
+envelope; no control of point 12 (the ext4 group's). On the console nothing is preselected (no disk marked ERASE); the
+disk is found by its serial line and chosen with Space, its one `lvm2_member` acknowledged with `a`, the card chosen on
+screen 3; the host name alone must be refused, then the host name, a space and the disk's short identity confirm. The
+second 32 GB disk and the kept disks must stay unchanged. Debian with the stick attached reads the handoff back from
+`used/` (`READ_USED`, read-only, the journal not replayed): the plan the boot step armed, bound to that disk alone, whose
+input the installation result and the verification use.
+
+The stick's `args` are two fixed templates of their own with `removable=on` (ahead of the boot order for a live boot,
+without a boot index when attached), in the list every stop compares exactly. `report.md` gives each point with the
+checks that show it; the screens are kept as text. Each live boot's console is written to `console-<boot>.txt` as it
+arrives (whole lines, through the same filter as the report), so it can be read while the run goes on and survives a
+failure; a control stops at the first awaited line that does not come, naming it and the console's last line, and never
+types a key blind (the second ext4 run, 2027-01-01).
+
+### On-site selection (#1236, the operator's reprioritization of 2027-01-01; built, offline tests only)
+
+For a machine the controller has not observed, in one visit: boot the stick, read the hardware summary, choose the
+disk and the network card, review the host name and the network values, read the final summary, type the host name,
+install. The controller makes the machine's bundle with no hardware identity (`... onsite-bundle --settings S --intent
+N --workdir W --decision REF [--valid-hours H]`): the intent of one named host (host name, domain, address and prefix,
+gateway, DNS, profile, public keys, the secret reference), in two steps, the authorization's digest authorized between
+them, valid 24 hours by default and at most 72 (several machines racked over more than one day). Its contract:
+[`doku.onsite-authorization/1`](/docs/guides/provisioning-data-contracts).
+
+- One target disk exactly, a profile of one disk (ext4 on LVM for the P340; a second NVMe may be absent or an identical
+  model and stays untouched). Nothing is preselected: no disk is the target and no card the management card until the
+  operator chooses them.
+- The storage screen lists each disk's kernel name, model, size, serial and existing signatures. The stick, a
+  removable or a USB disk and two disks that no stable identity tells apart are never offered (`never`). The target's
+  signatures are acknowledged one at a time (`a`); until each is, the plan is refused. Every other disk is excluded and
+  never written: the answer file selects the target by its identity alone.
+- The card is chosen among the wired cards with a link (read as the flow reads links). The host name, addresses and
+  DNS are the intent's and shown for review only: a different value is a change for the controller (a new bundle),
+  not typed here.
+- A known machine is never offered an on-site bundle (review 5559, finding 1): when a bundle's input names this
+  machine, usable or not, only that bundle is offered (an unusable one: review only), without a question. A machine a
+  `used/` handoff names was installed from this stick already: no bundle at all, review only. For both, one value of
+  the identity (the serial or the UUID) is enough; a bundle whose input cannot be read may name the machine, so no
+  on-site bundle is offered either (review 5565). The console says which applies. With more than one on-site bundle and none naming the machine, the launcher asks for the host name of the
+  one to use; anything else, or no bundle, is review and report only.
+- The approval screen shows every signature kind of the target in full, the machine's serial and UUID, and, for an
+  LVM, ZFS or RAID member, `THIS DISK HOLDS AN EXISTING INSTALLATION`. On site such a disk is confirmed with the host
+  name, a space and the disk's short identity (the last six characters of its serial, shown in the prompt): the host
+  name is the new host's and would not show the mistake on the wrong machine (finding 2).
+- From the plan on nothing differs from a known machine: the typed confirmation bound to the plan's digest, the 15
+  minutes, the boot step's rechecks (the authorization's digest and window, the settings and first-boot script it
+  binds, every field of the intent), the one-time flag, the crypt removed after use or refusal. A refused handoff that
+  is unreadable or does not name this machine removes every on-site crypt (which one it came from is unknown). An
+  authorization expired by the stick's clock is reported and not offered; its crypt stays (a clock that runs ahead
+  must not cost the next machines theirs): it goes with the image at the workstation. The stick keeps each reading
+  the console uses (`observations/*-console.json`: the start reading and each re-read), so the input's observation
+  digest names a kept file.
+- The site's stick, for the three P340 first (pve-rack is installed from the official stick, and the wrapper refuses
+  it until its repurpose plan is applied): `make proxmox-install-onsite-stick PROXMOX_DEVICES="pve-k3s-01 pve-k3s-02
+  pve-k3s-03" PROXMOX_DECISION='<work package and comment>' PROXMOX_COUNTRY=.. PROXMOX_TIMEZONE=..
+  PROXMOX_KEYBOARD=..` (the keyboard the operator types on; the three are required, the repository declares none)
+  (`scripts/proxmox-install-onsite.py`) makes each host's intent from what the repository declares (the site's network
+  context, the device's primary port or the address whose `reserved_for` names it, the one deployment profile of its
+  type's hardware profile, the keys the workstation trusts, `retired_in` for a repurposed device) and the device's
+  NetBox record (read-only token: id, last change, status planned or staged, asset tag). It refuses a device the
+  inventory declares in use, one NetBox records as active or in a cluster, one without an asset tag in NetBox, a
+  management address another inventory entry or NetBox IP record holds, and one that answers (ping, SSH, the Proxmox
+  port; a ping that ends with an error refuses too). The first run prints each authorization and its digest; with
+  `PROXMOX_ONSITE_DIGESTS='<device>=<digest> ...'`, once the operator has authorized them, it removes an earlier image
+  of its own, checks the free space, builds the release first, makes each bundle (the crypt under the secret store's
+  runner for `/hosts/<device>`, key `PROXMOX_ROOT_PASSWORD`, the password reaching openssl on standard input only) and
+  one image, `.local/proxmox-install/onsite/onsite-stick.img` (0600), with its SHA-256, size and earliest expiry; the
+  bundles' directories are then removed, and the pending authorizations only once the image exists (a failure on the
+  way: the same digests work again). One stick per set of machines: a second stick from the same authorization within
+  its window needs its own confirmation at a machine, nothing more (the lead's decision, #1236 comment 5559).
+- To the Mac and onto the stick, with the manual guide's checks of the stick's device: `scp
+  ubuntu@<workstation>:repos/homelab-iac/.local/proxmox-install/onsite/onsite-stick.img .`, compare `shasum -a 256` with
+  the printed SHA-256, then `diskutil unmountDisk /dev/diskN` and `sudo dd if=onsite-stick.img of=/dev/rdiskN bs=4m`.
+- Open: a run on a disposable VM; the P340 itself (to validate on our hardware).
+
 ## The console on the machine (#1235, to be proven on a VM)
 
 `... tui --settings S --observation O --input I --envelope E --answer A --stick ID --out D` is the provisioning
@@ -432,7 +627,8 @@ keyboard only and without colour, at least 80x24 (below it says so), usable over
 shows the machine as observed (memory modules per slot, the management engine's state where seen, each disk's
 existing filesystems on the details view), the approved intent (the `[controller]` fields: a change there is a
 request written into the session report, and offline the screen says plainly that this installation needs a new
-bundle), and the local choices the envelope opens: the target among its candidate disks, a candidate kept out, the
+bundle), and the local choices the envelope opens: the target among its candidate disks (for a mirror, the set the
+plan authorized: a member is kept out or the keeping undone, never exchanged, #1236 comment 5526), a candidate kept out, the
 management card among those allowed (NetBox records which card holds the address: the installation result carries it
 and the reconciliation shows it as a line to review). Each change recomputes the plan and its digest and voids an
 earlier confirmation; typing the host name confirms that one digest; the handoff reads the hardware again (the
@@ -479,8 +675,9 @@ the generator accepts, the input's refusals, the answer
 file's exact structure, the digest's sensitivity, the iso stage on a fake container engine, the console's rules
 without a terminal, its screens as text at 80x24 and 132x43 and its loop on a pseudo-terminal) and the site's
 (`tests/proxmox-install.py`: settings and pins, the seam, the recipe shared with the PBS installer, the wrapper, the Make
-targets; `tests/proxmox-install-validate.py`: the three VM runs against fakes of the workflow, the host, the VM and, for the
-installation run, the package's own stages on its fake engine; the host scripts against fake `qm`, `pvesm` and `pvesh`).
+targets; `tests/proxmox-install-validate.py`: the VM runs against fakes of the workflow, the host, the VM and, for the
+installation runs, the package's own stages on its fake engine; for the single-media run the package's own launcher and
+console on the fake VM's serial port; the host scripts against fake `qm`, `pvesm` and `pvesh`).
 
 ## Operator procedures
 

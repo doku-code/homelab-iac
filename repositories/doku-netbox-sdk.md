@@ -8,7 +8,7 @@ editor: markdown
 
 # doku-netbox-sdk
 
-> **Source:** doku-automation/doku-netbox-sdk · commit [98762c7648f9](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/commit/98762c7648f96b79bee9282f4e2e9ad4436a5933/README.md) · `README.md` · [on v0.5.0](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.5.0/README.md)
+> **Source:** doku-automation/doku-netbox-sdk · commit [c699ccf88d63](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/commit/c699ccf88d63d4d77f73c932818eb28099939ed6/README.md) · `README.md` · [on v0.7.0](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.7.0/README.md)
 
 NetBox inventory, IPAM and reconciliation for DokuLab: plan-before-apply sync from Proxmox and declared
 infrastructure, never deletes. Python package `doku-netbox` (import `doku_netbox`, console script `doku-netbox`).
@@ -130,7 +130,7 @@ file with `apply --plan plan.json --digest <the digest `plan` printed>` (see [Us
 | Configuration file | `--config FILE`, else `DOKU_NETBOX_CONFIG` |
 | Extra CA bundle | `--ca-file`, else `netbox.ca_file` |
 
-The configuration is a YAML file; [`examples/config.yaml`](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.5.0/examples/config.yaml) documents every key. Nothing
+The configuration is a YAML file; [`examples/config.yaml`](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.7.0/examples/config.yaml) documents every key. Nothing
 about an installation is built in: the five tags (`iac`, `discovered`, `needs_review`, `container`, `gone`;
 their slug, name and colour are yours), the custom fields, the site, the
 Proxmox sources and their clusters, where the infrastructure code lives (`iac.description`,
@@ -355,7 +355,7 @@ What `allocation-check` and `next-free` guarantee, and what they do not:
 ### Disposable leases
 
 A *slot* is a fixed name, VMID and address, configured under `leases.pools` (see
-[`examples/config.yaml`](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.5.0/examples/config.yaml)): which role, cluster, tag and custom fields are used is the
+[`examples/config.yaml`](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.7.0/examples/config.yaml)): which role, cluster, tag and custom fields are used is the
 configuration's, nothing is built in. `plan` creates the lease tag, the three custom fields and every slot's
 address as `reserved`, once; afterwards only the lease commands change them.
 
@@ -435,6 +435,13 @@ host, to DHCP or to DNS.
   change (an installation does not declare equipment operational: post-installation configuration and the final validation come first, and
   the move to `active` stays an explicit `host state`); the plan carries review lines only. A failed result plans the move to `failed`, with a
   guard on the device so that a device that changed since is not moved.
+- **Fill-only for single fields** (`hardware.fill_device`, `fill_primary_mac`, `fill_inventory_item`): the rule `reconcile_observation` applies, for a
+  caller that holds a `Planner` and observed one field (a device's serial number and system UUID, a port's primary hardware address, the fields of
+  a part) by its own means. Written while NetBox holds nothing; left alone when equal; a different held value is a `Conflict` in `planner.conflicts`
+  (values as fingerprints or shortened) and never an operation. An empty, unreadable or placeholder observation plans nothing and clears nothing.
+  `reconcile_observation` calls the same functions. `compute_plan`'s plan carries the planner's own `conflicts` list, like `operations` and
+  `review`. `apply_plan` keeps its meaning: a plan with conflicts is refused with nothing written unless `accept_conflicts=True`, and then its
+  operations are written and the conflicts stay open; a conflicting value is in no operation, so it reaches NetBox through neither path.
 - **Resolve** (`hosts.resolve_host`): one read of the device and what hangs on it. Addresses and hardware addresses
   are looked up by `interface_id` and checked on what came back.
 - **Reconcile** (`hardware.reconcile_observation`): reads a `doku.hardware-observation/1` (plain JSON, the collector's contract: the closed schema
@@ -447,7 +454,24 @@ host, to DHCP or to DNS.
   written over, and the plan says so). For a planned device that holds no identity yet the caller names it (`device=`) and the plan says so; the
   device must be planned, staged or offline, and if the evidence contradicts the binding (another device type, a hardware
   address held elsewhere, or hardware addresses held on the device and none observed) nothing is planned. One-sided evidence (NetBox holds a serial, the observation only a UUID) proves
-  nothing either way. It fills what is empty (serial, UUID, interfaces, hardware addresses, parts as inventory items).
+  nothing either way. A machine with neither a usable serial nor UUID (the maker left placeholders) is identified by **every
+  permanent address of its wired cards and its component serials** (memory modules, fixed disks), never by one kind alone:
+  a wired card is not wireless, sits on the PCI bus (a USB or virtual card has no `pci_slot`) and has a universally
+  administered address; a component serial is no placeholder and has letters, digits, `.`, `_` and `-` only. A wired PCI
+  card whose address is unknown, two cards with one address, or two components with one serial, refuse. A device matches
+  when its ports hold every such address, its inventory at least one such serial, and it holds no hardware address that was
+  not observed, unless every observed card and component is on it (then that address is a review line) (bound by
+  `cards_and_components`; the plan's review line names the ports and the inventory items, no value). Refused, with the
+  reason: an address or a serial held by another device, several devices holding the evidence, a device that holds a usable
+  serial or UUID, a device holding addresses that were not observed, and without a device name a partial match. A named
+  planned, staged or offline device that holds part of the evidence (or none) and nothing that contradicts it, no
+  component serial the observation does not show among them, is bound by the argument: what it lacks is recorded then,
+  and identifies it afterwards. The rule is not read when the machine has a
+  usable serial or UUID. Every operation of such a plan carries the evidence as a guard (the devices holding each address
+  and serial, and the device's serial and system UUID), so `apply` refuses it when NetBox changed meanwhile.
+  A part whose serial another device's part holds (a module moved between hosts) is a conflict naming both, never a second
+  record; nothing is changed on the other device.
+  It fills what is empty (serial, UUID, interfaces, hardware addresses, parts as inventory items).
   What differs is a `Conflict` (kind, object, field, held, observed) in `plan.conflicts`, printed and stored in the
   plan file, never written. A firmware version that changed is an *observed change*, planned and
   listed in the review lines, not a conflict. Parts are named as the sync already names them (`CPU`, `Memory N`, the
@@ -610,6 +634,8 @@ Features by version ([CHANGELOG.md](/repositories/doku-netbox-sdk/changelog)):
 - 0.4.0: a failed or interrupted `apply` keeps what it wrote (`.partial`, printed by the CLI); `NetBoxError.method`,
   `.path` and `.status`; `__all__` in `plan`, `observe`, `allocation` and `intended`; `py.typed`; `netbox_url=` for
   `leases.acquire` and `release`; a configuration with an incomplete list entry is refused with exit 2.
+- 0.6.0: the fill-only functions for single observed fields (`hardware.fill_device`, `fill_primary_mac`, `fill_inventory_item`), `Planner.conflicts`.
+- 0.7.0: a machine without a usable system serial or UUID is identified by its wired cards and component serials (`bind_device`, `classify_hardware`, `reconcile`, `repurpose`).
 - 0.5.0: the host lifecycle (`host` commands, `hosts` and `hardware` modules, structured conflicts in the plan file, which is now format `doku-netbox-plan/3`, with a digest; `apply` refuses a plan file with conflicts unless `--accept-conflicts`).
 
 The install block above pins the release published when this was written (0.2.1, with its hashes); a feature
@@ -647,7 +673,7 @@ there and stays as it is.
 
 ## Licence
 
-MIT, see [LICENSE](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.5.0/LICENSE).
+MIT, see [LICENSE](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.7.0/LICENSE).
 
 ## Documentation of this release
 

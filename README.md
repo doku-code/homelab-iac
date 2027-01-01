@@ -10,7 +10,7 @@ editor: markdown
 
 # DokuLab documentation
 
-> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [c025dd57d430](https://git.doku-lab.net/Homelab/homelab-iac/commit/c025dd57d4309e4a5b10b29f6b0259e1caa30042). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
+> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [719fd5b4a234](https://git.doku-lab.net/Homelab/homelab-iac/commit/719fd5b4a234567d4cb4cbb88eaa12148405a304). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
 
 ## Using the platform
 
@@ -19,7 +19,7 @@ What runs, where it answers and how to sign in.
 - [Service catalog](/docs/hubs/service-catalog): Every service of the platform: its site, where it runs, what signs people in and where its data lives.
 - [Network and names](/docs/hubs/network-map): Which name answers where: the LAN's DNS answers, the shared addresses and the route behind each name.
 - [Identity and secrets map](/docs/hubs/identity-and-secrets-map): Who signs in where and through what, and which secret-store path feeds which deployment.
-- By topic: [Platform services](/domains/services) (58)
+- By topic: [Platform services](/domains/services) (59)
 
 ## Operating the platform
 
@@ -31,7 +31,7 @@ The current state, the procedures, backup and recovery, what to do when somethin
 - [Deployment map](/docs/hubs/deployment-map): What deploys what: the OpenTofu root of each guest, the playbook that configures it and the Argo CD application of each service.
 - [Backup and recovery](/docs/architecture/backup-and-recovery): Per service: data, backup mechanism, consistency, restore and its order, state, and whether a copy outside backup-pool is needed; the one-disk failure domain;…
 - [Tracing a failed request](/docs/guides/tracing-a-failed-request): How every name is checked as a person meets it (TASK-104); from a time and a name to the access line, the Authentik event and the application's log; what is re…
-- By topic: [Proxmox hosts and cluster](/domains/proxmox) (44) · [Networking and DNS](/domains/network) (17) · [TrueNAS and storage](/domains/storage) (20) · [Kubernetes and GitOps](/domains/kubernetes) (27) · [Databases and data services](/domains/data-services) (20) · [Garage object storage](/domains/garage) (17) · [Backup and recovery](/domains/recovery) (26) · [Forgejo and CI/CD](/domains/forgejo) (30) · [Procedures](/domains/procedures) (50) · [Troubleshooting](/domains/troubleshooting) (22) · [Security and access](/domains/security) (43)
+- By topic: [Proxmox hosts and cluster](/domains/proxmox) (47) · [Networking and DNS](/domains/network) (17) · [TrueNAS and storage](/domains/storage) (20) · [Kubernetes and GitOps](/domains/kubernetes) (27) · [Databases and data services](/domains/data-services) (20) · [Garage object storage](/domains/garage) (17) · [Backup and recovery](/domains/recovery) (26) · [Forgejo and CI/CD](/domains/forgejo) (30) · [Procedures](/domains/procedures) (52) · [Troubleshooting](/domains/troubleshooting) (23) · [Security and access](/domains/security) (43)
 
 ## Developing the SDKs
 
@@ -44,9 +44,9 @@ The DokuLab repositories, their published releases and how the program builds th
 
 | Repository | Published revision | Status | Documents |
 |------------|--------------------|--------|-----------|
-| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [c025dd57d430](https://git.doku-lab.net/Homelab/homelab-iac/commit/c025dd57d4309e4a5b10b29f6b0259e1caa30042) | live, public | 184 |
+| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [719fd5b4a234](https://git.doku-lab.net/Homelab/homelab-iac/commit/719fd5b4a234567d4cb4cbb88eaa12148405a304) | live, public | 187 |
 | [doku-automation/doku-secrets-sdk](/repositories/doku-secrets-sdk) | v0.1.0 at [d161b01327a8](https://git.doku-lab.net/doku-automation/doku-secrets-sdk/commit/d161b01327a80a267cd848b18793260d1e4b0250) | public | 3 |
-| [doku-automation/doku-netbox-sdk](/repositories/doku-netbox-sdk) | v0.5.0 at [98762c7648f9](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/commit/98762c7648f96b79bee9282f4e2e9ad4436a5933) | public | 4 |
+| [doku-automation/doku-netbox-sdk](/repositories/doku-netbox-sdk) | v0.7.0 at [c699ccf88d63](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/commit/c699ccf88d63d4d77f73c932818eb28099939ed6) | public | 4 |
 | [doku-platform/renovate-config](/repositories/renovate-config) | v1.1.0 at [ced0678ff0ea](https://git.doku-lab.net/doku-platform/renovate-config/commit/ced0678ff0eaae510b3a960abbc9efce2b23d554) | public | 1 |
 | [doku-automation/doku-tofu-modules](/repositories/doku-tofu-modules) | v1.6.0 at [6951f412beaf](https://git.doku-lab.net/doku-automation/doku-tofu-modules/commit/6951f412beafdf0c1349eb0ced53c280383284d4) | public | 8 |
 | [doku-automation/doku-ansible-collection](/repositories/doku-ansible-collection) | v0.2.0 at [564e51068237](https://git.doku-lab.net/doku-automation/doku-ansible-collection/commit/564e5106823730ea4cbc12ceb0dc5ca0fc299b05) | public | 8 |

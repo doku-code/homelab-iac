@@ -10,13 +10,13 @@ tags:
 - openproject
 - api
 editor: markdown
-date: '2026-12-08T00:00:00.000Z'
+date: '2027-01-01T00:00:00.000Z'
 dateCreated: '2026-12-05T00:00:00.000Z'
 ---
 
 # OpenProject 18.0.1 API v3 and administration for the structure and the migration
 
-> **ID:** REF-openproject-api-v3 · **Type:** api-reference · **Status:** current · **Updated:** 2026-12-08 · **Source:** Homelab/homelab-iac · commit [54b4cc0e971c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/54b4cc0e971cc01b42abde1f04c1f748189d82c7/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md) · `docs/reference/external/openproject-18-0-1-api-v3-and-administration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md)
+> **ID:** REF-openproject-api-v3 · **Type:** api-reference · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [d9c6987b403d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/d9c6987b403df2cb9a9dc5256bc715c522e67218/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md) · `docs/reference/external/openproject-18-0-1-api-v3-and-administration.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/external/openproject-18-0-1-api-v3-and-administration.md)
 >
 > **Related:** [OpenProject structure as code](/docs/guides/openproject-structure) · [ADR-022 — Plane owns the work state of program tasks; Git keeps their definition (proposal)](/docs/decisions/adr-022-plane-owns-the-work-state-of-program-tasks-git-keeps-their-d) · [DokuLab engineering program](/docs/architecture/dokulab-program)
 
@@ -133,6 +133,12 @@ status and this identifier.
   - `GET /work_packages` without `filters` defaults to `[{"status_id":{"operator":"o"}}]` (open only). Whether the
     open-only default also applies when other filters are given without a status filter is not documented: the
     tools always send `status *`.
+  - The work packages' `project` filter adds each named project's descendants when the query includes subprojects
+    (v18.0.1 source: `Queries::WorkPackages::Filter::ProjectFilter`, its projects with descendants when
+    `context.include_subprojects?`). `GET /api/v3/work_packages?includeSubprojects=false` (or `true`) sets it
+    (`API::V3::ParseQueryParamsService`, a boolean); without the parameter the query's default is the setting
+    `display_subprojects_work_packages`. `scripts/openproject-export.py` sends `false` and still checks each answered
+    work package's project (#1289). Read in the source; the live behaviour is shown by the export after the merge.
   - Rich-text link forms (`docs/user-guide/wysiwyg/README.md`): `#12`, `##12`, `###12`, `version#3`,
     `version:"…"`, `project#12`, `project:"…"`, `meeting#…`, `document#…`, `user#4`, `user:"login"`,
     `message#…`, the `workPackageValue:`/`workPackageLabel:`/`projectValue:`/`projectLabel:` macros, `@` and `#`

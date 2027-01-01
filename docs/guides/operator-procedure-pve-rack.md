@@ -9,13 +9,13 @@ tags:
 - bare-metal
 - operator-procedure
 editor: markdown
-date: '2026-12-31T00:00:00.000Z'
+date: '2027-01-01T00:00:00.000Z'
 dateCreated: '2026-12-31T00:00:00.000Z'
 ---
 
 # Beelink mini PC (`pve-rack`, former `pve-infra`): operator procedure, phases A to M
 
-> **ID:** GUIDE-operator-procedure-pve-rack · **Type:** guide · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [ac37f702f230](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/ac37f702f23063f0a37eb45455c4119e3211716c/docs/guides/operator-procedure-pve-rack.md) · `docs/guides/operator-procedure-pve-rack.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/operator-procedure-pve-rack.md)
+> **ID:** GUIDE-operator-procedure-pve-rack · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [67de3f7e743b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/67de3f7e743be06171779c541c014a270453f694/docs/guides/operator-procedure-pve-rack.md) · `docs/guides/operator-procedure-pve-rack.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/operator-procedure-pve-rack.md)
 >
 > **Related:** [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation) · [ThinkStation P340 Tiny with Intel AMT: operator procedure, phases A to M](/docs/guides/operator-procedure-p340-amt) · [Discovery and installation USB sticks: preparation on the Mac](/docs/guides/operator-media-preparation-mac)
 
@@ -23,7 +23,7 @@ Date: 2026-12-31. This machine is installed first, as a standalone host, without
 
 Status: the machine left the cluster on 2026-12-30 and is powered off. This document authorizes no firmware change, power operation, disk wipe, installation or cluster join. Each needs your explicit authorization, each time.
 
-**The name is `pve-rack`** (your decision of 2026-12-31, evening): same physical machine and same NetBox device as the former `pve-infra`, standalone permanently, 16 GiB kept. NetBox still names the device `pve-infra` until it is renamed through the lifecycle (#1104); this changes nothing in the steps below.
+**The name is `pve-rack`** (your decision of 2026-12-31, evening): same physical machine and same NetBox device as the former `pve-infra`, standalone permanently, 16 GiB kept. NetBox still names the device `pve-infra` until it is renamed through the lifecycle (#1104); this changes nothing in the steps below. The rename waits for this machine's hardware observation: the lead makes the rename's plan (`make netbox-repurpose`) from the file of phase C, so only after you have booted discovery on the machine and the lead has checked that file.
 
 How to read it:
 
@@ -31,6 +31,13 @@ How to read it:
 - **open:** marks a question nobody has answered yet.
 - **\[S..\]** points to the source list at the end.
 - "The lead" is the coordinating agent session on `agent-compute-01`.
+
+**To install now, use [Install Proxmox VE by hand from the official ISO](/docs/guides/operator-manual-proxmox-install)** (2027-01-01). It replaces phases C, E, F and K below for the
+first installation: the address is 192.168.0.12, the password is in Phase, and nothing on the old SSD is still needed
+(evacuated and removed from the cluster on 2026-12-30, #1100).
+
+**Keep its network cable out until the new installer's first screen shows.** Its old system was a member of the production
+cluster and was removed from it: it must never start on the cluster's network again.
 
 ## Overview
 

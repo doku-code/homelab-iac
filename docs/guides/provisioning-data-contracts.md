@@ -1,6 +1,6 @@
 ---
 title: Provisioning data contracts
-description: 'The provisioning documents (observation, host intent, input, plan, envelope, installation result): ids, producers, consumers, schemas, compatibility policy, how to change one.'
+description: 'The provisioning documents (observation, host intent, input, plan, envelope, installation result, first-boot report): ids, producers, consumers, schemas, compatibility policy, how to change one.'
 published: true
 tags:
 - guide
@@ -16,7 +16,7 @@ dateCreated: '2026-12-31T00:00:00.000Z'
 
 # Provisioning data contracts
 
-> **ID:** GUIDE-provisioning-data-contracts · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [412f3c6d733d](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/412f3c6d733dee04ccbf0044082bbef4ab4c42f9/docs/guides/provisioning-data-contracts.md) · `docs/guides/provisioning-data-contracts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/provisioning-data-contracts.md)
+> **ID:** GUIDE-provisioning-data-contracts · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [3fcbdda66bc0](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/3fcbdda66bc062598f6412102511d6c3006cc95b/docs/guides/provisioning-data-contracts.md) · `docs/guides/provisioning-data-contracts.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/provisioning-data-contracts.md)
 >
 > **Related:** [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation)
 
@@ -34,7 +34,9 @@ schema files, their fixtures and the tests below are the contract.
 | `doku.deployment-input/1` | the generator's input: the intent merged with the observation | the input stage (not written yet: the inputs are made by hand or by `validation.vm_input`) | `…/schemas/deployment-input-1.schema.json` | `…/tests/fixtures/deployment-input.json` | the generator (`check-input`, `plan`, `iso`) |
 | `doku.deployment-plan/1` (`doku.installation-plan/1` until #1152) | DeploymentPlan: what the operator authorizes, and its digest | the generator (`plan.build`) | `…/schemas/deployment-plan-1.schema.json` | `…/tests/fixtures/deployment-plan.json` (the generator's output for the input fixture) | the iso stage (`plan.verify`), the operator's authorization |
 | `doku.authorization-envelope/1` | AuthorizationEnvelope: what the operator's decision for one machine allows to be installed on it, and the choices it leaves to the machine's console | controller-side code only: the `envelope` stage (`envelope.build`), behind the stick stage's gate (the authorized digest of the base input's plan) | `…/schemas/authorization-envelope-1.schema.json` | `…/tests/fixtures/authorization-envelope.json` (the producer's output for the input fixture) | the provisioning terminal interface (`envelope.read`, `envelope.derived_refusals`; #1235) |
+| `doku.onsite-authorization/1` | OnsiteAuthorization: the operator's decision that one named host may be installed on the machine a stick starts on, chosen on site; its intent holds no hardware identity (#1236, comment 5546) | controller-side code only: the `onsite-bundle` stage (`envelope.build_onsite`), in two steps (the digest authorized between them) | `…/schemas/onsite-authorization-1.schema.json` | `…/tests/fixtures/onsite-authorization.json` (the producer's output for the input fixture's intent) | the provisioning terminal interface and the stick's boot step (`envelope.read_onsite`, `envelope.derive`, `envelope.onsite_refusals`) |
 | `doku.installation-result/1` | InstallationResult: the first-boot report and the post-installation checks, bound to the plan and the device | first boot and the verification (`installation_result.verification`, `installation_result.build`) | `…/schemas/installation-result-1.schema.json` | `…/tests/fixtures/installation-result.json` (the producer's output for the synthetic plan and `installed-system.json`) | doku-netbox (post-installation reconciliation), the installation run's `report.md` (`installation_result.summary`, which reads the written file through `read`) |
+| `doku.first-boot-report/1` | FirstBootReport: the installed system's own first-boot report, as first boot wrote it onto the provisioning stick (#1236) | `first-boot.sh`, its step 4 (`results/<host>-<time>.json` on the stick's PROVDATA) | `…/schemas/first-boot-report-1.schema.json` | `…/tests/fixtures/first-boot-report.json` (what the script writes from `installed-system.json`'s report) | the stick's live system (`media.read_results` through `installation_result.read_report_file`, bounded: each report named on the console, never trusted); the single-media VM run (`installation_result.read_report`, compared by `installation_result.claim_check` in the verification as `claimed`). No controller stage reads it yet |
 
 Internal, not contracts: `doku.installation-manifest/1` (the iso stage's record of what it built, read back only by the
 same run) and `doku.installation-validation/1` (the validation run's `result.json`, read by a person). Neither crosses
@@ -50,6 +52,36 @@ installer wrote; `installed.*`, the installed system, `installed.identity` among
 the firmware's UUID and serial are the plan's; `excluded.*`, the kept disk at the end), none of the harness's own. Which
 NetBox field each one may change is doku-netbox's decision (#1153).
 
+**How a machine is identified** (#1294, the operator's rule of 2027-01-01), one definition in `identity.py`, used by
+the observation (`observation.identity`), the contracts, the stick (`media.named_by`, `maybe_named_by`), the console,
+the envelope, the answer's salt and `installed.identity`. The four contracts that carry an identity
+(`target.identity` of the input, `system_identity` of the plan, the envelope and the result) carry one of two forms:
+
+1. the firmware's usable system serial or UUID, either or both: nothing else is read, also when it would agree;
+2. neither usable (placeholders): `wired_macs`, `memory_serials` and `disk_serials`, each sorted.
+   - A wired card is one on the PCI bus that is not wireless. A USB card has no PCI slot, and a virtual one has no
+     device (the collector leaves it out). Its permanent address counts when it is globally administered and unicast.
+   - The memory modules and the fixed disks (not removable, not USB) give their serials, placeholders left out. A
+     disk's serial is udev's `ID_SERIAL_SHORT`, else `ID_SERIAL` unless that is only its model (then it has none), as
+     doku-netbox reads it (#1293).
+   - At least one card address and one component serial: neither alone is enough.
+
+A wired card whose permanent address is unknown (or all zeros), or two components with one serial, refuse. A document never mixes the
+two forms and never carries an empty identity: the schemas list both forms' fields, and `contracts.errors` refuses the
+mix, which the schemas' subset cannot state. After the installation, `installed.identity` reads the same form: every
+wired card's address, and a memory module's serial (a fixed disk's, from the same udev properties, when the plan names
+no module). A changed module or
+card is another identity, so the plan is refused until a fresh discovery. The target disk stays bound by its own pin. Whether a machine
+is *known*, so that the stick offers it no other bundle, does not depend on the form: one value in common counts,
+whatever the machine shows now (a card of the input, the serial or UUID, a component serial; `identity.recognizes`), so a
+machine installed once stays known after a firmware reset leaves placeholders, or the reverse.
+A machine with a usable serial or UUID keeps its identity, its salt and its plan's digest. The output says which form
+identified the machine (`identified by …`), in words; the wrapper prints only the ends of the values.
+The synthetic tests use the documentation range `00:00:5e:00:53:xx` (RFC 7042), because a locally administered
+address does not count.
+
+**`doku.first-boot-report/1` is a claim, not a proof** (the lead's comment 5493): anyone holding the stick can write one, so the controller never marks a host installed or operational from it alone; the verification over SSH with the pinned key stays the proof, and the report's host-key fingerprints are compared with the key SSH presents (`claim_check`), never used to skip a check. The result is built from what SSH read only (`build` refuses the stick's report); with the stick's report, the verification has one more check, `stick.report_agrees`, failed with both values on any difference (#1236, comment 5510). Each entry is at most 65536 characters, the file read at most `REPORT_FILE_MAX` bytes. It holds the six files of the report as text (status, done, cluster, host-keys, hostname, pveversion), each empty when missing, and nothing else: no secret, no serial.
+
 What `doku.authorization-envelope/1` binds and opens (#1235, the lead's comment 5292). It binds one base deployment
 input by its SHA-256, the digest of that input's plan the operator authorized (`base_plan`: the console makes that plan
 again and refuses when its digest differs, so a changed profile, pin or first-boot script is never accepted under the
@@ -62,7 +94,14 @@ envelope), a candidate kept out, and the management card among those allowed. An
 `derived_refusals` and named as a change for the controller, which makes a new envelope; the derived input then goes
 through `deployment_input.check` and `plan.build` unchanged, so every refusal of those still applies. The producer
 refuses a candidate that is removable or of unknown removability, on USB, holds a signature it does not approve, or
-that the input's own checks would refuse as the target. **An envelope that opens more than the authorized plan** (a
+that the input's own checks would refuse as the target. **A profile of more than one disk** (a mirror; the lead's
+decision, #1236 comment 5526): the envelope authorizes exactly the base plan's target set, checked once as a set, and
+the producer refuses any extra candidate; on the console a target may be kept out and the keeping undone, but no
+member is exchanged (a mirror's targets are changed on the controller, with a new plan and a new authorization). This
+is purely additive: the schema and its version are unchanged, every envelope that could be made before (one-disk
+profiles only: a two-disk input was refused, each candidate checked as the one target) is made and read exactly as
+before, and an envelope never serves an input or a plan of another profile (it binds both by digest).
+**An envelope that opens more than the authorized plan** (a
 candidate the plan keeps, a card other than its management card) is made in two steps (review 1, finding 5): the first
 prints one `MAY BE ERASED` line per such candidate (size, model, stable identity) and one per extra card, then the
 envelope's digest, and writes nothing usable (`envelope-pending.json` is not an envelope); the second writes
@@ -74,6 +113,22 @@ envelope. **Its window is read against the reader's clock:** offline that is the
 wrong, so an offline expiry is only as good as that clock; a clock before the creation time is refused as firmly as one
 after the expiry, and both times are shown. Connected, the controller's clock decides. An envelope holds serials and
 disk identities: it stays private (under `.local/` on the workstation), never committed; the fixture is synthetic.
+
+**`doku.onsite-authorization/1`** (#1236, the lead's decision of 2027-01-01, comment 5546) is the envelope of on-site
+selection, beside `doku.authorization-envelope/1`, which cannot carry it: every required field of that one binds the
+hardware (the device's identity, a whole base input, a plan bound to its disks and card, the candidates). It holds one
+named host's intent, a `doku.deployment-input/1` without its hardware (no `source.observation`, `target.identity`,
+`network.interfaces` or `disks`; its other parts' schemas are the input's, a test keeps them equal), `selection:
+on-site`, `plan_inputs` (the SHA-256 of the settings and of the first-boot script, in place of a plan digest, which
+needs the hardware; with the generator version), its window (at most 72 hours) and the decision. The console derives
+the input from the fresh observation and the operator's choices (`envelope.derive`: the one target, each of its
+signatures acknowledged, the management card; nothing preselected) and `onsite_refusals` holds every other field to
+the intent exactly (a difference is a change for the controller); from there `deployment_input.check`, `plan.build`,
+the typed host name bound to the plan's digest and the boot step are the known machine's. A profile of more than one
+disk is refused by the producer and by the console. The root password's crypt is salted from the intent
+(`answer.onsite_salt`: the asset tag, the NetBox device and the host name), since the serial and UUID are read only on
+site. It names the host's addresses and keys, no hardware identity; it stays private like the envelope. Known machines
+keep their envelope and its exact-match rule.
 
 What a consumer of `doku.installation-result/1` checks beyond the schema, which cannot state it (`read` does; the
 schema's `description` lists the same duties, so a copy of the schema carries them): every required check is listed
@@ -136,7 +191,9 @@ with the doku-netbox pin).
   binds, each refusal, a candidate the input's checks would refuse), its stage (behind the gate, written at mode 0600),
   its reader (an altered or widened envelope, another input or device, the clock before the creation and after the
   expiry, another major) and the derived-input check (the three opened choices accepted and still checked; each other
-  difference named as a change for the controller; approvals only from the envelope).
+  difference named as a change for the controller; approvals only from the envelope); the mirror (the target set,
+  an extra candidate refused, the set checked once, a one-disk envelope and a two-disk plan or input never mixed, in
+  both directions). `test_tui_model.py`'s Mirror: no member exchanged on the console, keep-out and undo.
 - `tests/proxmox-install-validate.py`: the installation run writes its `doku.installation-result/1` after its last
   check, from the producer, with every installation check: `passed`, or `failed` with the failing check (the installer
   writing the kept or the Debian disk, the kept disk changed at the end, another machine's UUID, a report naming another

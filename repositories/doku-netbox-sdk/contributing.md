@@ -8,7 +8,7 @@ editor: markdown
 
 # Contributing to doku-netbox
 
-> **Source:** doku-automation/doku-netbox-sdk · commit [98762c7648f9](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/commit/98762c7648f96b79bee9282f4e2e9ad4436a5933/CONTRIBUTING.md) · `CONTRIBUTING.md` · [on v0.5.0](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.5.0/CONTRIBUTING.md)
+> **Source:** doku-automation/doku-netbox-sdk · commit [c699ccf88d63](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/commit/c699ccf88d63d4d77f73c932818eb28099939ed6/CONTRIBUTING.md) · `CONTRIBUTING.md` · [on v0.7.0](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.7.0/CONTRIBUTING.md)
 
 Thanks for looking. This file is for people; [AGENTS.md](/repositories/doku-netbox-sdk/agents) is the same ground for coding agents, and the
 rules it calls invariants apply to every change.

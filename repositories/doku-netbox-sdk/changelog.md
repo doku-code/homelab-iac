@@ -8,10 +8,83 @@ editor: markdown
 
 # Changelog
 
-> **Source:** doku-automation/doku-netbox-sdk · commit [98762c7648f9](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/commit/98762c7648f96b79bee9282f4e2e9ad4436a5933/CHANGELOG.md) · `CHANGELOG.md` · [on v0.5.0](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.5.0/CHANGELOG.md)
+> **Source:** doku-automation/doku-netbox-sdk · commit [c699ccf88d63](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/commit/c699ccf88d63d4d77f73c932818eb28099939ed6/CHANGELOG.md) · `CHANGELOG.md` · [on v0.7.0](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.7.0/CHANGELOG.md)
 
 All notable changes to this package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the package uses [Semantic Versioning](https://semver.org/).
+
+## \[0.7.0\] - 2027-01-01
+
+### Added
+- A machine without a usable system serial or UUID (the maker left placeholders) is identified by every permanent address of its
+  wired cards and its component serials (work package 1293). `bind_device`, and through it `classify_hardware`,
+  `reconcile_observation` and `hosts.plan_repurpose`: a device matches when its ports hold every observed wired address, its
+  inventory at least one observed serial of a memory module or fixed disk, and it holds no hardware address the observation does
+  not show (a management-only or virtual port aside) unless every observed card and every observed component is on it: then
+  such an address (an unplugged USB adapter, a Wi-Fi card without a driver) is a review line. It is bound by
+  `cards_and_components` (`hardware.HARDWARE_EVIDENCE`) and a review line names its ports and inventory items (no value).
+- What counts is the installation package's rule: a wired card is not wireless, is on the PCI bus (`pci_slot`: a USB or
+  virtual card has none) and has a universally administered unicast address; a component serial is no placeholder, is made
+  of letters, digits, `.`, `_` and `-` only, and is compared cut to the 50 characters NetBox stores; removable and USB disks
+  do not count. A wired PCI card whose permanent address is unknown, two wired cards with the same permanent address, and
+  two components with the same serial, refuse.
+- Refused with a reason and nothing planned: either kind of evidence missing or unusable (`no_identity`); an address or
+  serial held by another device (`held_elsewhere`) or by several (`several`); a device holding a usable serial or UUID
+  (`unproven`); a device holding hardware addresses that were not observed, such as a card and a module moved from one
+  machine into another whose own card is disabled (`contradiction`; `other_hardware` when it also holds other component
+  serials and none of the observed evidence). Without a device name, a partial match (cards without a component, the
+  reverse, some cards) is refused (`contradiction`). A named planned, staged or offline device that holds part of the
+  evidence, or none, and nothing that contradicts it is bound by the argument (`explicit`): what it lacks is not recorded
+  yet (a port skipped on a first run and named afterwards, parts recorded before the cards); one that holds component
+  serials the observation does not show is refused (a module moved into another machine observed under this name). A
+  mainboard part counts only when the observation reads a board serial (equal: observed); CPU, firmware and management
+  parts are no components here. The contradictions the reconciliation finds (device type,
+  hardware addresses) plan nothing for this binding, as for an explicit one.
+- The evidence is a guard on every operation planned from such a binding (`BindResult.guard`): two new holder kinds,
+  `mac_device` and `part_device` (`guards.evidence_guard`), hold the devices other than the bound one that hold each address
+  and serial (none), and whether the bound one must still hold it; an object guard holds the device's `serial` and
+  `local_context_data.system_uuid` (an object guard can name a key of a mapping field). `apply` refuses the plan when one
+  changed; a partly applied plan can be applied again.
+- `HardwareObservation.wired_cards()`, `component_serials()`, `evidence_problems()` and `has_hardware_evidence()`, the
+  companion of `has_identity()`.
+
+### Fixed
+- A part whose serial number a part of **another** device holds (a memory module moved between hosts) is a conflict
+  (`inventory_owned`) that names both devices and parts, never a second record: nothing is planned for it, in
+  `reconcile_observation` and `fill_inventory_item`, and nothing is changed on the other device, whatever its state. A
+  placeholder serial never counts. A part's serial that is created or filled is guarded against being recorded meanwhile
+  on another device (a placeholder is not guarded so: one plan may write it on two devices).
+
+### Compatibility
+- `has_identity()` keeps its meaning (a usable system serial or UUID). For an observation with one the binding is the
+  same as in 0.6.0 (the rule is not read, also when it would agree); an observation without one that 0.6.0 refused as
+  `no_identity` is now bound when the evidence allows it.
+- The plan format stays `doku-netbox-plan/3` and plans that 0.6.0 made read and digest the same. A plan made now that
+  creates or fills a part's serial, or is made for a machine identified by its cards and components, carries the new holder
+  kinds, which 0.6.x refuses to read (it applies nothing).
+
+## \[0.6.0\] - 2027-01-01
+
+### Added
+- Fill-only with conflict for single observed fields, for a caller that holds a `Planner`: `hardware.fill_device` (serial number and system
+  UUID), `hardware.fill_primary_mac` (a port's primary hardware address) and `hardware.fill_inventory_item` (the fields of a part). Written
+  while NetBox holds nothing, left alone when equal; a different held value is a `Conflict` in the new `Planner.conflicts` and never an
+  operation; an empty, unreadable or placeholder observation plans nothing and clears nothing. `reconcile_observation` now calls the same code.
+- `compute_plan` returns a plan whose `conflicts` is the planner's own list (as `operations` and `review` already were).
+
+### Compatibility
+- Additive: nothing changes for a caller that does not use the new functions. The plan format (`doku-netbox-plan/3`) and the digests of plans
+  that worked before are unchanged; `reconcile_observation` plans the same operations, conflicts and review lines as 0.5.x (checked on a
+  fixture against the 0.5.1 code). `apply_plan`'s `accept_conflicts` keeps its meaning: a plan with conflicts is refused, nothing written,
+  unless it is given; then the operations are written and the conflicts stay open.
+
+## \[0.5.1\] - 2027-01-01
+
+### Fixed
+- A `retired` cable entry (`between`) naming a device NetBox no longer has reads as "matches nothing": NetBox answers HTTP 400 to the
+  interface filter of an unknown device, which failed the whole plan (and every sync and prune) until the entry was edited. The device is
+  looked up first, as the cluster of a retired guest already was; every other error still fails. The plan format and digests do not change.
+  The in-memory NetBox of the tests refuses an unknown device (interfaces) and an unknown cluster (guests) as the real one does.
 
 ## \[0.5.0\] - 2026-12-31
 

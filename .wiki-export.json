@@ -1,12 +1,12 @@
 {
   "generator": "scripts/wiki-export.py",
-  "pages": 238,
+  "pages": 241,
   "repositories": [
     {
       "repository": "Homelab/homelab-iac",
       "ref": "branch/main",
-      "commit": "c025dd57d4309e4a5b10b29f6b0259e1caa30042",
-      "documents": 184
+      "commit": "719fd5b4a234567d4cb4cbb88eaa12148405a304",
+      "documents": 187
     },
     {
       "repository": "doku-automation/doku-secrets-sdk",
@@ -16,8 +16,8 @@
     },
     {
       "repository": "doku-automation/doku-netbox-sdk",
-      "ref": "tag/v0.5.0",
-      "commit": "98762c7648f96b79bee9282f4e2e9ad4436a5933",
+      "ref": "tag/v0.7.0",
+      "commit": "c699ccf88d63d4d77f73c932818eb28099939ed6",
       "documents": 4
     },
     {
