@@ -120,6 +120,15 @@ class FakeHost:
         self.events.append("pause")
         self.paused = prompt
 
+    answers = ()  # what the operator types when asked (the host name of a bundle), in order
+
+    def ask(self, prompt):
+        self.events.append("ask")
+        self.asked = prompt
+        answers = list(self.answers)
+        self.answers = tuple(answers[1:])
+        return answers[0] if answers else ""
+
 
 class Stick(unittest.TestCase):
     """A stick image's three partitions as directories, a bundle for the synthetic machine, and its boots."""

@@ -148,6 +148,8 @@ def step(session, view, key, env, rows):
         value = deployment_input.pin(disk)[1]
         action = model.select_target if key == " " else model.keep_out
         return action(session, value, now()), view, False
+    if view.screen == 4 and key == "a":
+        return model.acknowledge(session, now()), view, False
     if view.screen == 4 and key == "u":
         return model.undo(session, now()), view, False
     if view.screen == 3 and key == " ":

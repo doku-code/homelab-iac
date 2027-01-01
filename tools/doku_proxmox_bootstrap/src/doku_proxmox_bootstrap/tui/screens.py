@@ -27,6 +27,12 @@ FOOTERS = {
     6: "1-7 screen  PgUp/PgDn scroll  w write the session report  q quit",
     7: "type the host name (every key types)  Enter confirm  Esc back  h hand off",
 }
+# On site the storage screen has one key more (#1236 comment 5546): a acknowledges the target's next signature.
+ONSITE_STORAGE = "1-7  Up/Down  Space target  a acknowledge erase  k keep out  u undo  Enter more"
+
+
+def footer(session, screen):
+    return ONSITE_STORAGE if screen == 4 and model.onsite(session.context) else FOOTERS[screen]
 P = observation.printable
 
 
@@ -146,10 +152,14 @@ def identity(session, view):
                 " Without a deployment input no installation is permitted."]
     t = document["target"]
     agrees = not any("serial or UUID" in f.text for f in session.findings)
-    lines = [f" Inventory       deployment input for {t['name']} ({context.mode.lower()})",
-             f" NetBox device   {document['source']['netbox']['device_id']}, matched by "
-             + ", ".join(k.replace("system_", "system ") for k in sorted(t["identity"]))
-             + (" (exact)" if agrees else ": DOES NOT MATCH this machine"),
+    matched = (", ".join(k.replace("system_", "system ") for k in sorted(t["identity"])) + " read on this machine "
+               "(on-site selection: the plan binds them)") if model.onsite(context) else \
+        ", matched by " + ", ".join(k.replace("system_", "system ") for k in sorted(t["identity"])) \
+        + (" (exact)" if agrees else ": DOES NOT MATCH this machine")
+    lines = [f" Inventory       {'on-site selection' if model.onsite(context) else 'deployment input'} for "
+             f"{t['name']} ({context.mode.lower()})",
+             f" NetBox device   {document['source']['netbox']['device_id']}" + (", " if model.onsite(context) else "")
+             + matched,
              f" Asset tag       {t['asset_tag']}",
              f" Hostname        {document['host']['hostname']:<42}[controller]",
              f" Domain          {document['host']['domain']:<42}[controller]",
@@ -157,7 +167,7 @@ def identity(session, view):
              f" Membership      {('standalone' if t['intended_cluster'] is None else 'member of ' + t['intended_cluster']):<42}[controller]",
              f" Lifecycle       {t['lifecycle']}, {t['kind']}"
              + (f", replaces {t['previous']['name']}" if t["previous"] else ""),
-             f" Authorization   {'envelope, decision ' + context.envelope['decision']['reference'] if context.envelope else 'none'}",
+             f" Authorization   {authorization_name(context) + ', decision ' + context.envelope['decision']['reference'] if context.envelope else 'none'}",
              f"                 {session.envelope_line}",
              "",
              " [controller] fields change the approved intent: a change is recorded as a",
@@ -166,9 +176,17 @@ def identity(session, view):
     return lines
 
 
+def authorization_name(context):
+    return "on-site authorization" if model.onsite(context) else "envelope"
+
+
 def network(session, view):
     document, envelope_doc = session.derived, session.context.envelope
-    allowed = set(envelope_doc["management_macs"]) if envelope_doc else set()
+    if model.onsite(session.context):  # any wired card with its permanent MAC and a link may be chosen
+        allowed = {c["mac_permanent"] for c in session.seen["network"] if not c["wireless"] and c["mac_permanent"]
+                   and (c["link"] or {}).get("carrier") is True}
+    else:
+        allowed = set(envelope_doc["management_macs"]) if envelope_doc else set()
     management = {c["mac"] for c in (document or {}).get("network", {}).get("interfaces", []) if c["management"]}
     lines = ["   Card      Link        MAC                 Use"]
     for index, c in enumerate(session.seen["network"]):
@@ -184,7 +202,8 @@ def network(session, view):
                   f" Name      {host['hostname'] + '.' + host['domain']:<40}[controller]",
                   " IPAM      conflicts not checked offline" if session.context.mode == model.OFFLINE else
                   " IPAM      checked by the controller",
-                  "", " The management card is a local choice among the cards the envelope allows:",
+                  "", " The management card is a local choice among the cards "
+                  + ("with a link:" if model.onsite(session.context) else "the envelope allows:"),
                   " NetBox records which card holds the address, so the installation result",
                   " carries it and the reconciliation shows it as a line to review."]
     return lines
@@ -195,16 +214,28 @@ def storage(session, view):
     if document is None:
         return [" No deployment input: the disks are on screen 1."]
     profile = context.settings["deployment_profiles"][document["profile"]]
+    on_site = model.onsite(context)
     lines = [f" Profile {document['profile']}: {profile['disks']} disk, {profile['filesystem']}, at least "
              f"{gib(profile['min_size_bytes'])}", " (the profile lists no alternative layout)", "",
-             "   Disk      Size     Model              Signatures  Use        Envelope"]
+             "   Disk      Size     Model              Signatures  Use        " + ("Choice" if on_site else "Envelope")]
     for index, d in enumerate(document["disks"]):
-        candidate = context.envelope and model.envelope.candidate_of(context.envelope, d)
+        if on_site:  # the stick, a removable or a USB disk is never offered (#1236 comment 5546)
+            shared = sum(1 for o in document["disks"] if deployment_input.pin(d)[1] in o["udev"].values()) > 1
+            choice = "never" if is_stick(session, d) or d["removable"] is not False or d["kind"] == "usb" or shared \
+                else "may"
+        else:
+            choice = "candidate" if context.envelope and model.envelope.candidate_of(context.envelope, d) else "-"
         use = "THIS STICK" if is_stick(session, d) else ("ERASE" if d["role"] == "target" else "KEEP")
         kinds = ",".join(sorted({s["kind"] for s in d["signatures"]}))
         lines.append((" > " if view.cursor == index else "   ")
                      + f"{observed_name(session, d):<9} {gib(d['size_bytes']):>8} {d['model'][:18]:<18} "
-                       f"{(kinds or 'none')[:11]:<11} {use:<10} {'candidate' if candidate else '-'}")
+                       f"{(kinds or 'none')[:11]:<11} {use:<10} {choice}")
+        if on_site:  # the serial tells identical models apart
+            name, value = deployment_input.pin(d)
+            serial = d["udev"].get("ID_SERIAL_SHORT") or value
+            acknowledged = (f", {len(d['approved_for_destruction'])} of {len(d['signatures'])} acknowledged"
+                            if d["role"] == "target" and d["signatures"] else "")
+            lines.append(f"             serial {P(serial)[:40]}  {d['kind']}{acknowledged}")
     if view.details and document["disks"]:
         d = document["disks"][min(view.cursor, len(document["disks"]) - 1)]
         name, value = deployment_input.pin(d)
@@ -270,7 +301,8 @@ def approve(session, view):
     ok, reasons = model.permitted(session, confirmation=False)
     found = session.context.envelope
     if found:
-        lines += [f" Envelope   decision {found['decision']['reference']}",
+        lines += [f" {'On site' if model.onsite(session.context) else 'Envelope'}   decision "
+                  f"{found['decision']['reference']}",
                   f"            made {found['created']}, expires {found['expires']}",
                   f"            this clock {session.clock} (offline: only as good as it)"]
     if session.confirmed and ok:  # the model never keeps one while something blocks; the drawing checks again
@@ -349,5 +381,5 @@ def render(session, view, rows, cols):
     if len(wrapped([message[0] + " " + message[1]], cols)) > 2 or len(wrapped([" " + session.message], cols)) > 2:
         message[1] = message[1][:cols - 4].rstrip() + " ..."
     lines = [title + "=" * (cols - len(title)), header, "-" * cols, tabs(view.screen, cols), "-" * cols, *banner, *shown,
-             "-" * cols, *message, f" {FOOTERS[view.screen]}"]
+             "-" * cols, *message, f" {footer(session, view.screen)}"]
     return [fit(line, cols) for line in lines]
