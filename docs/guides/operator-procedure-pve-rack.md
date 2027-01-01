@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-31
-updated: 2026-12-31
+updated: 2027-01-01
 tags: [guide, proxmox, bare-metal, operator-procedure]
 related: [GUIDE-proxmox-ve-automated-installation, GUIDE-operator-procedure-p340-amt, GUIDE-operator-media-preparation-mac]
 ---
@@ -17,7 +17,7 @@ Date: 2026-12-31. This machine is installed first, as a standalone host, without
 
 Status: the machine left the cluster on 2026-12-30 and is powered off. This document authorizes no firmware change, power operation, disk wipe, installation or cluster join. Each needs your explicit authorization, each time.
 
-**The name is `pve-rack`** (your decision of 2026-12-31, evening): same physical machine and same NetBox device as the former `pve-infra`, standalone permanently, 16 GiB kept. NetBox still names the device `pve-infra` until it is renamed through the lifecycle (#1104); this changes nothing in the steps below.
+**The name is `pve-rack`** (your decision of 2026-12-31, evening): same physical machine and same NetBox device as the former `pve-infra`, standalone permanently, 16 GiB kept. NetBox still names the device `pve-infra` until it is renamed through the lifecycle (#1104); this changes nothing in the steps below. The rename waits for this machine's hardware observation: the lead makes the rename's plan (`make netbox-repurpose`) from the file of phase C, so only after you have booted discovery on the machine and the lead has checked that file.
 
 How to read it:
 
