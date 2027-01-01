@@ -108,7 +108,7 @@ Verified facts: [INV-new-proxmox-cluster-inventory](../investigations/new-proxmo
 |------|-----|--------|
 | `pve-management` 192.168.0.10 | New cluster; i5-10500T, 32 GB; guests on `mgmt-vms` (thin pool on `vg_mgmt_vms`) | Management node: since 2026-12-30 `infra-observability-01` (VM 355) for a while (#1101; [handoff](../handoff.md)); since 2026-12-14/15 the secret store `mgmt-secrets-01` (VM 308), the password manager `mgmt-vault-01` (CT 309) and k3s server `k3s-server-01` (VM 310, .40; the ingress and API answer on the shared address .45, whichever server holds it), moved from `pve-compute` (WP #594). Its network port loses inbound frames ([known issue](../issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte.md)): no application workload prefers `k3s-server-01` meanwhile |
 | `pve-core` 192.168.0.11 | New cluster; i7-11700, 32 GB, 256 GB NVMe for Proxmox and 1 TB NVMe for the guests (`core-vms`, since 2026-12-06), a 25 Gb SFP28 card | PostgreSQL member `pg-01` (VM 361, M007), k3s server `k3s-server-02` (VM 311, .41), Authentik `infra-identity-01` (VM 354, since 2026-12-12), LAN DNS `dns-01` (VM 370, AdGuard Home, primary of the LAN's DNS address), a Tailscale router; since 2026-12-30 (#1101) `home-assistant-01` (VM 390) and the six media containers, parked: stopped, `onboot` 0, not started before the operator chooses their node (#1099; [guide](../guides/media-stack.md)) |
-| `pve-infra` 192.168.0.12 | Out of the cluster since 2026-12-30, off; N5095A, 16 GB, SATA SSD | To be reinstalled as `pve-rack`, standalone permanently (#1189). No guest since 2026-12-30: its ten guests moved before it leaves the cluster (#1100, #1101): `infra-observability-01` to `pve-management`, `home-assistant-01` and the six media containers (parked) to `pve-core`, `infra-edge-01` and `ts-router-02` to `pve-compute`. It held the media services from 2026-11-27, with the node's graphics device and the NAS mounted read-only ([guide](../guides/media-stack.md)) |
+| `pve-rack` 192.168.0.12 (the former `pve-infra`) | Out of the cluster since 2026-12-30; same machine and NetBox record, renamed on 2027-01-01, status planned; N5095A, 16 GB, one 256 GB SATA SSD | To be installed over the network, standalone permanently (#1189, [ADR-036](../decisions/ADR-036-bare-metal-provisioning-uses-the-official-proxmox-network-in.md)). No guest since 2026-12-30: its ten guests moved before it leaves the cluster (#1100, #1101): `infra-observability-01` to `pve-management`, `home-assistant-01` and the six media containers (parked) to `pve-core`, `infra-edge-01` and `ts-router-02` to `pve-compute`. It held the media services from 2026-11-27, with the node's graphics device and the NAS mounted read-only ([guide](../guides/media-stack.md)) |
 | `pve-lab` 192.168.0.16 | New cluster; Ryzen 7 6800H, 32 GB DDR5, 512 GB NVMe, 2.5 GbE. **A buffer** (the operator, 2026-12-12): experiments and extra redundancy, no service the platform cannot lose; SSH is its only remote access | k3s server `k3s-server-03` (VM 312, .42, until a new machine replaces it); PostgreSQL member `pg-03` (VM 363, lowest failover priority, since 2026-12-12); `dns-02` (VM 371, .71), the standby of the LAN's DNS address; the disposable slots. The pool runner `ci-runner-02` (VM 304, .34, ADR-025) goes to the node the memory preflight accepts; by the repository's figures pve-lab has no room for it beside the slots |
 | `pve-compute` 192.168.0.14 | New cluster since 2026-11-24 (the old environment's host, renamed); Ryzen 9 9950X3D, 32 GB, 256 GB NVMe for Proxmox (since 2026-12-06) and 2 TB NVMe for the guests (`lab-vms`), 10 Gb | The heavy work: since 2026-12-30 `infra-edge-01` (CT 372) and `ts-router-02` (CT 307) (#1101); both runners (`deploy-runner-01` VM 302, `ci-runner-01` VM 303, the trusted CI runner of ADR-025), PostgreSQL member `pg-02` (VM 362, since 2026-12-12), shared storage `storage-01` (VM 350, NFS for k3s user data, disks on the 2 TB NVMe, storage `lab-vms`); the merge gate's validation guest `validation-01` (VM 305, .35, 12 vCPUs, 3500 MiB by default, at least 2560; root `terraform/stacks/validation-guest`, not applied yet): the lead runs the gate's steps units there over SSH, no credential on it, no Forgejo runner ([guide](../guides/validation-guest.md), TASK-118); the operator workstation `agent-compute-01` (VM 300, .30, headless, since 2026-12-20; [guide](../guides/agent-compute.md)); the operator's stopped desktop VMs (501–503, 700, 701) |
 | `pve-k8s-01/02` | Legacy | Reclaimed after migration |
@@ -119,6 +119,29 @@ node names' DNS answers are not recorded (the [handoff](../handoff.md) says what
 `pve-infra` left on 2026-12-30 (#1115), four votes, quorum 3, so one node may fail until `pve-k3s-01` joins (five
 votes before, 5 of 5 read by the lead with `pvecm status` on 2026-12-07); one
 corosync link and one SSD per node mean no physical HA is claimed (M011).
+
+### Physical hosts: from the network to the inventory
+
+One path for every host ([ADR-036](../decisions/ADR-036-bare-metal-provisioning-uses-the-official-proxmox-network-in.md),
+[ADR-037](../decisions/ADR-037-physical-identity-and-hardware-inventory-in-netbox.md)):
+
+```text
+network boot -> read-only discovery -> matched in NetBox -> plan -> the operator's approval, once
+             -> official Proxmox installer -> verified over SSH -> NetBox updated -> Ansible
+```
+
+| Concern | Owner |
+|---|---|
+| Address and boot file | pfSense, the only DHCP server |
+| Boot menu, authorized answer | `infra-provisioning-01`, a small VM outside k3s |
+| Boot images | Garage, private bucket |
+| Which machine this is, what is inside it | NetBox |
+| Installation | the official Proxmox VE installer |
+| Plan, disk protection, verification | `doku_proxmox_bootstrap` |
+| Root password | Phase, set over SSH after the installation |
+
+Seeing a machine, recognizing it and being allowed to erase its disk are three separate things. USB is the fallback, with
+the same plan and checks. How to run it: [network provisioning](../guides/network-provisioning.md).
 
 ### Repository layout
 

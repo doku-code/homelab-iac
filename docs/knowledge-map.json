@@ -331,6 +331,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-036",
+          "field": "related"
+        },
+        {
           "from": "ARCH-backup-and-recovery",
           "field": "related"
         },
@@ -719,6 +723,10 @@
         },
         {
           "from": "ADR-028",
+          "field": "related"
+        },
+        {
+          "from": "ADR-036",
           "field": "related"
         },
         {
@@ -1977,6 +1985,14 @@
           "field": "related"
         },
         {
+          "from": "ADR-036",
+          "field": "related"
+        },
+        {
+          "from": "ADR-037",
+          "field": "related"
+        },
+        {
           "from": "ARCH-connected-provisioning-design",
           "field": "related_decisions"
         },
@@ -2335,6 +2351,10 @@
         },
         {
           "from": "ADR-034",
+          "field": "related"
+        },
+        {
+          "from": "ADR-037",
           "field": "related"
         },
         {
@@ -4124,6 +4144,14 @@
           "field": "related"
         },
         {
+          "from": "ADR-036",
+          "field": "related"
+        },
+        {
+          "from": "ADR-037",
+          "field": "related"
+        },
+        {
           "from": "ARCH-connected-provisioning-design",
           "field": "related"
         },
@@ -4170,6 +4198,7 @@
       ],
       "relations": {
         "related": [
+          "ADR-036",
           "ARCH-connected-provisioning-design",
           "INV-single-provisioning-stick-feasibility-of-one-usb-medium-for",
           "GUIDE-provisioning-data-contracts",
@@ -4182,12 +4211,126 @@
       },
       "backrefs": [
         {
+          "from": "ADR-036",
+          "field": "related"
+        },
+        {
           "from": "ARCH-connected-provisioning-design",
           "field": "related"
         },
         {
           "from": "ARCH-connected-provisioning-design",
           "field": "related_decisions"
+        }
+      ]
+    },
+    {
+      "id": "ADR-036",
+      "title": "Bare-metal provisioning uses the official Proxmox network installer",
+      "summary": "A machine boots from the network, is identified read-only, and the official installer runs once with one approved plan; our code keeps identity, approval and verification; USB is the fallback",
+      "importance": 5,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "decision",
+      "status": "proposed",
+      "path": "docs/decisions/ADR-036-bare-metal-provisioning-uses-the-official-proxmox-network-in.md",
+      "tags": [
+        "provisioning",
+        "proxmox",
+        "installation",
+        "pxe",
+        "authorization",
+        "netbox",
+        "phase"
+      ],
+      "component": "proxmox-install",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Bare-metal provisioning uses the official Proxmox network installer",
+        "Context",
+        "Decision",
+        "Alternatives considered",
+        "Consequences"
+      ],
+      "relations": {
+        "related": [
+          "ADR-035",
+          "ADR-037",
+          "ADR-034",
+          "ADR-016",
+          "ADR-004",
+          "ADR-008",
+          "GUIDE-network-provisioning",
+          "GUIDE-proxmox-ve-automated-installation"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-035",
+          "field": "related"
+        },
+        {
+          "from": "ADR-037",
+          "field": "related"
+        }
+      ]
+    },
+    {
+      "id": "ADR-037",
+      "title": "Physical identity and hardware inventory in NetBox",
+      "summary": "Each physical device has a permanent HL tag and a readable hardware record in NetBox; identity, composition and firmware are told apart; one collector built on maintained tools feeds it",
+      "importance": 5,
+      "lifecycle": "active",
+      "topics": [],
+      "applies_to": [],
+      "source_paths": [],
+      "last_verified": null,
+      "review_after": null,
+      "type": "decision",
+      "status": "proposed",
+      "path": "docs/decisions/ADR-037-physical-identity-and-hardware-inventory-in-netbox.md",
+      "tags": [
+        "netbox",
+        "inventory",
+        "hardware",
+        "identity",
+        "provisioning"
+      ],
+      "component": "netbox",
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "Physical identity and hardware inventory in NetBox",
+        "Context",
+        "Decision",
+        "Alternatives considered",
+        "Consequences"
+      ],
+      "relations": {
+        "related": [
+          "ADR-034",
+          "ADR-016",
+          "ADR-018",
+          "ADR-036",
+          "INV-hardware-inventory-collectors-and-netbox-components",
+          "GUIDE-provisioning-data-contracts"
+        ]
+      },
+      "backrefs": [
+        {
+          "from": "ADR-036",
+          "field": "related"
         }
       ]
     },
@@ -4958,6 +5101,7 @@
         "Structure",
         "Layers and owners",
         "Hosts",
+        "Physical hosts: from the network to the inventory",
         "Repository layout",
         "State",
         "Key flows",
@@ -7144,6 +7288,7 @@
       "headings": [
         "Current handoff and next steps",
         "How we work (operator preference)",
+        "Current work: installing physical hosts",
         "Infrastructure now",
         "Working from agent-compute-01",
         "What the operator still has to do",
@@ -8226,7 +8371,12 @@
           "tools/doku_proxmox_bootstrap/src/doku_proxmox_bootstrap/network.py"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "ADR-036",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "GUIDE-openproject",
@@ -9910,6 +10060,10 @@
           "field": "related"
         },
         {
+          "from": "ADR-037",
+          "field": "related"
+        },
+        {
           "from": "ARCH-connected-provisioning-design",
           "field": "related"
         }
@@ -10520,6 +10674,10 @@
       "backrefs": [
         {
           "from": "ADR-035",
+          "field": "related"
+        },
+        {
+          "from": "ADR-036",
           "field": "related"
         },
         {
@@ -11910,7 +12068,12 @@
           "scripts/netbox-sync.py"
         ]
       },
-      "backrefs": []
+      "backrefs": [
+        {
+          "from": "ADR-037",
+          "field": "related"
+        }
+      ]
     },
     {
       "id": "INV-infrastructure-capacity-workload-placement-and-agent-compute",
@@ -28057,7 +28220,9 @@
       "ADR-032",
       "ADR-033",
       "ADR-034",
-      "ADR-035"
+      "ADR-035",
+      "ADR-036",
+      "ADR-037"
     ],
     "guide": [
       "GUIDE-adding-a-service",
@@ -28483,6 +28648,7 @@
       "ADR-021",
       "ADR-031",
       "ADR-035",
+      "ADR-036",
       "ARCH-connected-provisioning-design"
     ],
     "automation": [
@@ -28939,6 +29105,7 @@
     ],
     "hardware": [
       "ADR-018",
+      "ADR-037",
       "DOC-infrastructure-inventory",
       "INV-hardware-inventory-collectors-and-netbox-components",
       "INV-new-proxmox-cluster-inventory",
@@ -28986,6 +29153,7 @@
       "TASK-100"
     ],
     "identity": [
+      "ADR-037",
       "GUIDE-map-identity"
     ],
     "ids": [
@@ -29011,6 +29179,7 @@
     ],
     "installation": [
       "ADR-035",
+      "ADR-036",
       "ARCH-connected-provisioning-design",
       "GUIDE-provisioning-data-contracts",
       "GUIDE-proxmox-ve-automated-installation",
@@ -29021,6 +29190,7 @@
       "ADR-016",
       "ADR-018",
       "ADR-034",
+      "ADR-037",
       "DOC-infrastructure-inventory",
       "INV-hardware-inventory-collectors-and-netbox-components",
       "INV-legacy-inventory",
@@ -29230,6 +29400,8 @@
       "ADR-032",
       "ADR-034",
       "ADR-035",
+      "ADR-036",
+      "ADR-037",
       "ARCH-topology-in-grafana",
       "DOC-infrastructure-inventory",
       "GUIDE-disposable-vm",
@@ -29449,6 +29621,7 @@
     "phase": [
       "ADR-004",
       "ADR-035",
+      "ADR-036",
       "GUIDE-map-identity",
       "GUIDE-penpot-project-onboarding",
       "REF-helm-charts-bundled-data-services",
@@ -29570,6 +29743,8 @@
     "provisioning": [
       "ADR-034",
       "ADR-035",
+      "ADR-036",
+      "ADR-037",
       "ARCH-connected-provisioning-design",
       "INV-hardware-inventory-collectors-and-netbox-components",
       "INV-single-provisioning-stick-feasibility-of-one-usb-medium-for"
@@ -29583,6 +29758,7 @@
       "ADR-020",
       "ADR-024",
       "ADR-035",
+      "ADR-036",
       "ARCH-connected-provisioning-design",
       "ARCH-kiosk-display",
       "GUIDE-kiosk-vm",
@@ -29641,6 +29817,7 @@
       "TASK-040"
     ],
     "pxe": [
+      "ADR-036",
       "GUIDE-network-provisioning"
     ],
     "rabbitmq": [

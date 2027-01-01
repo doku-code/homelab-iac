@@ -36,6 +36,13 @@ automated operation:
 
 This is assembled progressively from mature open-source tools; no custom provisioning engine.
 
+**From bare metal up, the same idea holds at each layer:** a physical machine is recognized, never assumed
+([ADR-037](decisions/ADR-037-physical-identity-and-hardware-inventory-in-netbox.md)); the vendor's installer puts
+Proxmox on it from the network, once, after one explicit approval
+([ADR-036](decisions/ADR-036-bare-metal-provisioning-uses-the-official-proxmox-network-in.md)); OpenTofu creates the guests,
+Ansible configures them, k3s runs the applications. NetBox says what exists, Git says what should be, Phase keeps the
+secrets. Our own code only joins these tools and keeps the safety rules between them.
+
 **Strategy — rolling rebuild** ([ADR-001](decisions/ADR-001-rolling-infrastructure-rebuild.md)):
 the existing homelab builds the new one, the new one gradually replaces the old one, and freed
 hardware joins the new environment. Per service: deploy a clean replacement, migrate data and

@@ -57,6 +57,8 @@ replaces it, it is not rewritten. New one: `.venv/bin/harness new decision "<tit
 | ADR-033 | [Suricata on pfSense is a passive IDS on the LAN; its EVE events go through syslog-ng over TCP to Alloy](../decisions/ADR-033-suricata-on-pfsense-is-a-passive-ids-on-the-lan-its-eve-event.md) | proposed | 2026-12-12 |  |
 | ADR-034 | [Field-level ownership of physical infrastructure data](../decisions/ADR-034-field-level-ownership-of-physical-infrastructure-data.md) | accepted | 2026-12-31 |  |
 | ADR-035 | [Connected provisioning: the official installer fetches its answer once from a single-use authorization on the controller](../decisions/ADR-035-connected-provisioning-the-official-installer-fetches-its-an.md) | proposed | 2026-12-31 |  |
+| ADR-036 | [Bare-metal provisioning uses the official Proxmox network installer](../decisions/ADR-036-bare-metal-provisioning-uses-the-official-proxmox-network-in.md) | proposed | 2027-01-01 |  |
+| ADR-037 | [Physical identity and hardware inventory in NetBox](../decisions/ADR-037-physical-identity-and-hardware-inventory-in-netbox.md) | proposed | 2027-01-01 |  |
 <!-- map:decisions:end -->
 
 Which decision governs which concern: [architecture map](architecture-map.md), "Responsibilities".

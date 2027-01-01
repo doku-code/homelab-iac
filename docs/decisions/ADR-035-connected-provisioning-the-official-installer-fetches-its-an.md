@@ -6,10 +6,10 @@ type: decision
 status: proposed
 importance: 4
 created: 2026-12-31
-updated: 2026-12-31
+updated: 2027-01-01
 tags: [provisioning, proxmox, installation, authorization, netbox, phase]
 component: proxmox-install
-related: [ARCH-connected-provisioning-design, INV-single-provisioning-stick-feasibility-of-one-usb-medium-for, GUIDE-provisioning-data-contracts, GUIDE-proxmox-ve-automated-installation, REF-proxmox-ve-9-3-automated-installation, ADR-034, ADR-004, ADR-016]
+related: [ADR-036, ARCH-connected-provisioning-design, INV-single-provisioning-stick-feasibility-of-one-usb-medium-for, GUIDE-provisioning-data-contracts, GUIDE-proxmox-ve-automated-installation, REF-proxmox-ve-9-3-automated-installation, ADR-034, ADR-004, ADR-016]
 related_tasks: []
 related_milestones: []
 supersedes: []
@@ -17,6 +17,10 @@ superseded_by: []
 ---
 
 # Connected provisioning: the official installer fetches its answer once from a single-use authorization on the controller
+
+> **Not to be accepted.** The simpler [ADR-036](ADR-036-bare-metal-provisioning-uses-the-official-proxmox-network-in.md)
+> (2027-01-01) replaces this proposal. It keeps the single-use approval and drops the process on the workstation, the
+> pairing codes and the two modes. Kept as the record of the analysis.
 
 Proposed (#1237). The operator's instructions of 2026-12-31 are the specification: #1099 comment 5133 (sections 5, 8
 and 9) and comment 5229. The reuse matrix is on #1237 (comments 5239 to 5241), and the lead's position, which this
