@@ -146,7 +146,9 @@ def text(document, plan, settings, profile):
                                      if t["previous"] else ""),
              "Confirmed hardware identity (from the observation)",
              f"  identified by {machine.describe(b['system_identity'])}",
-             *[f"  {k}: {', '.join(v) if isinstance(v, list) else v}" for k, v in b["system_identity"].items()],
+             # The components' ends only (review 5612, point 5): the full values stay in plan.json, private.
+             *([f"  {k}: {v}" for k, v in b["system_identity"].items()] if machine.form(b["system_identity"]) == "system"
+               else [f"  {machine.shown(b['system_identity'], machine.end)}"]),
              f"  observation {document['source']['observation']['session']} of {document['source']['observation']['collected']}"
              f" (sha256 {document['source']['observation']['sha256'][:16]}…)",
              "Hardware discrepancies",

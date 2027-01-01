@@ -65,6 +65,8 @@ def proxmox_ve(pveversion_text):
 # What the verification reads on the installed system, as root over SSH with the pinned key: the system itself and its
 # first-boot report. The two scans are validation.private_key_scan_command() and validation.password_scan_command().
 REPORT = "/root/doku-install-report"
+DISKS_UDEV = ('for d in /sys/class/block/*; do [ -e "$d/device" ] || continue; udevadm info --query=property '
+              '--path="$d"; echo "DOKU_REMOVABLE=$(cat "$d/removable")"; echo; done')
 VERIFY_COMMANDS = {"hostname": "hostname -f", "pveversion": "pveversion -v", "addresses": "ip -j address", "sshd": "sshd -T",
                    "corosync": "test -e /etc/pve/corosync.conf && echo present || echo absent",
                    "status": f"cat {REPORT}/status", "done": f"cat {REPORT}/done", "cluster": f"cat {REPORT}/cluster",
@@ -72,8 +74,9 @@ VERIFY_COMMANDS = {"hostname": "hostname -f", "pveversion": "pveversion -v", "ad
                    "report_pveversion": f"cat {REPORT}/pveversion",
                    # The firmware's identity, as the collector reads it (/sys/class/dmi/id, root only for the serial).
                    "system_uuid": "cat /sys/class/dmi/id/product_uuid", "system_serial": "cat /sys/class/dmi/id/product_serial",
-                   # A machine identified by its components (identity.py, #1294): its memory modules and its disks.
-                   "memory": "dmidecode -t 17", "disk_serials": "lsblk -dn -o SERIAL"}
+                   # A machine identified by its components (identity.py, #1294): its memory modules, and each whole
+                   # disk's udev properties with its removable flag, read as the collector reads them (review 5612, 4).
+                   "memory": "dmidecode -t 17", "disks_udev": DISKS_UDEV}
 
 
 def finished_at(done):
@@ -92,8 +95,15 @@ def memory_serials(dmidecode_text):
     return {s for s in (machine.plain(m.group(1)) for m in re.finditer(r"^\s*Serial Number:\s*(.*?)\s*$", dmidecode_text or "", re.M)) if s}
 
 
-def disk_serials(lsblk_text):
-    return {s for s in (machine.plain(line) for line in (lsblk_text or "").splitlines()) if s}
+def disk_serials(udev_text):
+    """The fixed disks' serials in DISKS_UDEV's output (blocks of KEY=value, one per whole disk): not removable, not on
+    USB, the serial by identity.disk_serial, as the observation has it."""
+    found = set()
+    for block in (udev_text or "").split("\n\n"):
+        props = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        if props.get("DOKU_REMOVABLE") == "0" and props.get("ID_BUS") != "usb" and machine.disk_serial(props):
+            found.add(machine.disk_serial(props))
+    return found
 
 
 def identity_check(addresses_json, uuid_text, serial_text, bound, memory_text=None, disks_text=None):
@@ -101,7 +111,7 @@ def identity_check(addresses_json, uuid_text, serial_text, bound, memory_text=No
     one of its interfaces (`ip -j address`), and the identity the plan names is the installed system's: every system
     identity (UUID, serial) the one its firmware reports, read and normalized as the collector does; or, for a machine
     identified by its components (identity.py), every wired card's address on one of its interfaces and a memory
-    module's serial (a fixed disk's when the plan names no module). The detail names no MAC, UUID or serial (the report
+    module's serial (a fixed disk's, from udev, when the plan names no module). The detail names no MAC, UUID or serial (the report
     prints every detail: review 2, minor 2); the values stay in the result's own fields."""
     try:
         cards = json.loads(addresses_json)
@@ -159,7 +169,7 @@ def verification(document, observed, pinned_key, claimed=None):
             "its done mark is not a UTC time" if finished_at(done) is None else "the pinned key's line is not readable"),
         "installed.identity": identity_check(observed["addresses"], observed.get("system_uuid"),
                                              observed.get("system_serial"), plan_bound(document),
-                                             observed.get("memory"), observed.get("disk_serials")),
+                                             observed.get("memory"), observed.get("disks_udev")),
         "installed.standalone": validation.standalone_check(observed["cluster"], observed["corosync"].strip() == "present"),
         "installed.root_login": validation.root_login_check(observed["sshd"]),
         "installed.secrets": validation.secrets_check(observed["keys"], observed["passwords"]),

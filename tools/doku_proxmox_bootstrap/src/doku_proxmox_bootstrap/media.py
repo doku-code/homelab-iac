@@ -457,20 +457,16 @@ def named_by(seen, base):
 
 
 def maybe_named_by(seen, base):
-    """Whether the input may name the observed machine: one value of its identity the same (a serial, the UUID, a card
-    address or a component serial), in either form (identity.py). What blocks a bundle or an on-site selection (#1236
-    review 5565, M2): a changed UUID, serial, card or module does not make a known machine a new one."""
+    """Whether the input may name the observed machine: one value the same (a serial, the UUID, a card address of its
+    identity or of its cards, a component serial), whatever form either shows (identity.recognizes, #1294 review 5612,
+    finding 1). What blocks a bundle or an on-site selection (#1236 review 5565, M2): a changed UUID, serial, card or
+    module, or placeholders after a firmware reset, do not make a known machine a new one."""
     try:
         theirs = base["target"]["identity"]
+        cards = [c["mac"] for c in base["network"]["interfaces"]]
     except (KeyError, TypeError):
         return False
-    for form in (machine.system, machine.components):
-        try:
-            if machine.overlaps(form(seen), theirs):
-                return True
-        except (Refused, KeyError, TypeError, AttributeError):
-            continue
-    return False
+    return machine.recognizes(seen, theirs, cards)
 
 
 def context_host(context):

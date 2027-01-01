@@ -10,11 +10,11 @@ check use it from here.
      device behind it (the collector leaves it out). Its permanent address counts when it is globally administered and
      unicast: a locally administered address is chosen by software.
    - A fixed disk is one the kernel reports as not removable, on a bus other than USB; its serial is udev's
-     ID_SERIAL_SHORT (else ID_SERIAL).
+     ID_SERIAL_SHORT, else ID_SERIAL unless that is only its model (ID_MODEL): then it has none (disk_serial).
    - Placeholders are left out, and so is a serial that is not of the plain form (letters, digits, `._-`).
    - A card address alone is never enough, and a component serial alone is never enough: at least one of each.
-3. A contradiction refuses with its reason: a wired card whose permanent address is unknown, two cards or two
-   components with one value. Nothing is guessed, and a name or an IP address proves nothing.
+3. A contradiction refuses with its reason: a wired card whose permanent address is unknown (or all zeros), two
+   cards or two components with one value. Nothing is guessed, and a name or an IP address proves nothing.
 A document carries one form, never a mix and never an empty one (problems()).
 """
 import json
@@ -53,6 +53,21 @@ def plain(value):
     return text if text and SERIAL.fullmatch(text) else None
 
 
+def disk_serial(udev):
+    """A fixed disk's serial from its udev properties, the same after the installation: ID_SERIAL_SHORT when there is
+    one; else ID_SERIAL unless it is only the model (a disk that reports no serial); else none."""
+    text = lambda key: udev.get(key).strip() if isinstance(udev.get(key), str) else ""  # noqa: E731
+    if text("ID_SERIAL_SHORT"):
+        return plain(text("ID_SERIAL_SHORT"))
+    if text("ID_SERIAL") and text("ID_SERIAL") != text("ID_MODEL"):
+        return plain(text("ID_SERIAL"))
+    return None
+
+
+def fixed(disk):
+    return disk["removable"] is False and disk["kind"] != "usb"
+
+
 def unique(values, what):
     if len(set(values)) != len(values):
         raise Refused(f"two {what} report the same value: not an identity; nothing is guessed")
@@ -65,14 +80,13 @@ def components(seen):
     for card in seen["network"]:
         if card["wireless"] or card["pci_slot"] is None:
             continue
-        if card["mac_permanent"] is None:
+        if card["mac_permanent"] in (None, "00:00:00:00:00:00"):
             raise Refused("a wired card's permanent address could not be read: the machine cannot be identified by its "
                           "cards; nothing is guessed")
         if globally_administered(card["mac_permanent"]):
             macs.append(card["mac_permanent"])
     memory = [s for s in (plain(m["serial"]) for m in seen["memory"]["modules"] or []) if s]
-    disks = [s for s in (plain(d["udev"].get("ID_SERIAL_SHORT") or d["udev"].get("ID_SERIAL"))
-                         for d in seen["storage"] if d["removable"] is False and d["kind"] != "usb") if s]
+    disks = [s for s in (disk_serial(d["udev"]) for d in seen["storage"] if fixed(d)) if s]
     found = {"wired_macs": unique(macs, "wired cards"), "memory_serials": unique(memory, "memory modules"),
              "disk_serials": unique(disks, "fixed disks")}
     if not found["wired_macs"] or not (found["memory_serials"] or found["disk_serials"]):
@@ -138,13 +152,31 @@ def shown(identity, tail):
     return "; ".join(f"{k.replace('_', ' ')} " + (", ".join(tail(v, 5) for v in identity[k]) or "none") for k in COMPONENTS)
 
 
-def overlaps(mine, theirs):
-    """Whether two identities share a value: may they be one machine? (the stick's guard against a known machine taken
-    for a new one, media.maybe_named_by)."""
-    def values(identity):
-        return {(k, v) for k, value in identity.items() for v in (value if isinstance(value, list) else [value])
-                if v is not None}
-    return bool(values(mine) & values(theirs))
+def recognizes(seen, identity, cards=()):
+    """Whether the observed machine may be the one an identity (and its input's cards) names: one value in common, of
+    either form, whatever form the machine shows now. Raw values, none of components()'s refusals: a machine installed
+    once stays known when a firmware reset leaves placeholders, or the reverse (#1294 review 5612, finding 1). Every
+    observed permanent address counts against the input's cards and wired_macs; the usable system serial and UUID,
+    every memory module's and fixed disk's serial against the identity's. Nothing here is ever an identity."""
+    def each(read):
+        try:
+            return {v for v in read() if v}
+        except (KeyError, TypeError, AttributeError, IndexError):
+            return set()
+    macs = each(lambda: [c.get("mac_permanent") for c in seen["network"]]) - {"00:00:00:00:00:00"}
+    serial = each(lambda: [identity_value(seen["identity"]["system"]["serial"])])
+    uuid = each(lambda: [uuid_value(seen["identity"]["system"]["uuid"])])
+    memory = each(lambda: [plain(m.get("serial")) for m in seen["memory"]["modules"] or []])
+    disks = each(lambda: [disk_serial(d.get("udev") or {}) for d in seen["storage"]])
+    listed = lambda key: set(identity.get(key) or []) if isinstance(identity.get(key), list) else set()  # noqa: E731
+    return bool(macs & (listed("wired_macs") | set(cards)) or serial & {identity.get("system_serial")}
+                or uuid & {identity.get("system_uuid")} or memory & listed("memory_serials")
+                or disks & listed("disk_serials"))
+
+
+def end(value, length):
+    """The end of an identifier for printed output (the wrapper's redaction): enough to compare with a label."""
+    return value if len(value) <= length else "…" + value[-length:]
 
 
 def salt_seed(identity):

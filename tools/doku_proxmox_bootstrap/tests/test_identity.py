@@ -74,7 +74,9 @@ def installed(**change):
                                "addr_info": [{"family": "inet", "local": "192.0.2.10", "prefixlen": 24}]}]),
         system_uuid="03000200-0400-0500-0006-000700080009\n", system_serial="Default string\n",
         memory="Memory Device\n\tSerial Number: SYN-DIMM-0101\nMemory Device\n\tSerial Number: Unknown\n",
-        disk_serials="SYN-DISK-0001\nSYN-DISK-0002\n")
+        disks_udev="ID_SERIAL=SYN_NVMe_512_SYN-DISK-0001\nID_SERIAL_SHORT=SYN-DISK-0001\nDOKU_REMOVABLE=0\n\n"
+                   "ID_SERIAL=SYN_SATA_1000_SYN-DISK-0002\nID_SERIAL_SHORT=SYN-DISK-0002\nDOKU_REMOVABLE=0\n\n"
+                   "ID_BUS=usb\nID_SERIAL=SYN_Stick_SYN-STICK-0001\nDOKU_REMOVABLE=1\n\n")
     observed.update(change)
     return observed
 
@@ -206,8 +208,94 @@ class TheContracts(unittest.TestCase):
             self.assertTrue(any(r.startswith(model.IDENTITY_DIFFERS) and "observe it again" in r
                                 for r in model.agreement(document, fresh, model_context())))
         self.assertTrue(media.named_by(serialless(), document))
-        self.assertFalse(media.maybe_named_by(SEEN, document), "another machine shares no value")
+        other = copy.deepcopy(SEEN)
+        for disk in other["storage"]:
+            disk["udev"] = {k: v.replace("SYN-DISK-", "SYN-OTHER-") for k, v in disk["udev"].items()}
+        self.assertFalse(media.maybe_named_by(other, document), "another machine shares no value")
+        self.assertTrue(media.maybe_named_by(SEEN, document), "a disk serial in common: it may be this machine")
         self.assertEqual(document["disks"][0]["udev"]["ID_SERIAL"], "SYN_NVMe_512_SYN-DISK-0001")
+
+
+class TheReview(unittest.TestCase):
+    """#1294 review 5612: the findings 2 to 6, each on what a person sees or what is read."""
+
+    def components_world(self, other=False):
+        """A console session on a machine identified by its components: the synthetic machine with placeholders and
+        one more PCI card, globally administered (the management card stays the input's); other: the input names
+        another module."""
+        from test_tui_model import world, base_input, SEEN as TUI_SEEN
+        seen = copy.deepcopy(TUI_SEEN)
+        seen["identity"]["system"].update(serial="Default string", uuid=None)
+        seen["network"].append(card("enp9s0", "00:00:5e:00:53:21", "0000:09:00.0"))
+        base = base_input(TUI_SEEN)
+        base["target"]["identity"] = observation.identity(seen)
+        if other:
+            base["target"]["identity"]["memory_serials"] = ["SYN-DIMM-0999"]
+        return world(seen=seen, base=base), base
+
+    def test_2_the_identity_screen_compares_the_identities(self):
+        from doku_proxmox_bootstrap.tui import screens
+        from test_tui_model import world, base_input, SEEN as TUI_SEEN
+        other = base_input(TUI_SEEN)
+        other["target"]["identity"] = {"system_serial": "SYN-OTHER-0001"}
+        for session, words in ((world(), "its system serial and system UUID (exact)"),
+                               (world(base=other), "its system serial: DOES NOT MATCH this machine"),
+                               (self.components_world()[0], "(exact)"),
+                               (self.components_world(other=True)[0], ": DOES NOT MATCH this machine")):
+            with self.subTest(words):
+                shown = "\n".join(screens.identity(session, screens.View(screen=2)))
+                self.assertIn(words, shown)
+                self.assertTrue(any(f.text.startswith("hardware: ") for f in session.findings) or "(exact)" in words,
+                                "a differing identity is a finding, stored with its prefix")
+
+    def test_3_a_disk_serial_that_is_only_its_model_is_none(self):
+        self.assertEqual(identity.disk_serial({"ID_SERIAL_SHORT": "SYN-DISK-0001", "ID_SERIAL": "M_SYN-DISK-0001"}),
+                         "SYN-DISK-0001")
+        self.assertEqual(identity.disk_serial({"ID_SERIAL": "SYN_Model_X", "ID_MODEL": "SYN_Model_X"}), None)
+        self.assertEqual(identity.disk_serial({"ID_SERIAL": "SYN_Model_X_0042", "ID_MODEL": "SYN_Model_X"}),
+                         "SYN_Model_X_0042")
+        self.assertEqual(identity.disk_serial({"ID_SERIAL_SHORT": "Default string", "ID_SERIAL": "SYN_0042"}), None,
+                         "a placeholder short serial is none; the long one is not read then")
+        model_only = serialless(lambda s: [d["udev"].update(ID_SERIAL=d["udev"].get("ID_MODEL", "SYN_Model"),
+                                                            ID_MODEL=d["udev"].get("ID_MODEL", "SYN_Model"))
+                                           or d["udev"].pop("ID_SERIAL_SHORT", None) for d in s["storage"]])
+        self.assertEqual(identity.of(model_only)["disk_serials"], [])
+        with self.assertRaisesRegex(Refused, "permanent address could not be read"):
+            identity.of(serialless(lambda s: s["network"][0].update(mac_permanent="00:00:00:00:00:00")))
+
+    def test_4_after_the_installation_the_disk_serial_is_udevs(self):
+        text = ("ID_SERIAL=SYN_SAS_0001\nID_SERIAL_SHORT=SYN-SAS-0001\nID_BUS=scsi\nDOKU_REMOVABLE=0\n\n"
+                "ID_SERIAL=SYN_Model\nID_MODEL=SYN_Model\nDOKU_REMOVABLE=0\n\n"
+                "ID_BUS=usb\nID_SERIAL_SHORT=SYN-STICK-0001\nDOKU_REMOVABLE=0\n\n"
+                "ID_SERIAL_SHORT=SYN-CARD-0001\nDOKU_REMOVABLE=1\n")
+        self.assertEqual(installation_result.disk_serials(text), {"SYN-SAS-0001"})
+        self.assertIn("udevadm info --query=property", installation_result.VERIFY_COMMANDS["disks_udev"])
+        no_module = serialless_input(serialless(lambda s: s["memory"].update(modules=[])))
+        _, result = result_of(no_module, installed(memory="", disks_udev=text.replace("SYN-SAS-0001", "SYN-DISK-0002")))
+        self.assertIn("a fixed disk serial matches", next(c for c in result["checks"] if c["name"] == "installed.identity")["detail"])
+
+    def test_5_the_plan_text_prints_the_ends(self):
+        document = serialless_input()
+        made = plan.build(document, rendered(document), cli.FIRST_BOOT.read_bytes(), SETTINGS, NOW)
+        whole = plan.text(document, made, SETTINGS, SETTINGS["deployment_profiles"][document["profile"]])
+        # The identity's section (the management card and the disks' stable ids were printed before #1294, for every
+        # machine: they select the card and the disks, and are not this finding's).
+        shown = whole.split("Confirmed hardware identity")[1].split("Hardware discrepancies")[0]
+        for value in (CARD_A, CARD_B, "SYN-DIMM-0101", "SYN-DISK-0001"):
+            self.assertNotIn(value, shown)
+        self.assertIn("wired macs …53:01, …53:02", shown)
+        self.assertEqual(made["bound"]["system_identity"], COMPONENTS, "the full values stay in plan.json")
+
+    def test_6_the_plan_and_approval_screens_say_what_identifies_it(self):
+        from doku_proxmox_bootstrap.tui import screens
+        session, _ = self.components_world()
+        if session.plan is None:
+            self.skipTest("no plan in this session: " + "; ".join(model.blocking(session)))
+        for screen in (screens.plan_screen, screens.approve):
+            shown = "\n".join(screen(session, screens.View()))
+            self.assertNotIn("serial and UUID bound", shown)
+            self.assertNotIn("UUID not read", shown)
+            self.assertIn("wired card", shown)
 
 
 def model_context():

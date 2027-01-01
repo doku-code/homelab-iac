@@ -54,14 +54,20 @@ the envelope, the answer's salt and `installed.identity`. The four contracts tha
 2. neither usable (placeholders): `wired_macs`, `memory_serials` and `disk_serials`, each sorted.
    - A wired card is one on the PCI bus that is not wireless. A USB card has no PCI slot, and a virtual one has no
      device (the collector leaves it out). Its permanent address counts when it is globally administered and unicast.
-   - The memory modules and the fixed disks (not removable, not USB) give their serials, placeholders left out.
+   - The memory modules and the fixed disks (not removable, not USB) give their serials, placeholders left out. A
+     disk's serial is udev's `ID_SERIAL_SHORT`, else `ID_SERIAL` unless that is only its model (then it has none), as
+     doku-netbox reads it (#1293).
    - At least one card address and one component serial: neither alone is enough.
 
-A wired card whose permanent address is unknown, or two components with one serial, refuse. A document never mixes the
+A wired card whose permanent address is unknown (or all zeros), or two components with one serial, refuse. A document never mixes the
 two forms and never carries an empty identity: the schemas list both forms' fields, and `contracts.errors` refuses the
 mix, which the schemas' subset cannot state. After the installation, `installed.identity` reads the same form: every
-wired card's address, and a memory module's serial (a fixed disk's when the plan names no module). A changed module or
-card is another identity, so the plan is refused until a fresh discovery. The target disk stays bound by its own pin.
+wired card's address, and a memory module's serial (a fixed disk's, from the same udev properties, when the plan names
+no module). A changed module or
+card is another identity, so the plan is refused until a fresh discovery. The target disk stays bound by its own pin. Whether a machine
+is *known*, so that the stick offers it no other bundle, does not depend on the form: one value in common counts,
+whatever the machine shows now (a card of the input, the serial or UUID, a component serial; `identity.recognizes`), so a
+machine installed once stays known after a firmware reset leaves placeholders, or the reverse.
 A machine with a usable serial or UUID keeps its identity, its salt and its plan's digest. The output says which form
 identified the machine (`identified by …`), in words; the wrapper prints only the ends of the values.
 The synthetic tests use the documentation range `00:00:5e:00:53:xx` (RFC 7042), because a locally administered
