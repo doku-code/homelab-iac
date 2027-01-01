@@ -198,11 +198,11 @@ datasets:
     compression: LZ4
 
   # Network boot's image catalogue (#1107, the operator's decision of 2027-01-01): the installers infra-provisioning-01
-  # serves. Everything in it is made again from official downloads: no snapshot, no backup copy. 30 GiB is about
-  # fifteen Proxmox VE releases (1.8 GiB each) or fewer with live images beside them.
+  # serves. Everything in it is made again from official downloads: no snapshot, no backup copy. 128 GiB is the
+  # operator's figure (2027-01-01): a ceiling with room for many images (a Proxmox VE release is 1.8 GiB), not reserved.
   - name: fast-pool/provisioning
     type: filesystem
-    quota: 30GiB
+    quota: 128GiB
     recordsize: 1M             # large files, written once and read whole
     compression: LZ4
     comments: Network boot images, reproducible (#1107)
