@@ -69,6 +69,7 @@ class Session:
     findings: tuple = ()
     confirmed: Optional[str] = None  # the plan digest the typed host name confirmed
     confirmed_at: str = ""           # when it was confirmed, by the console's clock (the stick's boot step bounds it)
+    handed_banner: str = ""          # while a handoff is in force: what q and x do now, drawn on every screen
     requests: tuple = ()
     message: str = ""
     history: tuple = ()              # earlier derived inputs, for undo

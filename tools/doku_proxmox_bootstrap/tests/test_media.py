@@ -561,14 +561,65 @@ class ConsoleEnds(Stick):
     """Review 1, finding 4: only a confirmed handoff the operator left with q survives into the next boot."""
     THROUGH_H = CONFIRM[:CONFIRM.index("h") + 1]
 
-    def test_after_h_the_screen_says_q_restarts_into_the_installation(self):
+    def handed(self, after=()):
+        """The console driven through h (and the keys after it); the last session and the view it was left on."""
         self.bundle()
-        messages = []
-        media.main(host=self.host, clock=lambda: NOW, loop=driven(self.THROUGH_H, seen_by=messages), say=lambda _: None,
-                   mounts=self.root)
-        self.assertTrue(messages[-1].startswith("Handed off: "), messages[-1])
-        self.assertTrue(messages[-1].endswith(media.HANDED_NOTE))
-        self.assertIn("RESTARTS this machine into the boot step", media.HANDED_NOTE)
+        kept = {}
+
+        def loop(session, environment):
+            view = screens.View()
+            for key in [*self.THROUGH_H, *after]:
+                session, view, _ = app.handle(session, view, key, environment)
+            kept.update(session=session, view=view)
+            return session
+        media.main(host=self.host, clock=lambda: NOW, loop=loop, say=lambda _: None, mounts=self.root)
+        return kept["session"], kept["view"]
+
+    def test_every_screen_says_what_q_and_x_do_while_the_handoff_is_in_force(self):
+        """Review 2, finding 4: the rendered screen at 80x24, each of the seven, and after r on screen 1."""
+        session, _ = self.handed()
+        self.assertTrue(session.message.startswith("Handed off: "), session.message)
+        for number in range(1, 8):
+            lines = screens.render(session, screens.View(screen=number), 24, 80)
+            self.assertEqual(len(lines), 24)
+            self.assertTrue(all(len(line) == 80 for line in lines))
+            self.assertIn(" HANDED OFF: q RESTARTS INTO THE INSTALLATION; x cancels the handoff",
+                          [line.rstrip() for line in lines], number)
+        self.setUp()
+        again, view = self.handed(["1", "r"])
+        self.assertTrue(again.confirmed)
+        lines = [line.rstrip() for line in screens.render(again, view, 24, 80)]
+        self.assertIn(" HANDED OFF: q RESTARTS INTO THE INSTALLATION; x cancels the handoff", lines)
+
+    def test_any_lost_confirmation_drops_the_banner_with_the_handoff(self):
+        """The hardware read again (r) differs: the confirmation is lost, and the handoff and the banner with it."""
+        host = self.host
+        real = host.collect
+
+        def collect():
+            seen = real()
+            if self.handoff().exists():  # after h: a disk gone
+                seen["storage"] = [d for d in seen["storage"] if d["udev"].get("ID_SERIAL") != NVME]
+            return seen
+        host.collect = collect
+        session, view = self.handed(["1", "r"])
+        self.assertIn("storage differ", session.message)
+        self.assertIsNone(session.confirmed)
+        self.assertEqual(session.handed_banner, "")
+        self.assertFalse(self.handoff().exists())
+        self.assertFalse([line for line in screens.render(session, view, 24, 80) if "HANDED OFF" in line])
+
+    def test_x_cancels_the_handoff_on_every_screen(self):
+        for number in "123456":
+            with self.subTest(screen=number):
+                self.setUp()
+                session, view = self.handed([number, "x"])
+                self.assertIsNone(session.confirmed)
+                self.assertEqual(session.handed_banner, "")
+                self.assertFalse(self.handoff().exists(), "cleared through the console's void")
+                lines = screens.render(session, view, 24, 80)
+                self.assertFalse([line for line in lines if "HANDED OFF" in line])
+                self.assertEqual(self.host.events[-1], "poweroff")
 
     def test_the_handoff_carries_the_confirmations_time_not_its_own(self):
         """Confirmed at NOW, handed off 20 minutes later: the boot step reads NOW, and refuses."""

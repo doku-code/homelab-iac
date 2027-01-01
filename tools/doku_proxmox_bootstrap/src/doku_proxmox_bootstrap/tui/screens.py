@@ -321,7 +321,8 @@ def render(session, view, rows, cols):
     title = f"=== {view.screen} {TITLES[view.screen - 1]} "
     header = (f" doku-proxmox-bootstrap   {name}   {session.context.mode}   plan "
               f"{short(session.plan['digest']) if session.plan else '-'}   {state(session)}")
-    height = rows - 9
+    banner = [f" {session.handed_banner}"] if session.handed_banner else []  # #1236 review 2, finding 4
+    height = rows - 9 - len(banner)
     body = body_lines(session, view, cols)
     top = max(0, min(view.scroll, max(0, len(body) - height)))
     shown = body[top:top + height]
@@ -336,6 +337,6 @@ def render(session, view, rows, cols):
     message = (wrapped([message], cols) + ["", ""])[:2]
     if len(wrapped([message[0] + " " + message[1]], cols)) > 2 or len(wrapped([" " + session.message], cols)) > 2:
         message[1] = message[1][:cols - 4].rstrip() + " ..."
-    lines = [title + "=" * (cols - len(title)), header, "-" * cols, tabs(view.screen, cols), "-" * cols, *shown,
+    lines = [title + "=" * (cols - len(title)), header, "-" * cols, tabs(view.screen, cols), "-" * cols, *banner, *shown,
              "-" * cols, *message, f" {FOOTERS[view.screen]}"]
     return [fit(line, cols) for line in lines]

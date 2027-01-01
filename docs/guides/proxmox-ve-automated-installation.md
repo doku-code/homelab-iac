@@ -487,9 +487,10 @@ machine into the boot step, which reads everything again and either arms the ins
   window. Both times are measured by the machine's clock. An RTC kept in local time shifts the windows by its offset,
   and the confirmation's refusal shows both times. It compares the two boots without the kernel's device names, which
   follow the enumeration, and inside one boot exactly.
-- After `h` the console says that `q` restarts the machine into the installation and that `x` cancels the handoff. Any
-  other end of the console (an error, Ctrl-C, the terminal gone) clears the handoff and says so. A refusal's reasons
-  stay on the screen until a key is pressed, and beside the refused handoff (`PROVDATA/refused/<time>-<digest>/refusal.txt`).
+- From `h` on, while the handoff is in force, every screen shows a line saying that `q` restarts into the installation
+  and `x` cancels the handoff; `x` works on every screen. Any other end of the console (an error, a termination, the
+  terminal gone) clears the handoff and says so; Ctrl-C is ignored while the flow runs. A refusal's reasons stay on the
+  screen until a key is pressed, and beside the refused handoff (`PROVDATA/refused/<time>-<digest>/refusal.txt`).
 - No network is brought up. How the console reads a card's link with the interfaces down is open (#1236).
 
 ## The console on the machine (#1235, to be proven on a VM)

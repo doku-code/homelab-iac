@@ -67,8 +67,7 @@ SETTINGS_FILE = "settings.json"
 BUNDLE_FILES = ("input.json", "envelope.json", SETTINGS_FILE)
 CRYPT_FILE = "password.crypt"
 CONFIRMATION_VALID = datetime.timedelta(minutes=15)  # a confirmation is for the restart that follows it (finding 4)
-HANDED_NOTE = ("q now RESTARTS this machine into the boot step, which installs it (the disk marked ERASE is erased); "
-               "x cancels the handoff, then q powers off.")
+HANDED_NOTE = "HANDED OFF: q RESTARTS INTO THE INSTALLATION; x cancels the handoff"  # fits 80 columns
 HOSTNAME = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 STAMP = "%Y%m%dT%H%M%SZ"
 
