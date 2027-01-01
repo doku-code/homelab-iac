@@ -20,6 +20,7 @@ CONTRACTS = {
     "doku.installation-result/1": "installation-result-1.schema.json",
     "doku.authorization-envelope/1": "authorization-envelope-1.schema.json",
     "doku.first-boot-report/1": "first-boot-report-1.schema.json",
+    "doku.onsite-authorization/1": "onsite-authorization-1.schema.json",
 }
 
 

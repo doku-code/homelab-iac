@@ -86,6 +86,14 @@ def salt(document):
     return base64.b64encode(hashlib.sha256(seed.encode()).digest(), altchars=b"./").decode()[:16]
 
 
+def onsite_salt(intent):
+    """The salt of an on-site selection's crypt (#1236 comment 5546): the machine's serial and UUID are read only on
+    site, so the asset, the NetBox device and the host name give it, under a seed of its own (never salt()'s)."""
+    seed = "\0".join(["doku-proxmox-bootstrap/salt/onsite/1", intent["target"]["asset_tag"],
+                      str(intent["source"]["netbox"]["device_id"]), intent["host"]["hostname"]])
+    return base64.b64encode(hashlib.sha256(seed.encode()).digest(), altchars=b"./").decode()[:16]
+
+
 def hash_password(password, salt_value, run=None):
     """SHA-512 crypt through openssl, the password on standard input only; never printed, never in an argument."""
     if not isinstance(password, str) or len(password) < 16:
@@ -114,9 +122,11 @@ def scalar(value):
     return quoted(value)
 
 
-def render(document, profile, password_hash):
-    """The answer file's text for a checked input (deployment_input.check) and its profile."""
-    if not HASH.fullmatch(password_hash or "") or not password_hash.startswith(f"$6${salt(document)}$"):
+def render(document, profile, password_hash, salt_value=None):
+    """The answer file's text for a checked input (deployment_input.check) and its profile. salt_value: the salt the
+    crypt must carry, salt(document) when None (an on-site selection's is onsite_salt, #1236)."""
+    if not HASH.fullmatch(password_hash or "") or \
+            not password_hash.startswith(f"$6${salt(document) if salt_value is None else salt_value}$"):
         raise Refused("the password hash is not the SHA-512 crypt of this host's salt")
     host, net = document["host"], document["network"]
     (card,) = [i for i in net["interfaces"] if i["management"]]

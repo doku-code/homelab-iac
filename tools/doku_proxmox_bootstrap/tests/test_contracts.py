@@ -35,6 +35,7 @@ FIXTURE_OF = {
     "doku.installation-result/1": "installation-result.json",
     "doku.authorization-envelope/1": "authorization-envelope.json",
     "doku.first-boot-report/1": "first-boot-report.json",
+    "doku.onsite-authorization/1": "onsite-authorization.json",
 }
 # Synthetic only: documentation and loopback addresses, locally administered MACs, reserved domain names.
 SYNTHETIC_NETS = [ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "127.0.0.0/8")]

@@ -1,0 +1,61 @@
+{
+ "created": "2026-12-31T12:00:00Z",
+ "decision": {
+  "reference": "#1236 comment 5546"
+ },
+ "digest": "d7abb89d2a801bedc81e68e61279f0020cd7dff32da84378bb133a34cb01faef",
+ "expires": "2027-01-01T12:00:00Z",
+ "generator": "0.1.0",
+ "intent": {
+  "discrepancies": [],
+  "host": {
+   "country": "ch",
+   "domain": "example.test",
+   "hostname": "syn-pve-01",
+   "keyboard": "en-us",
+   "mailto": "root@example.test",
+   "timezone": "Europe/Zurich"
+  },
+  "network": {
+   "address": "192.0.2.10/24",
+   "dns": "192.0.2.53",
+   "gateway": "192.0.2.1"
+  },
+  "os": {
+   "product": "proxmox-ve",
+   "release": "9.3-1"
+  },
+  "profile": "single-ext4",
+  "secrets": {
+   "root_password": {
+    "key": "SYN_ROOT_PASSWORD",
+    "path": "/validation/syn-pve-01",
+    "store": "phase"
+   }
+  },
+  "source": {
+   "netbox": {
+    "device_id": 9001,
+    "last_updated": "2026-12-31T00:00:00Z"
+   }
+  },
+  "ssh_public_keys": [
+   "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFNZTlRIRVRJQy1QVUJMSUMtS0VZLTAwMDEwMDAwMDAw controller (synthetic)"
+  ],
+  "target": {
+   "asset_tag": "VALIDATION-syn-pve-01",
+   "in_cluster": false,
+   "intended_cluster": null,
+   "kind": "new",
+   "lifecycle": "planned",
+   "name": "syn-pve-01",
+   "previous": null
+  }
+ },
+ "plan_inputs": {
+  "first_boot_sha256": "0c64301f23a18fdc2e934fb804ca66942f1e9f72313c4ef507370ae5fba9824d",
+  "settings_sha256": "98bbed94ea34a91616ad695d8a24d3f7c2e89fb54128b7cd4aa77353ae27317d"
+ },
+ "schema": "doku.onsite-authorization/1",
+ "selection": "on-site"
+}
