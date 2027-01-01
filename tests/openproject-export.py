@@ -9,6 +9,7 @@ collection whole writes nothing (no total, a total that moves); an administrator
 account cannot see refused; OpenProject not answering is exit 3; Make and CI wiring.
 No network, no listener, no credential: runs with PATH=/usr/bin:/bin.
 """
+import copy
 import datetime
 import importlib.util
 import io
@@ -190,6 +191,56 @@ def test_incomplete_writes_nothing():
     assert code == 1 and "a page of 2 where 100 were asked" in out and written(tmp) == [], out
 
 
+def test_undeclared_subprojects():
+    """#1289: a subproject the structure does not declare (an independent project under a declared one). Only the
+    declared projects are asked for (includeSubprojects=false): its work packages are in neither file. A server that adds
+    them anyway: left out all the same, counted by project in the header and on the terminal. One of a project the
+    account cannot read at all: the export refuses, nothing written."""
+    def side_world():
+        fake, clients, wp = world()
+        home = next(p for p in fake.projects.values() if p["identifier"] == "homelab-iac")
+        side = fake.add_project("side-project", "Side project", home["id"])
+        for n in (1, 2):
+            wid = fake.new_id()
+            package = copy.deepcopy(fake.work_packages[wp["first"]])
+            package.update(id=wid, subject=f"side work {n}")
+            package["_links"].update(self=href("work_packages", wid), project=href("projects", side))
+            fake.work_packages[wid] = package
+        return fake, clients, side
+
+    def files(tmp):
+        data = json.loads(next(Path(tmp).glob("*.json")).read_text())
+        return data, next(Path(tmp).glob("*.md")).read_text()
+    fake, clients, _ = side_world()
+    tmp = Path(st.scratch.install()) / "declared-only"
+    code, out = export(clients["lead"], tmp)
+    assert code == 0, out
+    data, page = files(tmp)
+    assert "side work" not in json.dumps(data) and "side work" not in page and "Left out" not in page, "asked for none"
+    assert data["left_out"] == {"work_packages": 0, "projects": {}} and "left out" not in out, out
+    asked = [url for method, url, _ in fake.log if "/api/v3/work_packages?" in url]
+    assert asked and all("includeSubprojects=false" in url for url in asked), asked
+    # A server that ignores the parameter: the answer is checked all the same.
+    fake, clients, _ = side_world()
+    fake.ignores_include_subprojects = True
+    tmp = Path(st.scratch.install()) / "left-out"
+    code, out = export(clients["lead"], tmp)
+    assert code == 0, out
+    data, page = files(tmp)
+    assert "side work" not in json.dumps(data) and "side work" not in page, "left out of both files"
+    assert data["left_out"] == {"work_packages": 2, "projects": {"side-project": 2}}, data["left_out"]
+    said = "2 work package(s) of project(s) the structure does not declare: side-project (2)"
+    assert f"\nLeft out: {ex.md(said)}.\n" in page, page[:800]
+    assert out.strip().splitlines()[-1] == f"openproject-export: left out {said}", out
+    # A project the account cannot read: not an export that can say what it left out.
+    fake, clients, side = side_world()
+    fake.ignores_include_subprojects, fake.hidden_projects = True, {side}
+    tmp = Path(st.scratch.install()) / "unreadable"
+    code, out = export(clients["lead"], tmp)
+    assert code == 1 and "2 work package(s) of no project this account can read" in out, out
+    assert out.rstrip().endswith("nothing written") and written(tmp) == [], out
+
+
 def test_refusals():
     tmp = Path(st.scratch.install()) / "refused"
     fake, clients, _ = world()
@@ -226,12 +277,14 @@ def test_wiring():
 
 
 def main():
-    for test in (test_export, test_scratch_and_reader, test_incomplete_writes_nothing, test_refusals, test_wiring):
+    for test in (test_export, test_scratch_and_reader, test_incomplete_writes_nothing, test_undeclared_subprojects,
+                 test_refusals, test_wiring):
         if len(sys.argv) < 2 or test.__name__ in sys.argv[1:]:
             test()
     print("PASS: openproject-export (every work package of the hierarchy with versions, custom fields, relations, "
           "comments and attachments; sanitized JSON, inert Markdown; GET only on documented paths, no token; complete "
-          "or nothing written; administrator, another account, a hidden project refused; unreachable exit 3; wiring)")
+          "or nothing written; an undeclared subproject left out and counted, an unreadable one refused; administrator, "
+          "another account, a hidden project refused; unreachable exit 3; wiring)")
 
 
 if __name__ == "__main__":
