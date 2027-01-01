@@ -341,7 +341,7 @@ def check_hostkey_targets(base, fake):
     code = [line for line in makefile.splitlines() if "pin-guest-hostkey.sh" in line and not line.lstrip().startswith("#")]
     assert len(code) == 2 and "bash -n" in code[0] + code[1], code   # the macro and the syntax check, nothing else
     targets = re.findall(r"^([a-z0-9-]+-hostkeys):\n\t\$\(call PIN_GUEST_HOSTKEYS,", makefile, re.M)
-    assert len(targets) == 15, targets
+    assert len(targets) == 16, targets
 
     (base / "scripts/pin-guest-hostkey.sh").write_text(f'#!/bin/sh\necho "pin $*" >> "{base}/calls.log"\n')
     (base / "scripts/pin-guest-hostkey.sh").chmod(0o755)
