@@ -129,11 +129,23 @@ def agreement(document, seen, stick):
             reasons.append(f"disk {observation.printable(o['name_kernel'])}: observed, not in the input")
     if stick and any(stick in d["udev"].values() and d["role"] == "target" for d in document["disks"]):
         reasons.append("the provisioning stick is the target")
-    wired = {c["mac_permanent"] for c in seen["network"] if not c["wireless"] and c["mac_permanent"]}
+    wired = {c["mac_permanent"]: c for c in seen["network"] if not c["wireless"] and c["mac_permanent"]}
     for card in document["network"]["interfaces"]:
         if card["management"] and card["mac"] not in wired:
             reasons.append(f"the management card {card['mac']} is not observed")
+        elif card["management"] and wired[card["mac"]]["link"]["carrier"] is False:
+            reasons.append(f"the management card {card['mac']} has no link")
     return reasons
+
+
+# What a confirmation was given on: any difference here, in a re-read or at the handoff, voids it (#1235 review 1,
+# finding 1). Whole parts, compared exactly: a card added, a link lost, a disk attached and detached again all count.
+HARDWARE = ("identity", "storage", "network")
+
+
+def hardware_differences(before, after):
+    """The parts of two observations that differ (empty: the same machine in the same state)."""
+    return [part for part in HARDWARE if before.get(part) != after.get(part)]
 
 
 def credentials_ready(context, document):
@@ -179,7 +191,10 @@ def recompute(session, derived, now, message=""):
         except Refused as refusal:
             findings += [Finding(BLOCKING, r.strip()) for r in str(refusal).split("\n") if r.strip()
                          and not r.strip().endswith("refused:")]
-    confirmed = session.confirmed if made and session.confirmed == made["digest"] else None
+    # A confirmation survives only an unchanged digest with nothing blocking: no state shows it while the
+    # installation is not permitted.
+    still = made and session.confirmed == made["digest"] and not any(f.level == BLOCKING for f in findings)
+    confirmed = session.confirmed if still else None
     if session.confirmed and not confirmed:
         message = (message + " " if message else "") + "The earlier confirmation is void."
     return dataclasses.replace(session, derived=derived, answer_text=text, plan=made, findings=tuple(findings),
@@ -296,10 +311,21 @@ def request(session, field, value):
                                message=f"Request recorded ({field} -> {value}): not applied here; {where}.")
 
 
+def void(session, why):
+    """The session without its confirmation (the handoff directory is cleared by the caller's environment)."""
+    if not session.confirmed:
+        return dataclasses.replace(session, message=why)
+    return dataclasses.replace(session, confirmed=None, message=f"{why} The earlier confirmation is void.")
+
+
 def reobserve(session, seen, now):
-    """A fresh observation replaces the old one; every rule runs again (a difference voids the confirmation)."""
+    """A fresh observation replaces the old one; every rule runs again. Any difference in identity, storage or network
+    voids the confirmation, whether or not a rule finds it blocking."""
     observation.check(seen)
-    return recompute(dataclasses.replace(session, seen=seen), session.derived, now, "Hardware read again.")
+    moved = hardware_differences(session.seen, seen)
+    message = f"Hardware read again: the {', '.join(moved)} differ." if moved else "Hardware read again: unchanged."
+    result = recompute(dataclasses.replace(session, seen=seen), session.derived, now, message)
+    return void(result, result.message) if moved and result.confirmed else result
 
 
 # ── Permission, confirmation, handoff ───────────────────────────────────────────────────────────────────────────
@@ -354,12 +380,20 @@ def report(session):
     return "\n".join(lines) + "\n"
 
 
+def refused_handoff(session, refusal):
+    """A refused handoff voids the confirmation: the name is typed again once the reason is gone."""
+    return void(session, str(refusal).replace("\n", " "))
+
+
 def handoff(session, fresh, now, deliver: Callable[[Approved], object]):
     """Everything checked again against a fresh observation and the clock, then deliver(Approved). Refused when the
     identity, a disk, the card, the stick, the plan's digest or expiry, the envelope or the confirmation is not as
     confirmed: an ambiguous match or any difference stops it."""
-    again = recompute(dataclasses.replace(session, seen=observation.check(fresh)), session.derived, now)
+    moved = hardware_differences(session.seen, observation.check(fresh))
+    again = recompute(dataclasses.replace(session, seen=fresh), session.derived, now)
     ok, reasons = permitted(again)
+    if moved:
+        ok, reasons = False, [f"the {', '.join(moved)} differ from what was confirmed", *reasons]
     if not ok:
         raise Refused("handoff refused:\n  " + "\n  ".join(reasons))
     if again.plan["digest"] != session.confirmed:
@@ -372,19 +406,47 @@ def handoff(session, fresh, now, deliver: Callable[[Approved], object]):
 
 class FileHandoff:
     """The handoff that writes the derived input, the answer, the plan and the report into a private directory (the
-    stick's data partition later; the boot handoff is the proof of concept's)."""
+    stick's data partition later; the boot handoff is the proof of concept's).
+
+    The directory exists only complete and only for the confirmation in force (#1235 review 1, finding 2): the files
+    are written into a private temporary sibling, which is renamed to the directory last; clear() removes it and any
+    partial sibling, and the console calls it at start and whenever a confirmation is voided."""
+    PARTIAL = ".partial-"
+    FILES = ("input.json", "answer.toml", "plan.json", "report.txt")
 
     def __init__(self, directory):
         self.directory = Path(directory)
 
+    def partials(self):
+        parent = self.directory.parent
+        prefix = self.directory.name + self.PARTIAL
+        return [p for p in parent.iterdir() if p.name.startswith(prefix)] if parent.is_dir() else []
+
+    def clear(self):
+        """No handoff left: the directory and every partial sibling removed (a link is removed, never followed)."""
+        import shutil
+        for path in [self.directory, *self.partials()]:
+            if path.is_symlink() or path.is_file():
+                path.unlink()
+            elif path.exists():
+                shutil.rmtree(path)
+
     def __call__(self, approved):
-        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.directory.chmod(0o700)
+        import tempfile
         from ..iso import write_private
-        files = {"input.json": json.dumps(approved.document, indent=2, sort_keys=True) + "\n",
-                 "answer.toml": approved.answer_text,
-                 "plan.json": json.dumps(approved.plan, indent=2, sort_keys=True) + "\n",
-                 "report.txt": approved.report}
-        for name, content in files.items():
-            write_private(self.directory / name, content.encode())
+        self.clear()
+        self.directory.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=self.directory.name + self.PARTIAL, dir=self.directory.parent))
+        try:
+            staging.chmod(0o700)
+            files = {"input.json": json.dumps(approved.document, indent=2, sort_keys=True) + "\n",
+                     "answer.toml": approved.answer_text,
+                     "plan.json": json.dumps(approved.plan, indent=2, sort_keys=True) + "\n",
+                     "report.txt": approved.report}
+            for name in self.FILES:
+                write_private(staging / name, files[name].encode())
+            staging.rename(self.directory)  # the last step: before it, no handoff directory exists at all
+        except BaseException:
+            self.clear()
+            raise
         return self.directory

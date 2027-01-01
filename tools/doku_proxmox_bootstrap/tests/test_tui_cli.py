@@ -94,6 +94,19 @@ class Entry(unittest.TestCase):
             self.assertNotIn(self.crypt, text)
             self.assertNotIn(PASSWORD, text)
 
+    def test_no_stale_handoff(self):
+        """#1235 review 1, finding 2: the handoff directory holds only the confirmation in force."""
+        code, out, err = self.tui(["4", curses.KEY_DOWN, " ", "7", *"syn-pve-01", "\r", "h", app.ESC, "4",
+                                   curses.KEY_UP, " ", "q"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("confirmed no", out)
+        self.assertFalse((self.out / "handoff").exists(), "handed off, then another disk chosen: nothing left")
+        code, out, err = self.tui(["7", *"syn-pve-01", "\r", "h", app.ESC, "q"])
+        self.assertTrue((self.out / "handoff" / "answer.toml").exists(), err)
+        code, out, err = self.tui(["q"])
+        self.assertEqual((code, "confirmed no" in out), (0, True), err)
+        self.assertFalse((self.out / "handoff").exists(), "a new session starts without the last one's handoff")
+
     def test_review_only_without_an_input(self):
         code, out, err = self.tui(["7", "q"], "settings", "observation")
         self.assertEqual((code, out.strip()), (0, "plan none, confirmed no; 0 request(s) for the controller"), err)

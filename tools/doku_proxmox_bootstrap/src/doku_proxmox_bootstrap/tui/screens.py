@@ -262,7 +262,7 @@ def approve(session, view):
         lines += [f" Envelope   decision {found['decision']['reference']}",
                   f"            made {found['created']}, expires {found['expires']}",
                   f"            this clock {session.clock} (offline: only as good as it)"]
-    if session.confirmed:
+    if session.confirmed and ok:  # the model never keeps one while something blocks; the drawing checks again
         lines += ["", " CONFIRMED. h hands off to the installation."]
     elif ok:
         lines += ["            inside the authorized envelope: permitted after confirmation", "",

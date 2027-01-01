@@ -29,6 +29,7 @@ class Environment:
     observe: Callable[[], dict]
     deliver: Callable[[model.Approved], object]
     report_path: Optional[Path] = None
+    void: Optional[Callable[[], object]] = None  # called whenever a confirmation is voided: clears the handoff
 
 
 def cursor_limit(session, screen):
@@ -49,8 +50,18 @@ def parsed_request(text):
     return None
 
 
-def handle(session, view, key, env, rows=screens.MIN_ROWS):
-    """(session, view, quit) after one key."""
+def handle(session, view, key, env, rows=screens.MIN_ROWS, cols=screens.MIN_COLS):
+    """(session, view, quit) after one key. Below the minimum size nothing is shown, so every key but q is ignored;
+    whenever a confirmation is voided, env.void clears what an earlier handoff wrote."""
+    if rows < screens.MIN_ROWS or cols < screens.MIN_COLS:
+        return session, view, key == "q"
+    after, view, done = step(session, view, key, env, rows)
+    if session.confirmed and not after.confirmed and env.void:
+        env.void()
+    return after, view, done
+
+
+def step(session, view, key, env, rows):
     now = env.clock
     if view.prompting:
         if key in ENTER:
@@ -83,7 +94,7 @@ def handle(session, view, key, env, rows=screens.MIN_ROWS):
                 target = model.handoff(session, env.observe(), now(), env.deliver)
                 return dataclasses.replace(session, message=f"Handed off: {target}."), view, False
             except Refused as refusal:
-                return dataclasses.replace(session, message=str(refusal).replace("\n", " ")), view, False
+                return model.refused_handoff(session, refusal), view, False
         if key == ESC:
             return session, dataclasses.replace(view, screen=6), False
     if isinstance(key, str) and key in "1234567" and len(key) == 1:
@@ -157,7 +168,7 @@ def run(stdscr, session, env, on_frame=None):
             continue
         if key == curses.KEY_RESIZE:
             continue
-        session, view, done = handle(session, view, key, env, rows)
+        session, view, done = handle(session, view, key, env, rows, cols)
         if done:
             return session
 

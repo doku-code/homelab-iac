@@ -307,8 +307,10 @@ def command_tui(args, run=subprocess.run, loop=None):
     context = model.Context(settings=settings, first_boot=FIRST_BOOT.read_bytes(), base=base, envelope=found,
                             password_hash=crypt_of(args.answer), stick=args.stick)
     session = model.start(context, observation.check(deployment_input.load(args.observation)), plan.utcnow())
-    environment = app.Environment(clock=plan.utcnow, observe=observer(args, run),
-                                  deliver=model.FileHandoff(out / "handoff"), report_path=out / "session-report.txt")
+    handoff = model.FileHandoff(out / "handoff")
+    handoff.clear()  # what an earlier session handed off proves nothing about this one
+    environment = app.Environment(clock=plan.utcnow, observe=observer(args, run), deliver=handoff,
+                                  report_path=out / "session-report.txt", void=handoff.clear)
     last = (loop or app.main)(session, environment)
     print(f"plan {last.plan['digest'] if last.plan else 'none'}, confirmed {last.confirmed or 'no'}; "
           f"{len(last.requests)} request(s) for the controller")
