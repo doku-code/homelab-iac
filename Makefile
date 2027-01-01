@@ -2908,7 +2908,7 @@ proxmox-install-envelope:
 # under the secret store's runner for /hosts/<device>) and one stick image in .local/proxmox-install/onsite/ (0600).
 # PROXMOX_VALID_HOURS: 1 to 72, default 24. PROXMOX_COUNTRY, PROXMOX_TIMEZONE, PROXMOX_KEYBOARD: the installer's. One
 # stick per set of machines; it erases nothing until the host name is typed on the machine's console.
-#   make proxmox-install-onsite-stick PROXMOX_DEVICES="pve-rack pve-k3s-01" PROXMOX_DECISION='<work package and comment>' PROXMOX_COUNTRY=.. PROXMOX_TIMEZONE=.. PROXMOX_KEYBOARD=.. [PROXMOX_ONSITE_DIGESTS='pve-rack=<d> pve-k3s-01=<d>']
+#   make proxmox-install-onsite-stick PROXMOX_DEVICES="pve-k3s-01 pve-k3s-02 pve-k3s-03" PROXMOX_DECISION='<work package and comment>' PROXMOX_COUNTRY=.. PROXMOX_TIMEZONE=.. PROXMOX_KEYBOARD=.. [PROXMOX_ONSITE_DIGESTS='pve-k3s-01=<d> pve-k3s-02=<d> pve-k3s-03=<d>']
 proxmox-install-onsite-stick:
 	@test -n "$(PROXMOX_DEVICES)" || { echo "Set PROXMOX_DEVICES to the NetBox device names, separated by spaces" >&2; exit 1; }
 	@test -n "$(PROXMOX_DECISION)" || { echo "Set PROXMOX_DECISION=<where the operator's decision is recorded>" >&2; exit 1; }

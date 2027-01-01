@@ -521,8 +521,9 @@ point 4 as the refused exchange, a target kept out and the undo. In order:
 5. Points 8 and 9: the first boot with the stick attached (its report onto the stick), the installed system read with it
    off (`READ_INSTALLED`, or `READ_INSTALLED_ZFS` for the mirror: the pool imported read-only under an alternate root),
    the key pinned, the checks over SSH, and what waits for Proxmox's first-boot units (evidence).
-6. Points 10 and 11: a live boot of the stick reads the report back, its SHA-256 the one the system's files give, offers
-   the bundle without a credential, installs nothing and writes no disk.
+6. Points 10 and 11: a live boot of the stick reads the report back, its SHA-256 the one the system's files give, names
+   the machine's `used/` handoff and offers no bundle (review only; its crypt already removed), installs nothing and
+   writes no disk.
 
 The stick's `args` are two fixed templates of their own with `removable=on` (ahead of the boot order for a live boot,
 without a boot index when attached), in the list every stop compares exactly. `report.md` gives each point with the
@@ -548,13 +549,26 @@ them, valid 24 hours by default and at most 72 (several machines racked over mor
 - The card is chosen among the wired cards with a link (read as the flow reads links). The host name, addresses and
   DNS are the intent's and shown for review only: a different value is a change for the controller (a new bundle),
   not typed here.
-- With more than one bundle offered (on-site ones, and a known machine's that names this machine), the launcher asks
-  for the host name of the one to use; anything else, or no bundle, is review and report only.
-- From the plan on nothing differs from a known machine: the typed host name bound to the plan's digest, the 15
+- A known machine is never offered an on-site bundle (review 5559, finding 1): when a bundle's input names this
+  machine, usable or not, only that bundle is offered (an unusable one: review only), without a question. A machine a
+  `used/` handoff names was installed from this stick already: no bundle at all, review only. The console says which
+  applies. With more than one on-site bundle and none naming the machine, the launcher asks for the host name of the
+  one to use; anything else, or no bundle, is review and report only.
+- The approval screen shows every signature kind of the target in full, the machine's serial and UUID, and, for an
+  LVM, ZFS or RAID member, `THIS DISK HOLDS AN EXISTING INSTALLATION`. On site such a disk is confirmed with the host
+  name, a space and the disk's short identity (the last six characters of its serial, shown in the prompt): the host
+  name is the new host's and would not show the mistake on the wrong machine (finding 2).
+- From the plan on nothing differs from a known machine: the typed confirmation bound to the plan's digest, the 15
   minutes, the boot step's rechecks (the authorization's digest and window, the settings and first-boot script it
-  binds, every field of the intent), the one-time flag, the crypt removed after use or refusal.
-- The site's stick: `make proxmox-install-onsite-stick PROXMOX_DEVICES="<device> ..." PROXMOX_DECISION='<work package
-  and comment>' PROXMOX_COUNTRY=.. PROXMOX_TIMEZONE=.. PROXMOX_KEYBOARD=..` (`scripts/proxmox-install-onsite.py`) makes
+  binds, every field of the intent), the one-time flag, the crypt removed after use or refusal. A refused handoff that
+  is unreadable or does not name this machine removes every on-site crypt (which one it came from is unknown); an
+  authorization expired by the stick's clock loses its crypt at the next live boot. The stick keeps each re-read the
+  console takes (`observations/*-console.json`), the handoff's fresh reading among them, so the input's observation
+  digest names a kept file.
+- The site's stick, for the three P340 first (pve-rack is installed from the official stick, and the wrapper refuses it
+  until its repurpose plan is applied): `make proxmox-install-onsite-stick PROXMOX_DEVICES="pve-k3s-01 pve-k3s-02
+  pve-k3s-03" PROXMOX_DECISION='<work package and comment>' PROXMOX_COUNTRY=.. PROXMOX_TIMEZONE=.. PROXMOX_KEYBOARD=..`
+  (the keyboard the operator types on; the three are required, the repository declares none) (`scripts/proxmox-install-onsite.py`) makes
   each host's intent from what the repository declares (the site's network context, the device's primary port or the
   address whose `reserved_for` names it, the one deployment profile of its type's hardware profile, the keys the
   workstation trusts, `retired_in` for a repurposed device) and the device's NetBox record (read-only token: id, last
