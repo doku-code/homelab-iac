@@ -121,6 +121,22 @@ class Host:
     def sync(self):
         os.sync()
 
+    def pause(self, prompt):
+        """The prompt, then one key read from the console: what is on the screen stays until the operator has read it."""
+        print(prompt, flush=True)
+        try:
+            import termios
+            import tty
+            fd = sys.stdin.fileno()
+            saved = termios.tcgetattr(fd)
+            try:
+                tty.setcbreak(fd)
+                os.read(fd, 1)
+            finally:
+                termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+        except Exception:  # noqa: BLE001 no terminal (termios.error, OSError): nothing to wait for
+            pass
+
     def reboot(self):
         self.run(["systemctl", "reboot"])
 
@@ -208,6 +224,8 @@ def read_file(path, limit=4 << 20):
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise Refused(f"{path.name}: not a regular file")
         data = os.read(fd, limit + 1)
+    except OSError as error:  # a failing stick (EIO): a refusal like any other (review 1, finding 2)
+        raise Refused(f"{path.name}: not readable ({error.strerror or error.__class__.__name__})") from None
     finally:
         os.close(fd)
     if len(data) > limit:
@@ -258,15 +276,21 @@ def housekeeping(found, say):
         else:
             remove(partial)
         say(f"{MARK} housekeeping: an unfinished handoff was removed")
-    env = found.boot.joinpath(*GRUBENV)
-    if stick.flag_of(read_file(env)) is not None:
-        write_synced(env, stick.grubenv(False))
-        say(f"{MARK} housekeeping: the one-time flag was still set at a live boot: cleared")
     left = found.answer / ANSWER_FILE
-    if left.exists() or left.is_symlink():
+    if left.exists() or left.is_symlink():  # first: an unreadable grubenv never keeps it (review 1, finding 8)
         remove(left)
         say(f"{MARK} housekeeping: an answer file left from an earlier plan was removed")
-    if stick.flag_of(read_file(env)) is not None or left.exists() or left.is_symlink():
+    env = found.boot.joinpath(*GRUBENV)
+    try:
+        flag = stick.flag_of(read_file(env))
+    except Refused:  # cut short by a power loss inside a write, or missing: rewritten as cleared (finding 8)
+        write_synced(env, stick.grubenv(False))
+        say(f"{MARK} housekeeping: the one-time flag's block was unreadable: rewritten as cleared")
+    else:
+        if flag:  # GRUB's own clearing leaves "next_entry=", empty: that is not a flag (finding 9)
+            write_synced(env, stick.grubenv(False))
+            say(f"{MARK} housekeeping: the one-time flag was still set at a live boot: cleared")
+    if stick.flag_of(read_file(env)) or left.exists() or left.is_symlink():
         raise Refused("the housekeeping did not hold: the flag or the answer file is still there")
 
 
@@ -321,14 +345,18 @@ def named_by(seen, base):
 def offered(found, seen, say):
     """The one bundle for the observed machine, or None (then review and report only)."""
     matches = []
-    for directory in bundles(found):
+    try:
+        directories = bundles(found)
+    except Exception as error:  # noqa: BLE001 (review 1, finding 2: a refusal, never a stop)
+        say(f"{MARK} bundles: not readable: {reason_of(error)}")
+        directories = []
+    for directory in directories:
         try:
             context = bundle_context(directory, found.value)
-        except Refused as refusal:
-            say(f"{MARK} bundle {directory.name}: not usable: {refusal}")
-            continue
-        if named_by(seen, context.base):
-            matches.append(context)
+            if named_by(seen, context.base):
+                matches.append(context)
+        except Exception as error:  # noqa: BLE001 one malformed bundle is skipped, the others stay offered
+            say(f"{MARK} bundle {directory.name}: not usable: {reason_of(error)}")
     if len(matches) > 1:
         say(f"{MARK} bundles: {len(matches)} name this machine: none is offered")
         return None
@@ -357,16 +385,33 @@ def handoff_dir(found):
     return found.data / "session" / "handoff"
 
 
-def retire(found, kind, digest, now):
-    """The handoff moved aside (used or refused), never used again; its answer file deleted first."""
+def reason_of(error):
+    """One printable line for any failure: a refusal's own text, otherwise the exception's kind and text."""
+    text = str(error) if isinstance(error, Refused) else f"{error.__class__.__name__}: {error}"
+    return observation.printable(" ".join(text.split()))[:300] or error.__class__.__name__
+
+
+def retire(found, kind, digest, now, reasons=None):
+    """The handoff moved aside (used or refused), never used again; its answer file deleted first. The plan's digest
+    names it only when it is one (64 hexadecimal digits: review 1, finding 2); something else in the handoff's place (a
+    file, a link) is removed, never followed. A refusal's reasons are written beside it (refusal.txt, finding 6)."""
     directory = handoff_dir(found)
-    remove(directory / ANSWER_FILE)
-    name, n = f"{stamp(now)}-{digest[:12] if digest else 'unread'}", 1
-    while (private(found.data / kind) / name).exists():
+    tag = digest[:12] if isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) else "unread"
+    base = private(found.data / kind)
+    name, n = f"{stamp(now)}-{tag}", 1
+    while (base / name).exists() or (base / name).is_symlink():
         n += 1
-        name = f"{stamp(now)}-{digest[:12] if digest else 'unread'}-{n}"
-    directory.rename(found.data / kind / name)
-    return found.data / kind / name
+        name = f"{stamp(now)}-{tag}-{n}"
+    target = base / name
+    if directory.is_dir() and not directory.is_symlink():
+        remove(directory / ANSWER_FILE)
+        directory.rename(target)
+    else:
+        remove(directory)
+        target.mkdir(mode=0o700)
+    if reasons is not None:
+        write_synced(target / "refusal.txt", "".join(f"{r}\n" for r in reasons).encode())
+    return target
 
 
 def step_checks(found, handoff, fresh, now):
@@ -415,45 +460,107 @@ def read_handoff(directory):
     return files
 
 
-def boot_step(found, host, now, say):
-    """True when the installer is armed (the caller restarts), False when the handoff was refused."""
-    directory = handoff_dir(found)
-    names, digest, fresh = [], None, None
+def disarm(found):
+    """After a failure past the boot step's first write (review 1, finding 3): the flag cleared and the answer file
+    removed, both read back; the line says what holds, or exactly what could not be undone."""
+    env, left, undone = found.boot.joinpath(*GRUBENV), found.answer / ANSWER_FILE, []
+    for what, undo, holds in (
+            ("the one-time flag", lambda: write_synced(env, stick.grubenv(False)),
+             lambda: stick.flag_of(read_file(env)) is None),
+            ("the answer file", lambda: remove(left), lambda: not (left.exists() or left.is_symlink()))):
+        try:
+            undo()
+            if not holds():
+                undone.append(f"{what} (still there after the attempt)")
+        except Exception as error:  # noqa: BLE001 each undo is tried, whatever the other did
+            undone.append(f"{what} ({reason_of(error)})")
+    if undone:
+        return ("NOT undone: " + "; ".join(undone) + ": the stick may start the installer at its next boot; remove it "
+                "and do not boot from it again before it is rebuilt")
+    return "the flag was cleared and the answer file removed, both read back: nothing is armed"
+
+
+def handoff_host(directory):
+    """The host the handoff's input names, when it can be read at all (its crypt goes whatever else fails)."""
     try:
-        fresh = host.collect()
+        document = read_json(directory / "input.json")
+        name = document.get("host", {}).get("hostname")
+        return name if isinstance(name, str) and HOSTNAME.fullmatch(name) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def boot_step(found, host, now, say):
+    """True when the installer is armed (the caller restarts), False when the handoff was refused. Any failure of the
+    checks is a refusal with its reason (review 1, finding 2); any failure after the first write is undone (disarm,
+    finding 3) and raised. The handoff's host is read first, so its crypt goes even when the collector fails (7)."""
+    directory = handoff_dir(found)
+    names, digest, fresh, made, text = [], None, None, None, None
+    name = handoff_host(directory)
+    names += [name] if name else []
+    try:
         handoff = read_handoff(directory)
-        digest = handoff["plan"].get("digest") if isinstance(handoff["plan"].get("digest"), str) else None
-        name = handoff["input"].get("host", {}).get("hostname") if isinstance(handoff["input"], dict) else None
-        names += [name] if isinstance(name, str) else []
-        reasons, context, made, text = step_checks(found, handoff, fresh, now)
-    except Refused as refusal:
-        reasons, made, text = [str(refusal)], None, None
+        digest = handoff["plan"].get("digest")
+        fresh = host.collect()
+        reasons, _, made, text = step_checks(found, handoff, fresh, now)
+    except Exception as error:  # noqa: BLE001
+        reasons = [reason_of(error)]
     if not reasons:
-        write_synced(found.answer / ANSWER_FILE, text.encode())
-        if read_file(found.answer / ANSWER_FILE).decode() != text:
-            raise Refused("the answer file did not read back as written: nothing is armed")
-        retire(found, "used", made["digest"], now)
-        drop_crypt(found, names, say)
-        env = found.boot.joinpath(*GRUBENV)
-        write_synced(env, stick.grubenv(True))
-        if stick.flag_of(read_file(env)) != "install":
-            raise Refused("the one-time flag did not read back: nothing is armed")
-        host.sync()
+        try:
+            write_synced(found.answer / ANSWER_FILE, text.encode())
+            if read_file(found.answer / ANSWER_FILE).decode() != text:
+                raise Refused("the answer file did not read back as written")
+            retire(found, "used", made["digest"], now)
+            drop_crypt(found, names, say)
+            env = found.boot.joinpath(*GRUBENV)
+            write_synced(env, stick.grubenv(True))
+            if stick.flag_of(read_file(env)) != "install":
+                raise Refused("the one-time flag did not read back")
+            host.sync()
+        except Exception as error:  # noqa: BLE001
+            raise Refused(f"the boot step failed after its first write ({reason_of(error)}); {disarm(found)}") from None
         say(f"{MARK} boot-step armed: plan {made['digest']}; the machine restarts into the installer, once")
         return True
-    retire(found, "refused", digest, now)
-    for d in bundles(found) if fresh is not None else []:  # the observed machine's too: an altered handoff may name another
+    refuse_handoff(found, host, now, say, reasons, names, digest, fresh)
+    return False
+
+
+def refuse_handoff(found, host, now, say, reasons, names, digest, fresh):
+    """The refusal: the crypts first (the handoff's host's and the observed machine's: an altered handoff may name
+    another), then the handoff moved aside with its reasons, then the reasons on the console until a key is pressed
+    (review 1, finding 6). What could not be done is raised: the launcher leaves a shell."""
+    problems = []
+    if fresh is None:
         try:
-            if named_by(fresh, read_json(d / "input.json")):
-                names.append(d.name)
-        except Refused:
-            pass
-    drop_crypt(found, names, say)
-    host.sync()
+            fresh = host.collect()
+        except Exception as error:  # noqa: BLE001
+            problems.append(f"the machine could not be observed, so only the handoff's host's crypt is removed "
+                            f"({reason_of(error)})")
+    try:
+        for d in bundles(found) if fresh is not None else []:
+            try:
+                if named_by(fresh, read_json(d / "input.json")):
+                    names.append(d.name)
+            except Exception:  # noqa: BLE001 a malformed bundle names no machine
+                pass
+        drop_crypt(found, names, say)
+    except Exception as error:  # noqa: BLE001
+        problems.append(f"a crypt could not be removed ({reason_of(error)})")
+    try:
+        kept = retire(found, "refused", digest, now, reasons)
+        say(f"{MARK} boot-step: the handoff and its reasons are kept in {kept.parent.name}/{kept.name}")
+    except Exception as error:  # noqa: BLE001
+        problems.append(f"the handoff could not be moved aside ({reason_of(error)})")
+    try:
+        host.sync()
+    except Exception as error:  # noqa: BLE001
+        problems.append(f"the stick could not be synced ({reason_of(error)})")
     say(f"{MARK} boot-step refused: nothing was armed and no disk was written")
     for reason in reasons:
         say(f"{MARK} boot-step reason: {observation.printable(reason)}")
-    return False
+    if problems:
+        raise Refused("the refusal is incomplete: " + "; ".join(problems))
+    host.pause(f"{MARK} boot-step: the handoff was refused (the reasons above); press a key for discovery")
 
 
 # ── Discovery and the console ─────────────────────────────────────────────────────────────────────────────────────
@@ -492,7 +599,10 @@ def main(host=None, clock=plan.utcnow, loop=None, say=print, mounts=MOUNTS):
     housekeeping(found, say)
     if handoff_dir(found).exists() or handoff_dir(found).is_symlink():
         if boot_step(found, host, clock(), say):
-            host.reboot()
+            try:
+                host.reboot()
+            except Exception as error:  # noqa: BLE001 armed and not restarting: undone (review 1, finding 3)
+                raise Refused(f"the restart failed ({reason_of(error)}); {disarm(found)}") from None
             return 0
     seen = discover(found, host, clock(), say)
     context = offered(found, seen, say) or universal_context(found)

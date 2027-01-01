@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -31,6 +32,11 @@ from test_tui_model import NVME, PROFILES, SATA, SEEN, STICK, base_input  # noqa
 
 CONFIRM = ["4", curses.KEY_DOWN, " ", "7", *"syn-pve-01", "\r", "h", app.ESC, "q"]  # the SATA disk instead of the NVMe
 LATER = NOW + datetime.timedelta(minutes=10)
+
+
+def grub_cleared():
+    """The block GRUB's own save_env leaves after the menu cleared the flag: next_entry= with nothing after it."""
+    return stick.grubenv(True).replace(b"next_entry=install\n", b"next_entry=\n" + b"#" * 7)
 
 
 PARTUUID = "0a0a0a0a-0000-4000-8000-00000000000{}"
@@ -97,6 +103,10 @@ class FakeHost:
 
     def poweroff(self):
         self.events.append("poweroff")
+
+    def pause(self, prompt):
+        self.events.append("pause")
+        self.paused = prompt
 
 
 class Stick(unittest.TestCase):
@@ -246,6 +256,18 @@ class Universal(Stick):
         self.assertIn(f"{media.MARK} bundles: 2 name this machine: none is offered", said)
         self.assertFalse(self.handoff().exists())
 
+    def test_a_malformed_bundle_is_skipped_and_the_others_stay(self):
+        """Review 1, finding 2: an error that is not a refusal (its host a string) stops nothing but that bundle."""
+        self.bundle()
+        bad = self.bundle(name="syn-pve-09")
+        document = json.loads((bad / "input.json").read_text())
+        document["host"] = "syn-pve-09"
+        (bad / "input.json").write_text(json.dumps(document))
+        _, said = self.boot_once(CONFIRM)
+        self.assertTrue(any(s.startswith(f"{media.MARK} bundle syn-pve-09: not usable: AttributeError") for s in said), said)
+        self.assertIn(f"{media.MARK} bundle syn-pve-01: offered", said)
+        self.assertTrue(self.handoff().is_dir())
+
     def test_a_bundle_whose_input_names_another_host_is_not_usable(self):
         self.bundle(name="syn-pve-09")
         _, said = self.boot_once(CONFIRM)
@@ -289,11 +311,14 @@ class Flow(Stick):
             if path.is_file():
                 self.assertNotIn(PASSWORD, path.read_text(errors="replace"), path)
                 self.assertNotIn(self.crypt, path.read_text(errors="replace"), path)
-        # The installer entry clears the flag itself (the menu); boot 3, the stick still attached: no second install.
-        self.env.write_bytes(stick.grubenv(False))
+        # The installer entry clears the flag itself (the menu, GRUB's block); boot 3, the stick still attached: no
+        # second install, and no false word of a flag still set (review 1, finding 9).
+        self.env.write_bytes(grub_cleared())
         self.host.events.clear()
         _, said = self.boot_once(CONFIRM, at=LATER)
         self.assertIn(f"{media.MARK} housekeeping: an answer file left from an earlier plan was removed", said)
+        self.assertFalse([s for s in said if "flag" in s], said)
+        self.assertEqual(self.env.read_bytes(), grub_cleared(), "GRUB's cleared block is left as it is")
         self.assertFalse((self.answer / "answer.toml").exists())
         self.assertIn(f"{media.MARK} bundle syn-pve-01: offered (no credential left: review only)", said)
         self.assertFalse(self.handoff().exists(), "no credential: nothing can be confirmed again")
@@ -306,6 +331,24 @@ class Flow(Stick):
         self.assertIn(f"{media.MARK} housekeeping: the one-time flag was still set at a live boot: cleared", said)
         self.assertEqual(stick.flag_of(self.env.read_bytes()), None)
         self.assertFalse((self.answer / "answer.toml").exists())
+
+    def test_an_unreadable_flag_block_never_keeps_the_answer(self):
+        """Review 1, finding 8: grubenv cut short by a power loss inside its write, the answer file beside it."""
+        for block in (stick.grubenv(True)[:300], b"", None):
+            with self.subTest(block=block if block is None else len(block)):
+                if block is None:
+                    self.env.unlink(missing_ok=True)
+                else:
+                    self.env.write_bytes(block)
+                (self.answer / "answer.toml").write_text("left")
+                _, said = self.boot_once()
+                self.assertFalse((self.answer / "answer.toml").exists())
+                self.assertEqual(self.env.read_bytes(), stick.grubenv(False))
+                self.assertIn(f"{media.MARK} housekeeping: the one-time flag's block was unreadable: rewritten as cleared",
+                              said)
+                self.assertLess(said.index(f"{media.MARK} housekeeping: an answer file left from an earlier plan was "
+                                           "removed"), said.index(f"{media.MARK} housekeeping: the one-time flag's block "
+                                                                  "was unreadable: rewritten as cleared"))
 
     def test_an_unfinished_handoff_is_removed_and_never_read(self):
         partial = self.data / "session" / "handoff.partial-x"
@@ -340,6 +383,12 @@ class Refusals(Stick):
         self.assertFalse((moved / "answer.toml").exists(), "the refused handoff's answer file is deleted")
         self.assertFalse((self.directory / media.CRYPT_FILE).exists(), "the refused machine's crypt is removed")
         self.assertEqual(self.host.events[-1], "poweroff", "no restart into an installer")
+        # The reasons stay: written beside the refused handoff, and on the screen until a key (review 1, finding 6).
+        self.assertEqual((moved / "refusal.txt").read_text().splitlines(),
+                         [s.split("boot-step reason: ", 1)[1] for s in said if "boot-step reason: " in s])
+        self.assertEqual(self.host.events.count("pause"), 1)
+        self.assertLess(self.host.events.index("pause"), self.host.events.index("poweroff"))
+        self.assertIn("press a key for discovery", self.host.paused)
         self.assert_never_said(said)
         return reasons
 
@@ -417,10 +466,142 @@ class Refusals(Stick):
         (self.directory / media.CRYPT_FILE).unlink()
         self.refused(LATER, "bundle 'syn-pve-01': not a bundle directory")
 
+    def test_any_failure_of_the_checks_is_a_refusal(self):
+        """Review 1, finding 2: not only Refused. Each leaves the handoff moved aside, the crypt removed, nothing armed."""
+        cases = (
+            ("input without its target", lambda: self.edit("input.json", lambda d: d.pop("target")), "KeyError"),
+            ("host a string", lambda: self.edit("input.json", lambda d: d.update(host="syn-pve-01")), ""),
+            ("a digest with a slash", lambda: self.edit("plan.json", lambda p: p.update(digest="../../x/" + "0" * 56)), "plan:"),
+            ("observation a list", lambda: (self.handoff() / "observation.json").write_text("[]"), "not a JSON object"),
+        )
+        for case, change, words in cases:
+            with self.subTest(case):
+                self.setUp()
+                self.confirmed()
+                change()
+                self.refused(LATER, words)
+                (moved,) = list((self.data / "refused").iterdir())
+                self.assertRegex(moved.name, r"^[0-9]{8}T[0-9]{6}Z-([0-9a-f]{12}|unread)$")
+
+    def test_a_handoff_that_is_a_file(self):
+        self.directory = self.bundle()
+        self.handoff().parent.mkdir(parents=True)
+        self.handoff().write_text("not a directory")
+        reasons = self.refused(LATER, "")
+        self.assertTrue(reasons)
+        (moved,) = list((self.data / "refused").iterdir())
+        self.assertTrue(moved.name.endswith("-unread"))
+
+    def test_a_read_error_is_a_refusal(self):
+        self.confirmed()
+        real = os.read
+
+        def failing(fd, n):
+            if os.readlink(f"/proc/self/fd/{fd}").endswith("/handoff/plan.json"):
+                raise OSError(5, "Input/output error")
+            return real(fd, n)
+        with unittest.mock.patch.object(media.os, "read", failing):
+            self.refused(LATER, "plan.json: not readable (Input/output error)")
+
+    def test_the_crypt_goes_when_the_collector_fails(self):
+        """Review 1, finding 7: the handoff's host is read before the collector runs."""
+        self.confirmed()
+        host = self.host
+
+        def broken():
+            raise Refused("the collector failed (exit 1)")
+        host.collect = broken
+        with self.assertRaises(Refused) as caught:
+            self.boot_once(["q"], at=LATER)
+        self.assertIn("the refusal is incomplete: the machine could not be observed", str(caught.exception))
+        self.assertFalse((self.directory / media.CRYPT_FILE).exists())
+        self.assertFalse(self.handoff().exists())
+        (moved,) = list((self.data / "refused").iterdir())
+        self.assertIn("the collector failed", (moved / "refusal.txt").read_text())
+        self.assertEqual(stick.flag_of(self.env.read_bytes()), None)
+
     def test_the_crypt_of_the_observed_machine_goes_even_when_the_handoff_names_another(self):
         self.confirmed()
         self.edit("input.json", lambda d: d["host"].update(hostname="syn-pve-77"))
         self.refused(LATER, "bundle 'syn-pve-77': not a bundle directory")
+
+
+class AfterTheFirstWrite(Stick):
+    """Review 1, finding 3: once the answer file is written, any failure clears the flag and removes the answer, reads
+    both back, and says what holds or what could not be undone."""
+
+    def confirmed(self):
+        self.directory = self.bundle()
+        self.boot_once(CONFIRM)
+        self.host.events.clear()
+
+    def test_the_restart_fails(self):
+        self.confirmed()
+
+        def failing():
+            raise Refused("systemctl reboot failed (exit 1)")
+        self.host.reboot = failing
+        with self.assertRaises(Refused) as caught:
+            self.boot_once(["q"], at=LATER)
+        self.assertIn("the restart failed (systemctl reboot failed (exit 1)); the flag was cleared and the answer file "
+                      "removed, both read back: nothing is armed", str(caught.exception))
+        self.assertEqual(stick.flag_of(self.env.read_bytes()), None)
+        self.assertFalse((self.answer / "answer.toml").exists())
+
+    def test_the_flag_does_not_read_back(self):
+        self.confirmed()
+        real = media.write_synced
+
+        def lossy(path, data):
+            real(path, data[:100] if data == stick.grubenv(True) else data)
+        with unittest.mock.patch.object(media, "write_synced", lossy):
+            with self.assertRaises(Refused) as caught:
+                self.boot_once(["q"], at=LATER)
+        self.assertIn("the boot step failed after its first write", str(caught.exception))
+        self.assertIn("nothing is armed", str(caught.exception))
+        self.assertEqual(stick.flag_of(self.env.read_bytes()), None)
+        self.assertFalse((self.answer / "answer.toml").exists())
+        self.assertNotIn("reboot", self.host.events)
+
+    def test_a_clearing_that_does_not_hold_is_named(self):
+        """The write of the cleared block returns, but the medium keeps the flag: the read-back says so."""
+        self.confirmed()
+        real = media.write_synced
+
+        def ignored(path, data):
+            if data != stick.grubenv(False):
+                real(path, data)
+
+        def failing():
+            raise Refused("systemctl reboot failed (exit 1)")
+        self.host.reboot = failing
+        with unittest.mock.patch.object(media, "write_synced", ignored):
+            with self.assertRaises(Refused) as caught:
+                self.boot_once(["q"], at=LATER)
+        self.assertIn("NOT undone: the one-time flag (still there after the attempt)", str(caught.exception))
+
+    def test_what_could_not_be_undone_is_named(self):
+        self.confirmed()
+        real = media.write_synced
+        calls = []
+
+        def stuck(path, data):
+            calls.append(data)
+            if data == stick.grubenv(False):
+                raise OSError(30, "Read-only file system")
+            real(path, data)
+
+        def failing():
+            raise Refused("systemctl reboot failed (exit 1)")
+        self.host.reboot = failing
+        with unittest.mock.patch.object(media, "write_synced", stuck):
+            with self.assertRaises(Refused) as caught:
+                self.boot_once(["q"], at=LATER)
+        text = str(caught.exception)
+        self.assertIn("NOT undone: the one-time flag (OSError: [Errno 30] Read-only file system)", text)
+        self.assertNotIn("nothing is armed", text)
+        self.assertIn("do not boot from it again", text)
+        self.assertFalse((self.answer / "answer.toml").exists(), "the answer file is still removed")
 
 
 class Launcher(unittest.TestCase):
