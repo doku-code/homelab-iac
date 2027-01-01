@@ -1192,8 +1192,8 @@ scripts/secrets.py run /pbs -- make pbs-key-check PBS_KEY_COPY=phase PBS_KEY_FRO
 #     that expect "offline"/"reserved"; in the same change drop "· being installed" from the PBS card's description
 #     (services/homepage/config/services.yaml; tests/homepage-k3s.py requires both together, and the config-digest it
 #     names); then plan and apply, and make homepage-deploy.
-scripts/secrets.py run /netbox -- make netbox-plan
-scripts/secrets.py run /netbox -- make netbox-apply NETBOX_APPLY_APPROVED=yes
+scripts/secrets.py run /netbox -- make netbox-plan        # saves the plan, prints its digest
+scripts/secrets.py run /netbox -- make netbox-apply NETBOX_APPLY_APPROVED=yes NETBOX_PLAN_DIGEST=<that digest>
 
 # 15. After the first Sunday (02:30): the weekly job's backups are in doku-lab/k3s, and the exporter labels them so.
 ssh root@192.168.0.10 pvesm list pbs-k3s

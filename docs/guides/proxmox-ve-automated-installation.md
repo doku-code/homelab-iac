@@ -23,8 +23,8 @@ Not here yet: the resolve, secrets and reconcile stages and the input stage's de
 the first physical candidate (#1108): the former `pve-infra`, reinstalled as `pve-rack`: same machine, same NetBox
 device, 16 GiB, standalone permanently (#1099 comment 5007, #1189); its device directory is
 `.local/proxmox-install/pve-rack/` (#1148). NetBox still names the device `pve-infra`: the observation stage needs no
-NetBox name, and the device is renamed through the lifecycle (doku-netbox 0.5.0, #1104) before its deployment input is
-built, so the input's `target.name` is `pve-rack` when the later stages run. Nothing in this tooling wipes or installs a physical machine: that needs
+NetBox name, and the device is renamed through the lifecycle before its deployment input is built: `make netbox-repurpose`
+with that observation, then `make netbox-apply` with its plan (doku-netbox 0.5.0, #1104), so the input's `target.name` is `pve-rack` when the later stages run. Nothing in this tooling wipes or installs a physical machine: that needs
 the operator's confirmation on a decision work package.
 
 ## Stages

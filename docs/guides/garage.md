@@ -313,7 +313,7 @@ In order; each step says what it prints. Steps 1 to 3 assume TASK-065 created th
    observability-configure OBSERVABILITY_CONFIGURE_APPROVED=yes` (alert group `garage`) and
    `scripts/secrets.py run /switch /garage /access-point -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes` (probe and
    scrape on the observability VM); `scripts/secrets.py run /netbox -- make netbox-plan` shows the two services on
-   `truenas`, then `… make netbox-apply NETBOX_APPLY_APPROVED=yes`. The Homepage card follows `main` through Argo CD.
+   `truenas`, then `… make netbox-apply NETBOX_APPLY_APPROVED=yes NETBOX_PLAN_DIGEST=<the digest it printed>`. The Homepage card follows `main` through Argo CD.
 
 9. **Evidence**: record the outputs of steps 3, 6 and 7 in TASK-068.
 

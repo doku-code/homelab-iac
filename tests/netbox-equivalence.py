@@ -565,20 +565,35 @@ def check_plan(sync, api):
 
 
 def commands(sync):
-    """`plan` and `apply` through main(): what the operator and the timer see."""
+    """`plan` and `apply` through main(): what the operator and the timer see. Since #1104 `apply` writes the plan
+    `plan` saved, given the digest it printed (the script before wrote what it computed again); the saved file's
+    place and the digest are shown as `<plan file>` and `sha256:<digest>`, so that the results do not change from one
+    run to the next."""
     results = {}
     api = FakeNetBox()
     observed = snapshots(two=False)
+    reviewed = hasattr(sync, "cmd_apply")
     with tempfile.TemporaryDirectory(prefix="netbox-equivalence-") as directory:
         missing = Path(directory) / "missing.json"
+        plan_file = Path(directory) / "plan.json"
         stubs = dict(load_iac=lambda seed: copy.deepcopy(MACHINES), load_snapshots=lambda seed: (copy.deepcopy(observed), []),
                      load_facts=lambda seed: facts(), NetBox=lambda url, token: api, OVERLAY=missing, PRIVATE=missing)
+        if reviewed:
+            stubs["PLAN_FILE"] = plan_file
         with patched(sync, **stubs):
+            digest = None
             for key, argv, token in (("command/plan", ["plan"], "synthetic-sync-token"), ("command/apply", ["apply"], "synthetic-sync-token"),
                                      ("command/plan-after-apply", ["plan"], "synthetic-sync-token"), ("command/plan-no-token", ["plan"], None),
                                      ("command/usage", ["nonsense"], "synthetic-sync-token")):
+                if reviewed and argv == ["apply"]:
+                    argv = ["apply", "--digest", digest]
                 with environment(NETBOX_SYNC_TOKEN=token):
                     _, results[key] = outcome(lambda: sync.main(argv))
+                for line in results[key]["stdout"]:
+                    if line.startswith("digest: sha256:") and digest is None:
+                        digest = line.removeprefix("digest: ")
+                results[key] = {name: [re.sub(r"^digest: sha256:[0-9a-f]{64}$", "digest: sha256:<digest>", line.replace(str(plan_file), "<plan file>"))
+                                       for line in lines] if isinstance(lines, list) else lines for name, lines in results[key].items()}
             results["command/state"] = state(api)
     for key, printed in results.items():
         if "stdout" in printed:

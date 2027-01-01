@@ -4,8 +4,14 @@
   scripts/netbox-sync.py discover <source>            read-only snapshot of one Proxmox environment into .local/netbox/
   scripts/netbox-sync.py discover-hardware [device]   hardware facts of the hosts (scripts/host-facts.py over SSH, read-only)
   scripts/netbox-sync.py discover-tailscale           what the members of a tunnel report about themselves (SSH, read-only)
-  scripts/netbox-sync.py plan                         what would change in NetBox, and what needs a human decision
-  scripts/netbox-sync.py apply                        write those changes
+  scripts/netbox-sync.py plan [--output FILE]        what would change in NetBox, and what needs a human decision; the
+                                                      plan saved (.local/netbox/plan.json) and its digest printed
+  scripts/netbox-sync.py apply --digest D [--plan F]  write that saved plan, as reviewed (refused if it is another one, or
+                                                      its objects changed in NetBox since; ADR-034)
+  scripts/netbox-sync.py sync                         plan and apply in one run, unreviewed: the 15-minute timer only
+  scripts/netbox-sync.py repurpose <device> --observation FILE [--output FILE]
+                                                      the plan that renames the device the machine's identity selects (its
+                                                      entry's `renamed_from`), saved with its digest for `apply` (ADR-034)
   scripts/netbox-sync.py icons                        give each device role its picture in the topology diagram (plugin)
   scripts/netbox-sync.py check-plan <root> <plan>     do the VMIDs and addresses of a saved OpenTofu plan agree with NetBox?
   scripts/netbox-sync.py prune                        remove the records inventory.yaml lists under `retired`, nothing else
@@ -50,8 +56,10 @@ import yaml
 from doku_netbox import (Config, ConfigError, IntendedMachine, NetBox, NetBoxError, Operation, Plan, PlanError, Planner, Ref, apply_plan,
                          compute_plan, redact_text)
 from doku_netbox.allocation import allocation_check, planned_machines
+from doku_netbox.hardware import load_observation
+from doku_netbox.hosts import plan_repurpose
 from doku_netbox.intended import machines_from_tofu_output
-from doku_netbox.observe import ObservationError, load_snapshot, parse_disk, parse_nic  # noqa: F401 - parse_* are used by tests/netbox.py
+from doku_netbox.observe import ObservationError, load_snapshot, observation, parse_disk, parse_nic  # noqa: F401 - parse_* are used by tests/netbox.py
 from doku_netbox.observe import discover as observe
 from doku_netbox.plan import SENSITIVE, device_ports, guest_note, host, norm, ref, retired_records, slugify, sort_key
 
@@ -64,6 +72,7 @@ SEED = ROOT / "services/netbox/inventory.yaml"
 # Hosts stopped on purpose and kept (#764): a Git VM named there is recorded `offline`, not `active` (#1101).
 PARKED = ROOT / "services/parked-hosts.yaml"
 SNAPSHOTS = ROOT / ".local/netbox"
+PLAN_FILE = SNAPSHOTS / "plan.json"  # `plan` saves it, `apply --digest` applies it (ADR-034, #1104)
 NETBOX_DEFAULT_URL = "https://netbox.doku-lab.net"
 NETBOX_URL = os.environ.get("NETBOX_URL", NETBOX_DEFAULT_URL)
 # The configuration file of the doku-netbox CLI (scripts/disposable-vm.py): generated from inventory.yaml by
@@ -85,8 +94,9 @@ TAG_PURPOSES = {"iac": "iac", "discovered": "discovered", "needs_review": "needs
 PACKAGE_KEYS = ("site", "sources", "roles", "platforms", "clusters", "address_roles", "prefixes", "ranges", "config_contexts", "device_types",
                 "racks", "devices", "cables", "virtual_machines", "addresses", "retired", "services", "device_services", "guests", "ostypes",
                 "leases")
-# The records only this script writes; the package's apply accepts them in this script's plan (`extra_paths`).
-LOCAL_PATHS = frozenset({"dcim/inventory-items", "dcim/inventory-item-roles", "wireless/wireless-lan-groups", "wireless/wireless-lans",
+# The records only this script writes; the package's apply accepts them in this script's plan (`extra_paths`). The
+# inventory items left this list with doku-netbox 0.5.0, whose hardware reconciliation writes them (its own path).
+LOCAL_PATHS = frozenset({"dcim/inventory-item-roles", "wireless/wireless-lan-groups", "wireless/wireless-lans",
                          "vpn/tunnel-groups", "vpn/tunnels", "vpn/tunnel-terminations"})
 ITEM_ROLES = {"processor": ("Processor", "607d8b"), "memory": ("Memory", "3f51b5"), "disk": ("Disk", "795548")}
 SOURCE_URL = "https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/"
@@ -332,77 +342,6 @@ class SharedPlanner(Planner):
             self.cable(*cable)
 
 
-def unobserved_guests(snapshot):
-    """The guests Proxmox could not describe, by node: every guest of a node the snapshot lists offline (its config
-    cannot be read, and what the cluster's resource list still carries for it is partial or empty), and a guest
-    Proxmox itself reports in state `unknown` on any node. A guest absent from the snapshot is not among them: that
-    one is gone, and the package reports it as before. A snapshot without node states (an old one, or a token that
-    may not read them) only has the second condition."""
-    offline = {node["name"] for node in snapshot.get("nodes", []) if node.get("online") is False}
-    found = {}
-    for guest in snapshot["guests"]:
-        if guest["node"] in offline or guest["status"] == "unknown":
-            found.setdefault(guest["node"], []).append(guest)
-    return found, offline
-
-
-class HiddenGuests:
-    """NetBox as the package reads it while some guests are not observed: their virtual machine records are left out
-    of every list of virtual machines, so that the package neither compares nor retires them (it flags a record whose
-    guest is absent from the snapshot as gone). Reads only; everything else is passed through."""
-
-    def __init__(self, api, hidden, vmid_field):
-        self.api, self.hidden, self.vmid_field = api, hidden, vmid_field
-        self.url = getattr(api, "url", NETBOX_URL)
-
-    def list(self, path, query=None):
-        found = self.api.list(path, query)
-        if path != VMS:
-            return found
-        return [vm for vm in found if (norm(vm.get("cluster")), (vm.get("custom_fields") or {}).get(self.vmid_field)) not in self.hidden]
-
-
-def observed_only(seed, config, intended, snapshots, api):
-    """What the package plans with when a node is offline: its guests (and any guest Proxmox reports as `unknown`) are
-    not observed, so nothing is planned for them: they leave the snapshots, the roots' machines and the inventory's
-    addresses bound to those machines, and their records leave the package's view of NetBox. NetBox keeps what it
-    holds; one review line per node says so. The snapshot files are not changed: they keep saying the node is offline."""
-    vmid_field = config.custom_fields["vmid"]
-    hidden, names, lines, kept = set(), {}, [], {}
-    netbox_names = None
-    for source_name, snapshot in snapshots.items():
-        by_node, offline = unobserved_guests(snapshot)
-        if not by_node:
-            kept[source_name] = snapshot
-            continue
-        cluster_name = config.sources[source_name]["cluster"]
-        clusters = api.list("virtualization/clusters", {"name": cluster_name})
-        cluster_id = clusters[0]["id"] if len(clusters) == 1 else None
-        if netbox_names is None:
-            netbox_names = {(norm(vm.get("cluster")), (vm.get("custom_fields") or {}).get(vmid_field)): vm.get("name") for vm in api.list(VMS, {})}
-        skipped = set()
-        for node, guests in sorted(by_node.items()):
-            shown = []
-            for guest in sorted(guests, key=lambda g: g["vmid"]):
-                skipped.add(guest["vmid"])
-                if cluster_id is not None:
-                    hidden.add((cluster_id, guest["vmid"]))
-                git = next((m.name for m in intended if source_name == config.iac_source and m.vmid == guest["vmid"]), None)
-                name = git or netbox_names.get((cluster_id, guest["vmid"])) or guest["name"]
-                if git:
-                    names[guest["vmid"]] = git
-                shown.append(f"{guest['vmid']} {name}" if name else str(guest["vmid"]))
-            state = "is offline" if node in offline else f"reports {len(guests)} guest(s) in state unknown"
-            lines.append(f"{source_name}: Proxmox node {node} {state}: {len(guests)} guest(s) not observed ({', '.join(shown)}); "
-                         "NetBox keeps what it holds for them, they are compared again once Proxmox describes them")
-        kept[source_name] = {**snapshot, "guests": [g for g in snapshot["guests"] if g["vmid"] not in skipped]}
-    if not lines:
-        return seed, config, intended, snapshots, api, []
-    intended = [m for m in intended if m.vmid not in names]
-    seed = {**seed, "addresses": [entry for entry in seed.get("addresses", []) if entry.get("vm") not in set(names.values())]}
-    return seed, package_config(seed), intended, kept, HiddenGuests(api, hidden, vmid_field), lines
-
-
 def unclustered_devices(seed):
     """The devices inventory.yaml declares with `cluster: null`: out of every cluster (#1115). A device without the key
     keeps what NetBox holds, as the package does."""
@@ -416,8 +355,9 @@ def parked_hosts(path=PARKED):
 
 def parked_review(review, machines, snapshot, parked):
     """The package's review lines, with what a parked Git VM changes: stopped is what services/parked-hosts.yaml
-    declares (no line), running is the declaration out of date (a line). A guest not observed gets neither."""
-    seen = {g["vmid"]: g for g in (snapshot or {}).get("guests", [])}
+    declares (no line), running is the declaration out of date (a line). A guest not observed gets neither (the
+    package's reading of the snapshot: its node offline or not answering, its state unknown)."""
+    seen = observation(snapshot).observed if snapshot else {}
     expected = {f"vm {m.name}: defined in Git but stopped on Proxmox" for m in machines if m.name in parked}
     lines = [line for line in review if line not in expected]
     for m in machines:
@@ -431,42 +371,125 @@ def parked_review(review, machines, snapshot, parked):
 def reconcile(seed, machines, snapshots, api, apply, facts=None, overlay=None, parked=None):
     """The package's plan for what inventory.yaml, the roots and Proxmox say, completed with what only this script
     reads (hardware facts, Wi-Fi, tunnel ends); with `apply`, that one plan is applied by the package. Guests Proxmox
-    cannot describe (their node is offline) are left out of both (`observed_only`). A Git VM among the parked hosts
+    cannot describe (their node is offline) are not observed, and the package plans nothing for them (since 0.3.0;
+    TASK-116's interim here is gone with the 0.5.0 pin, #1104). A Git VM among the parked hosts
     (`parked`, by default services/parked-hosts.yaml) is recorded `offline`."""
     netbox_url = getattr(api, "url", NETBOX_URL)
     if apply:
         for name, snapshot in snapshots.items():
             if snapshot["age_hours"] > SNAPSHOT_MAX_AGE_HOURS:
                 die(f"{name}: snapshot older than {SNAPSHOT_MAX_AGE_HOURS} h; run `make netbox-discover NETBOX_SOURCE={name}`")
+    seed, waiting = held_back(seed, api)
     config = package_config(seed)
     try:
         intended = [m if isinstance(m, IntendedMachine) else IntendedMachine.from_mapping(m) for m in machines]
-        seed, config, intended, snapshots, reader, unobserved = observed_only(seed, config, intended, snapshots, api)
         parked = {m.name for m in intended} & (parked_hosts() if parked is None else frozenset(parked))
         unclustered = unclustered_devices(seed)
         made = []  # compute_plan does not return its planner: the factory keeps the one it builds
-        plan = compute_plan(config, intended, snapshots, reader, netbox_url=netbox_url, notes=unobserved,
+        plan = compute_plan(config, intended, snapshots, api, netbox_url=netbox_url,
                             planner_factory=lambda reader: made.append(SharedPlanner(reader, parked, unclustered)) or made[-1])
         (planner,) = made
         assert planner.operations is plan.operations and planner.review is plan.review
         Local(seed, config, plan, planner).complete(intended, snapshots, facts or {}, overlay)
-        plan.review[:] = [operator_hint(line) for line in parked_review(plan.review, intended, snapshots.get(config.iac_source), parked)]
-        applied = None
-        if apply:
-            journal = Journal(api)
-            try:
-                # The package applies only the paths its planner writes, and this script's records (inventory items,
-                # Wi-Fi, tunnels) for this one apply.
-                applied = apply_plan(Plan.from_json(plan.to_json()), journal, netbox_url=netbox_url, max_age_hours=SNAPSHOT_MAX_AGE_HOURS,
-                                     extra_paths=LOCAL_PATHS)
-            except (PlanError, NetBoxError):
-                if journal.lines:  # stopped halfway (ApplyRefused writes nothing): what is in NetBox now
-                    print("\n".join(journal.lines))
-                    print(f"\nstopped after {journal.created} created, {journal.updated} updated, nothing deleted")
-                raise
+        plan.review[:] = waiting + [operator_hint(line) for line in parked_review(plan.review, intended, snapshots.get(config.iac_source), parked)]
+        applied = apply_saved(Plan.from_json(plan.to_json()), api, netbox_url) if apply else None
     except PlanError as error:
         die(str(error))
     return Result(plan, applied)
+
+
+def renames(seed):
+    """The renamed devices of inventory.yaml, new name -> old (`renamed_from`, #1104): a repurposed machine keeps its
+    NetBox device, which the lifecycle's repurpose renames. The mark stays after the rename: an entry of the old name
+    is refused, so that the synchronization can never create the old device again beside the renamed one."""
+    names, found = {entry["name"] for entry in seed["devices"]}, {}
+    for entry in seed["devices"]:
+        old = entry.get("renamed_from")
+        if old is None:
+            continue
+        if not isinstance(old, str) or not old or old == entry["name"] or old in found.values():
+            die(f"device {entry['name']}: `renamed_from` must name one other device, once")
+        if old in names:
+            die(f"device {old}: renamed to {entry['name']} (`renamed_from`); an entry of the old name would be a second device")
+        found[entry["name"]] = old
+    return found
+
+
+def held_back(seed, api):
+    """inventory.yaml without the renamed devices whose repurpose is not applied yet (NetBox still has the old name and
+    not the new one), and a review line for each: planned under its new name, such a device would be created a second
+    time. Both names in NetBox is refused. An empty NetBox (no site yet) has nothing to rename: every device is
+    created under its name."""
+    moved = renames(seed)
+    sites = [s for s in api.list("dcim/sites", {"slug": seed["site"]["slug"]}) if s.get("slug") == seed["site"]["slug"]] if moved else []
+    if not sites:
+        return seed, []
+    held, lines = set(), []
+    for new, old in sorted(moved.items()):
+        has = {name: [d for d in api.list(DEVICES, {"name": name, "site_id": sites[0]["id"]}) if d.get("name") == name] for name in (new, old)}
+        if has[new] and has[old]:
+            die(f"device {new}: NetBox has a device {new} and a device {old}; the repurpose renames one device: remove the duplicate first")
+        if has[old]:
+            held.add(new)
+            lines.append(f"device {new}: NetBox still calls it {old}; nothing is planned for it until its repurpose is applied "
+                         f"(`make netbox-repurpose NETBOX_DEVICE={new} NETBOX_OBSERVATION=<file>`, then `make netbox-apply` with that plan)")
+    if not held:
+        return seed, []
+    kept = dict(seed)
+    kept["devices"] = [entry for entry in seed["devices"] if entry["name"] not in held]
+    kept["cables"] = [cable for cable in seed.get("cables", []) if not {cable["a"][0], cable["b"][0]} & held]
+    return kept, lines
+
+
+def cmd_repurpose(seed, args):
+    """The lifecycle's repurpose of a renamed device (ADR-034; the operator's decision on #1104): the device that holds
+    the identity of the machine's hardware observation (`doku.hardware-observation/1`, the collector's; never a name)
+    gets the entry's name and role and the state `planned`, the same device object with its history. Reads NetBox only;
+    the plan is saved with its digest for `apply`, never applied here. Refused: an observation that selects another
+    device than the entry's `renamed_from`, and a plan with conflicts (nothing saved)."""
+    if not args or args[0].startswith("-"):
+        die("usage: netbox-sync.py repurpose <device> --observation FILE [--output FILE]")
+    name, found = args[0], options(args[1:], ("--observation", "--output"))
+    old = renames(seed).get(name) or die(f"device {name}: no entry of inventory.yaml with `renamed_from`; a repurpose follows a declared rename")
+    entry = next(entry for entry in seed["devices"] if entry["name"] == name)
+    source = found.get("--observation") or die("repurpose needs --observation FILE: the machine's doku.hardware-observation/1")
+    try:
+        data = json.loads(Path(source).read_text())
+    except (OSError, ValueError) as error:
+        die(f"{source}: not a readable JSON observation ({type(error).__name__})")
+    plan = plan_repurpose(NetBox(NETBOX_URL, sync_token()), load_observation(data), name, entry["role"], netbox_url=NETBOX_URL)
+    for op in plan.operations:
+        if op.before.get("name") not in (old, name):
+            die(f"device {name}: the observation selects the device {op.before.get('name')}, not {old}; nothing saved")
+    for line in plan.lines():
+        print(line)
+    for line in plan.review:
+        print(f"review: {redact_text(line)}")
+    if plan.conflicts:
+        for conflict in plan.conflicts:
+            print(f"conflict: {redact_text(conflict.line())}")
+        die(f"device {name}: {len(plan.conflicts)} conflict(s) need a person's decision; nothing saved")
+    if not plan.operations:
+        print(f"device {name}: NetBox holds it already under this name and role, planned; nothing to apply")
+        return
+    output = Path(found.get("--output") or SNAPSHOTS / f"repurpose-{name}.json")
+    write_private(output, plan.to_json())
+    print(f"\nplan saved: {shown(output)}\ndigest: {plan.digest()}")
+
+
+def apply_saved(plan, api, netbox_url, expect_digest=None):
+    """The package's apply of one plan, as it was read (nothing recomputed): only the paths its planner writes, and this
+    script's records (Wi-Fi, tunnels) for this one apply. With `expect_digest`, any other plan than the reviewed one is
+    refused, and so is one whose objects changed in NetBox since it was made (the package's preflight)."""
+    journal = Journal(api)
+    try:
+        return apply_plan(plan, journal, netbox_url=netbox_url, max_age_hours=SNAPSHOT_MAX_AGE_HOURS, extra_paths=LOCAL_PATHS,
+                          expect_digest=expect_digest)
+    except (PlanError, NetBoxError):
+        if journal.lines:  # stopped halfway (ApplyRefused writes nothing): what is in NetBox now
+            print("\n".join(journal.lines))
+            print(f"\nstopped after {journal.created} created, {journal.updated} updated, nothing deleted")
+        raise
 
 
 RETIRED_PREFIX, PACKAGE_RETIRED_HINT = "retired record still in NetBox: ", "; remove it in NetBox"
@@ -506,7 +529,14 @@ class Local:
         asked = self.r.requested.get(key, set())
         op = self.created.get(frozen(path, query))
         if op is not None:
-            op.body.update({name: value for name, value in fields.items() if name not in op.body and name not in asked})
+            added = {name: value for name, value in fields.items() if name not in op.body and name not in asked}
+            # The package's lifecycle check, as for its own creates (#1104, comment 4914): a field the lifecycle owns of a
+            # device under it (its serial, ...) is not added to the create, and the review says so.
+            owned = self.r.lifecycle_owned(path, None, {**op.body, **fields})
+            blocked = sorted(added) if owned is None else sorted(name for name in added if name in owned)
+            if blocked:
+                self.r.review.append(f"{label}: {', '.join(blocked)} belong to the lifecycle of this host; not written by the synchronization")
+            op.body.update({name: value for name, value in added.items() if name not in blocked})
             self.r.requested.setdefault(key, set()).update(fields)
             return Ref(op.id, op.label)
         if key in self.r.cache:
@@ -832,12 +862,71 @@ def report(r, notes, apply):
         print(f"review: {redact_text(line)}")
 
 
-def cmd_reconcile(seed, apply):
-    token = os.environ.get("NETBOX_SYNC_TOKEN") or die("set NETBOX_SYNC_TOKEN in the environment (store path /netbox)")
+def sync_token():
+    return os.environ.get("NETBOX_SYNC_TOKEN") or die("set NETBOX_SYNC_TOKEN in the environment (store path /netbox)")
+
+
+def options(args, allowed):
+    """`--name value` pairs of `allowed`; anything else is a usage error."""
+    found = {}
+    while args:
+        if len(args) < 2 or args[0] not in allowed or args[0] in found:
+            die(f"usage: {' '.join(f'[{name} …]' for name in allowed)}")
+        found[args[0]], args = args[1], args[2:]
+    return found
+
+
+def write_private(path, text):
+    """The operator's only: mode 0600 before anything is written, also over an existing file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w") as stream:
+        stream.write(text)
+
+
+def shown(path):
+    path = Path(path).resolve()
+    return str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else str(path)
+
+
+def cmd_reconcile(seed, apply, output=None):
+    """`plan` (saved to `output`, its digest printed: what `apply` is given) or `sync` (`apply`: the timer's unattended
+    run, planned and applied at once)."""
+    token = sync_token()
     snapshots, notes = load_snapshots(seed)
     overlay = json.loads(OVERLAY.read_text()) if OVERLAY.exists() else None
     r = reconcile(seed, load_iac(seed), snapshots, NetBox(NETBOX_URL, token), apply, load_facts(seed), overlay)
     report(r, notes, apply)
+    if output is not None:
+        write_private(output, r.plan.to_json())
+        print(f"\nplan saved: {shown(output)}\ndigest: {r.plan.digest()}")
+
+
+def cmd_plan(seed, args):
+    cmd_reconcile(seed, False, Path(options(args, ("--output",)).get("--output") or PLAN_FILE))
+
+
+def cmd_apply(seed, args):
+    """The saved plan, applied as it is, by the digest `plan` printed (ADR-034: the reviewed plan is the plan applied):
+    another plan, a changed file, a plan older than its snapshots allow or one whose objects changed in NetBox since is
+    refused with nothing written. Nothing is recomputed."""
+    found = options(args, ("--plan", "--digest"))
+    digest = found.get("--digest") or die("apply needs --digest <the digest `make netbox-plan` printed> "
+                                          "(the saved plan is applied only as it was reviewed)")
+    path = Path(found.get("--plan") or PLAN_FILE)
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        die(f"{shown(path)}: no saved plan; run `make netbox-plan` and read it first")
+    plan = Plan.from_json(text)
+    token = sync_token()
+    applied = apply_saved(plan, NetBox(NETBOX_URL, token), NETBOX_URL, expect_digest=digest)
+    for line in applied.lines:
+        print(line)
+    print(f"\n{applied.summary()}")
+    for line in plan.review:
+        print(f"review: {redact_text(line)}")
 
 
 # ───────────────────────── allocation check for the roots' plans ─────────────────────────
@@ -1149,9 +1238,11 @@ def run(argv):
         return cmd_document(argv[1:])
     if argv and argv[0] == "doku-config":
         return cmd_doku_config(argv[1:])
-    if not argv or argv[0] not in ("discover", "discover-hardware", "discover-tailscale", "plan", "apply", "icons", "prune", "identities", "check-plan"):
-        die("usage: netbox-sync.py discover <source> | discover-hardware [device ...] | discover-tailscale | plan | apply | icons | prune | "
-            "identities | check-plan <root> <plan> | export <directory> | document <page> | doku-config [--check]")
+    if not argv or argv[0] not in ("discover", "discover-hardware", "discover-tailscale", "plan", "apply", "sync", "repurpose", "icons",
+                                   "prune", "identities", "check-plan"):
+        die("usage: netbox-sync.py discover <source> | discover-hardware [device ...] | discover-tailscale | plan [--output FILE] | "
+            "apply --digest D [--plan FILE] | sync | repurpose <device> --observation FILE [--output FILE] | icons | prune | identities | check-plan <root> <plan> | export <directory> | "
+            "document <page> | doku-config [--check]")
     seed = load_seed()
     if argv[0] == "discover":
         cmd_discover(seed, argv[1:])
@@ -1167,8 +1258,16 @@ def run(argv):
         cmd_check_plan(seed, argv[1:])
     elif argv[0] == "identities":
         cmd_identities(seed)
+    elif argv[0] == "plan":
+        cmd_plan(seed, argv[1:])
+    elif argv[0] == "apply":
+        cmd_apply(seed, argv[1:])
+    elif argv[0] == "repurpose":
+        cmd_repurpose(seed, argv[1:])
     else:
-        cmd_reconcile(seed, apply=argv[0] == "apply")
+        if argv[1:]:
+            die("usage: netbox-sync.py sync")
+        cmd_reconcile(seed, apply=True)
 
 
 def main(argv):

@@ -196,8 +196,24 @@ def make_guards():
         assert refused.returncode != 0 and "Approve" in refused.stderr + refused.stdout or "approve" in refused.stderr, target
     # The unattended write: reads the cluster, then the same reconciliation as netbox-apply; never the prune.
     autosync = re.search(r"^netbox-autosync:.*?(?=^\S)", make, re.M | re.S).group(0)
-    assert "discover doku-lab" in autosync and "$(NETBOX_SYNC) apply" in autosync and "prune" not in autosync
-    assert autosync.index("discover-hardware") < autosync.index("$(NETBOX_SYNC) apply"), "the hosts' hardware and switch ports too"
+    assert "discover doku-lab" in autosync and "$(NETBOX_SYNC) sync" in autosync and "prune" not in autosync
+    assert autosync.index("discover-hardware") < autosync.index("$(NETBOX_SYNC) sync"), "the hosts' hardware and switch ports too"
+    assert " apply" not in autosync, "the timer never applies a saved plan: that is the reviewed path"
+    # The reviewed path (ADR-034, #1104): netbox-plan saves the plan, netbox-apply is given its digest.
+    plan_recipe = re.search(r"^netbox-plan:.*?(?=^\S)", make, re.M | re.S).group(0)
+    apply_recipe = re.search(r"^netbox-apply:.*?(?=^\S)", make, re.M | re.S).group(0)
+    assert '$(NETBOX_SYNC) plan --output "$(NETBOX_PLAN)"' in plan_recipe
+    assert '$(NETBOX_SYNC) apply --plan "$(NETBOX_PLAN)" --digest "$(NETBOX_PLAN_DIGEST)"' in apply_recipe
+    for digest in ("", "sha256:abc", "0" * 64):
+        refused = subprocess.run(["make", "-C", str(ROOT), "netbox-apply", "NETBOX_APPLY_APPROVED=yes", f"NETBOX_PLAN_DIGEST={digest}"],
+                                 capture_output=True, text=True)
+        assert refused.returncode != 0 and "Give the digest" in refused.stderr, (digest, refused.stderr)
+    repurpose_recipe = re.search(r"^netbox-repurpose:.*?(?=^\S)", make, re.M | re.S).group(0)
+    assert '$(NETBOX_SYNC) repurpose "$(NETBOX_DEVICE)" --observation "$(NETBOX_OBSERVATION)" --output "$(NETBOX_REPURPOSE_PLAN)"' in repurpose_recipe
+    assert "apply" not in repurpose_recipe, "the repurpose saves its plan; netbox-apply writes it"
+    for given in ([], ["NETBOX_DEVICE=pve-rack"], ["NETBOX_OBSERVATION=x.json"]):
+        refused = subprocess.run(["make", "-C", str(ROOT), "netbox-repurpose", *given], capture_output=True, text=True)
+        assert refused.returncode != 0 and "Name the renamed device" in refused.stderr, (given, refused.stderr)
     unit = (DIR / "autosync/netbox-autosync.service").read_text()
     assert "make --no-print-directory netbox-autosync NETBOX_AUTOSYNC_APPROVED=yes" in unit and "prune" not in unit
     assert not re.search(r"(?i)(token|password)\s*=", unit), "credentials come from the secret store at run time"
@@ -232,10 +248,22 @@ class FakeNetBox:
                ("dcim/mac-addresses", "vminterface_id"): ("assigned_object_type", "virtualization.vminterface", "assigned_object_id"),
                ("vpn/tunnel-terminations", "vminterface_id"): ("termination_type", "virtualization.vminterface", "termination_id")}
 
+    strict_devices = False
+
     def __init__(self):
         self.objects, self.writes, self.next_id = {}, [], 1
 
     def list(self, path, query=None):
+        # NetBox refuses a port filter naming a device it does not have (HTTP 400 "Select a valid choice", seen on
+        # 4.7.5, #1104 comment 5278), as it refuses an unknown cluster: never an empty list. strict_devices: from the
+        # moment the fake holds the inventory's devices (a plan against an empty NetBox would meet the same refusal
+        # for every retired cable; the library's fix, an unknown name as no match, is doku-netbox-sdk's).
+        device = (query or {}).get("device")
+        if self.strict_devices and path == "dcim/interfaces" and isinstance(device, str) and \
+                not any(d.get("name") == device for d in self.objects.get("dcim/devices", [])):
+            from doku_netbox.client import NetBoxError
+            raise NetBoxError(f"GET {path}: HTTP 400 Select a valid choice. {device} is not one of the "
+                                                 "available choices.", method="GET", path=path, status=400)
         def matches(item):
             for key, value in (query or {}).items():
                 if (path, key) in self.PARENTS:
@@ -368,8 +396,20 @@ def reconciliation():
 
     applied = run(True)
     assert api.writes and not hasattr(api, "delete") and not hasattr(sync.NetBox, "delete"), "the reconciliation cannot delete"
+    api.strict_devices = True  # NetBox holds the inventory's devices now: a port filter on an unknown device is refused
     again = run(False)
     assert again.operations == [], f"a second run changes nothing: {again.operations}"
+    # A retired cable naming a device NetBox does not have stops every plan and sync (the pve-infra entry after the
+    # rename to pve-rack, #1104 review finding 2): the real inventory names none.
+    gone = copy.deepcopy(seed)
+    gone["retired"] = [*gone.get("retired", []), {"path": "dcim/cables", "between": [["pve-infra", "nic0"], ["switch", "7"]],
+                                                  "reason": "synthetic: a device renamed since"}]
+    try:
+        run(False, inventory=gone)
+    except __import__("doku_netbox.client").client.NetBoxError as error:
+        assert error.status == 400 and "pve-infra is not one of the available choices" in str(error), error
+    else:
+        raise AssertionError("a port filter on a device NetBox does not have is refused, as by NetBox")
     # Serial numbers and hardware addresses go to NetBox, never to the output.
     printed = "\n".join(plan.operations + applied.operations + applied.review)
     assert not any(value in printed for value in (SERIAL, HOST_MAC, GUEST_MAC, "MEM-SYNTHETIC", "DISK-SYNTHETIC"))
@@ -384,10 +424,13 @@ def reconciliation():
     assert k3s["cluster"] == cluster["doku-lab"] and k3s["tags"] == [tags["iac"]]
     assert k3s["custom_fields"] == {"proxmox_vmid": 310, "defined_in": sync.SOURCE_URL + "terraform/stacks/k3s"}
     assert k3s["memory"] == 4096 and k3s["device"] == device["pve-lab"]["id"], "sizing and host observed"
-    # #1104: a machine bought and not connected is a planned device with only what the operator stated: no serial,
-    # port, cluster, rack or address until discovery; nothing observed is invented for it.
-    planned = [d for d in seed["devices"] if d.get("status") == "planned"]
-    assert {d["name"] for d in planned} >= {"pve-k3s-01", "pve-k3s-02", "pve-k3s-03"}
+    # #1104: a machine bought and not connected is a lifecycle device with only what the operator stated: no serial,
+    # port, cluster, rack or address until discovery; nothing observed is invented for it; created planned.
+    planned = [d for d in seed["devices"] if d["name"].startswith("pve-k3s-")]
+    assert {d["name"] for d in planned} == {"pve-k3s-01", "pve-k3s-02", "pve-k3s-03"}
+    assert all(d.get("lifecycle") is True and "status" not in d for d in planned), "the lifecycle owns their status"
+    for entry in planned:
+        assert device[entry["name"]]["status"] == "planned" and not device[entry["name"]].get("serial"), entry["name"]
     for entry in planned:
         assert not set(entry) & {"serial", "ports", "cluster", "rack", "position", "address", "facts"}, entry["name"]
         made = device[entry["name"]]
@@ -698,6 +741,29 @@ def core_snapshot(offline=False, unknown=(), gone=(), memory_310=4096):
                          "guests": sorted((g for g in guests if g["vmid"] not in gone), key=lambda g: g["vmid"])}}
 
 
+def lifecycle_serial():
+    """#1104, comment 4914: the serial a host reports is added to its planned create only through the package's
+    lifecycle check. A device under the lifecycle (`lifecycle: true`) is created without it, the review says so, and
+    its parts are left to the lifecycle; without the mark the serial is written as before (TASK-053)."""
+    seed = yaml.safe_load((DIR / "inventory.yaml").read_text())
+    seed["cables"] = []
+
+    def create(inventory):
+        plan = sync.reconcile(inventory, MACHINES, {"doku-lab": snapshots()["doku-lab"]}, FakeNetBox(), False, facts())
+        op = next(op for op in plan.plan.operations if op.action == "create" and op.path == "dcim/devices" and op.body.get("name") == "pve-core")
+        return op, plan
+
+    op, plan = create(copy.deepcopy(seed))
+    assert op.body.get("serial") == SERIAL, "without the mark the reported serial is written (unchanged)"
+    assert any(o.path == "dcim/inventory-items" for o in plan.plan.operations)
+    marked = copy.deepcopy(seed)
+    next(entry for entry in marked["devices"] if entry["name"] == "pve-core")["lifecycle"] = True
+    op, plan = create(marked)
+    assert "serial" not in op.body, op.body
+    assert "device pve-core: serial belong to the lifecycle of this host; not written by the synchronization" in plan.review, plan.review
+    assert not any(SERIAL in str(o.body) for o in plan.plan.operations), "the serial is in no operation of the plan"
+
+
 def offline_node():
     """A node that is down (pve-core, 2026-12-07): Proxmox lists its guests without describing them. They are not
     observed: nothing about them is planned or written, one review line names them, the other changes still apply,
@@ -740,7 +806,7 @@ def offline_node():
         sync.NetBox, sync.OVERLAY = (lambda url, token: api), ROOT / ".local/netbox/absent-in-tests.json"
         sync.os.environ["NETBOX_SYNC_TOKEN"] = "synthetic-token"
         sync.print = lambda *args, **kw: printed.append(" ".join(str(a) for a in args))
-        sync.main(["apply"])  # SystemExit here would be a failed autosync
+        sync.main(["sync"])  # SystemExit here would be a failed autosync
     finally:
         del sync.print
         sync.os.environ.pop("NETBOX_SYNC_TOKEN", None)
@@ -994,11 +1060,17 @@ def discovery():
             return super().get(path)
 
     limited = sync.discover("doku-lab", {}, Limited())
-    assert limited["cluster"] is None and limited["nodes"] == [{"name": "pve-core", "ip": None, "online": True, "interfaces": []}]
-    assert [g["vmid"] for g in limited["guests"]] == [311]
+    # What could not be read is recorded (doku-netbox 0.3.0 and later): the node answered, its details did not come.
+    assert limited["cluster"] is None and limited["nodes"] == [{"name": "pve-core", "ip": None, "online": True, "interfaces": [],
+                                                                "missing": ["node details (RuntimeError)"], "answered": True}]
+    assert [g["vmid"] for g in limited["guests"]] == [311] and limited["guests"][0]["observed"] is True
+    assert limited["completeness"]["complete"] is True
 
     snapshot = sync.discover("doku-lab", {}, Client())
     assert snapshot["cluster"] == "doku-lab" and [n["name"] for n in snapshot["nodes"]] == ["gone", "pve-core"]
+    # A node offline did not answer: the discovery is incomplete, and nothing missing from it is decided gone.
+    assert [n["answered"] for n in snapshot["nodes"]] == [False, True] and snapshot["completeness"]["complete"] is False
+    assert snapshot["completeness"]["nodes_not_answered"] == ["gone"]
     assert snapshot["nodes"][1]["interfaces"] == [
         {"name": "nic0", "type": "eth", "cidr": None, "active": True, "ports": []},
         {"name": "vmbr0", "type": "bridge", "cidr": "192.168.0.11/24", "active": True, "ports": ["nic0"]}], "bridges and ports, not what a guest adds"
@@ -1117,18 +1189,21 @@ def documentation():
 
 
 def package():
-    """TASK-053: discovery, the reconciliation and the allocation check are doku-netbox's, installed from the Forgejo
-    index and pinned by hash; the script keeps what the package does not do, and adds no way to delete."""
+    """TASK-053: discovery, the reconciliation and the allocation check are doku-netbox's, installed from its release file
+    on DokuLab's forge and pinned by hash (#1104); the script keeps what the package does not do, and adds no way to
+    delete."""
     import importlib.metadata
 
     import doku_netbox
     import doku_netbox.apply
     import doku_netbox.plan
     text = (ROOT / "requirements-doku.txt").read_text()
-    pins = dict(re.findall(r"^(doku-[a-z]+)==(\S+) \\\n\s+--hash=sha256:[0-9a-f]{64} \\\n\s+--hash=sha256:[0-9a-f]{64}$", text, re.M))
-    assert pins.get("doku-netbox") == "0.2.1" and importlib.metadata.version("doku-netbox") == pins["doku-netbox"]
+    (version,) = re.findall(r"^doku-netbox @ https://git\.doku-lab\.net/doku-automation/doku-netbox-sdk/releases/download/"
+                            r"v([0-9.]+)/doku_netbox-\1-py3-none-any\.whl \\\n\s+--hash=sha256:[0-9a-f]{64}$", text, re.M)
+    assert version == "0.5.0" and importlib.metadata.version("doku-netbox") == version
     options = [line.split()[0] for line in text.splitlines() if line.startswith("--")]
-    assert options == ["--index-url"] and "doku-netbox" not in (ROOT / "requirements-controller.txt").read_text(), "the Forgejo index only"
+    # The registry's index only while a registry pin needs it (tests/doku-packages.py); nothing else.
+    assert options in ([], ["--index-url"]) and "doku-netbox" not in (ROOT / "requirements-controller.txt").read_text(), "no second source"
     assert (sync.compute_plan.__module__, sync.apply_plan.__module__, sync.allocation_check.__module__, sync.NetBox.__module__, sync.discover.__code__.co_names) \
         == ("doku_netbox.plan", "doku_netbox.apply", "doku_netbox.allocation", "doku_netbox.client", ("observe",))
     source = (ROOT / "scripts/netbox-sync.py").read_text()
@@ -1331,10 +1406,15 @@ def seed_and_inventory():
         assert types[device["type"]]["manufacturer"] != "Unidentified" or device.get("review"), f"{device['name']}: unread hardware must be flagged for review"
         assert device.get("rack") is None or device["rack"] in racks, device["name"]
         sync.device_ports(device, types[device["type"]])  # every member and parent is a port of the device
-    # pve-infra left the cluster and is off (#1115): no facts to read, no cluster, offline; the device itself stays.
+    # pve-infra left the cluster and is off (#1115): no facts to read, no cluster; the same device becomes pve-rack through
+    # the lifecycle's repurpose (#1104): renamed, under the lifecycle, no status of the sync's.
     assert {d["name"] for d in seed["devices"] if d.get("facts")} == {"pve-management", "pve-core", "pve-lab", "pve-compute"}
-    infra = next(d for d in seed["devices"] if d["name"] == "pve-infra")
-    assert "cluster" in infra and infra["cluster"] is None and infra["status"] == "offline" and infra["type"] == "beelink-mini-s"
+    rack = next(d for d in seed["devices"] if d["name"] == "pve-rack")
+    assert "cluster" in rack and rack["cluster"] is None and "status" not in rack and rack["type"] == "beelink-mini-s"
+    assert rack["renamed_from"] == "pve-infra" and rack["lifecycle"] is True and sync.renames(seed) == {"pve-rack": "pve-infra"}
+    assert not any(d["name"] == "pve-infra" for d in seed["devices"])
+    assert {d["name"] for d in seed["devices"] if d.get("lifecycle")} == {"pve-rack", "pve-k3s-01", "pve-k3s-02", "pve-k3s-03"}, \
+        "the running nodes stay outside the lifecycle: the sync keeps writing what it writes for them"
     # Stated cables: both ends are ports of their devices, no port twice, none for a host that hears the switch itself.
     by_name = {d["name"]: d for d in seed["devices"]}
     ends = [tuple(end) for cable in seed["cables"] for end in (cable["a"], cable["b"])]
@@ -1487,6 +1567,86 @@ def test_descriptions_fit_netbox():
     walk(yaml.safe_load((ROOT / "services/netbox/inventory.yaml").read_text()))
 
 
+def reviewed_plan():
+    """ADR-034, #1104: `plan` saves the plan (mode 0600) and prints its digest; `apply --digest` writes that file as it
+    is, nothing recomputed; another digest, an edited file, a missing digest, or a plan whose objects changed in NetBox
+    since are refused with nothing written. `sync` (the timer) plans and applies in one run."""
+    import json
+    import stat
+    seed = yaml.safe_load((DIR / "inventory.yaml").read_text())
+    seed["cables"] = []
+    api = FakeNetBox()
+    saved = {name: getattr(sync, name) for name in ("load_seed", "load_snapshots", "load_iac", "load_facts", "NetBox", "OVERLAY", "PLAN_FILE")}
+
+    def command(argv):
+        printed, code = [], 0
+        sync.print = lambda *args, **kw: printed.append(" ".join(str(a) for a in args))
+        try:
+            sync.main(argv)
+        except SystemExit as error:
+            code = error.code
+        finally:
+            del sync.print
+        return code, "\n".join(printed).splitlines()
+
+    with tempfile.TemporaryDirectory() as directory:
+        plan_file = Path(directory) / "netbox" / "plan.json"
+        try:
+            sync.load_seed, sync.load_iac, sync.load_facts = (lambda: seed), (lambda _: MACHINES), (lambda _: facts())
+            sync.load_snapshots = lambda _: ({"doku-lab": snapshots()["doku-lab"]}, [])
+            sync.NetBox, sync.OVERLAY, sync.PLAN_FILE = (lambda url, token: api), ROOT / ".local/netbox/absent-in-tests.json", plan_file
+            sync.os.environ["NETBOX_SYNC_TOKEN"] = "synthetic-token"
+            code, out = command(["plan"])
+            assert code == 0 and not api.writes and stat.S_IMODE(plan_file.stat().st_mode) == 0o600, (code, out)
+            digest = out[-1].removeprefix("digest: ")
+            assert out[-2] == f"plan saved: {plan_file}" and digest == json.loads(plan_file.read_text())["digest"], out[-3:]
+            assert re.fullmatch(r"sha256:[0-9a-f]{64}", digest) and any(line.startswith("create  ") for line in out)
+            planned = sync.Plan.from_json(plan_file.read_text())
+            # Refused, nothing written: no digest, another digest, an edited file, a missing file.
+            for argv, words in ((["apply"], "needs --digest"), (["apply", "--digest", "sha256:" + "0" * 64], "not the one that was reviewed"),
+                                (["apply", "--digest", digest, "--plan", str(plan_file) + ".absent"], "no saved plan"),
+                                (["apply", "--digest", digest, "--extra", "x"], "usage")):
+                errors = []
+                sync.sys.stderr, stderr = type("E", (), {"write": lambda self, s: errors.append(s), "flush": lambda self: None})(), sync.sys.stderr
+                try:
+                    code, out = command(argv)
+                finally:
+                    sync.sys.stderr = stderr
+                assert code != 0 and words in "".join(errors) + "\n".join(out) and not api.writes, (argv, code, errors, out)
+            edited = json.loads(plan_file.read_text())
+            edited["operations"] = edited["operations"][:1]
+            (Path(directory) / "edited.json").write_text(json.dumps(edited))
+            code, out = command(["apply", "--digest", digest, "--plan", str(Path(directory) / "edited.json")])
+            assert code != 0 and not api.writes
+            # The reviewed plan: written as it is, the counts the plan's.
+            code, out = command(["apply", "--digest", digest])
+            assert code == 0 and len(api.writes) == len(planned.operations), (code, len(api.writes), len(planned.operations), out[-5:])
+            assert any(line.endswith("nothing deleted") for line in out) and out[-1].startswith("review: "), out[-3:]
+            # The same file again: what it creates exists now with its values, so nothing is written (the package's
+            # preflight takes an identical object for the one it would create).
+            writes = len(api.writes)
+            code, out = command(["apply", "--digest", digest])
+            assert code == 0 and len(api.writes) == writes, (code, out[-3:])
+            # A plan whose object changed in NetBox after it was made is refused whole.
+            changed = {"doku-lab": snapshots()["doku-lab"]}
+            next(g for g in changed["doku-lab"]["guests"] if g["vmid"] == 310)["memory_mb"] = 16384
+            sync.load_snapshots = lambda _: (copy.deepcopy(changed), [])
+            code, out = command(["plan"])
+            digest = out[-1].removeprefix("digest: ")
+            vm = api.get("virtualization/virtual-machines", name="k3s-server-01")
+            vm["memory"] = 2048  # a person's edit in NetBox meanwhile
+            code, out = command(["apply", "--digest", digest])
+            assert code != 0 and len(api.writes) == writes and vm["memory"] == 2048
+            # The timer's run plans and applies at once, no file: the memory is written.
+            plan_file.unlink()
+            code, out = command(["sync"])
+            assert code == 0 and api.get("virtualization/virtual-machines", name="k3s-server-01")["memory"] == 16384 and not plan_file.exists()
+        finally:
+            sync.os.environ.pop("NETBOX_SYNC_TOKEN", None)
+            for name, value in saved.items():
+                setattr(sync, name, value)
+
+
 def parked_guests():
     """A Git VM among the parked hosts (services/parked-hosts.yaml, #1101) is recorded `offline`, where the package
     records every Git VM as `active`: created so, changed to it, left alone once there, and back to `active` when its
@@ -1517,6 +1677,12 @@ def parked_guests():
     plan = run(api, False, status="running")
     assert plan.operations == [] and [line for line in plan.review if "jellyfin" in line] == [
         "vm jellyfin: declared parked (services/parked-hosts.yaml) but running on Proxmox, recorded offline: remove its entry, or stop it"], plan.review
+    # Its node down, Proxmox's stale list still saying running: not observed, so no parked line either (#1104: the
+    # package's observation decides it, as it decides the plan).
+    down = observed("running")
+    down["doku-lab"]["nodes"] = [{"name": "pve-core", "online": False, "interfaces": []}, *[n for n in down["doku-lab"].get("nodes", []) if n["name"] != "pve-core"]]
+    plan = sync.reconcile(seed, machines, down, api, False, facts(), parked=("jellyfin",))
+    assert not any("declared parked" in line for line in plan.review) and any("not observed" in line and "381" in line for line in plan.review), plan.review
     # Its entry removed: back to active, and the package's own line for a stopped Git VM returns.
     plan = run(api, False, parked=())
     assert plan.operations == ["update  vm jellyfin: status: 'offline' -> 'active'"] and stopped_line in plan.review, (plan.operations, plan.review)
@@ -1531,11 +1697,125 @@ def parked_guests():
     assert fresh.get(vms, name="jellyfin")["status"] == "offline"
 
 
+def repurpose():
+    """#1104 (the operator's decision, comment 5012): pve-infra becomes pve-rack, the same NetBox device. Until the
+    lifecycle's repurpose is applied the sync plans nothing for the renamed entry (it would create a second device);
+    `repurpose` binds the machine's observation by its identity, never by name, saves the plan with its digest, and
+    `apply --digest` renames the device in place; the sync then follows and never brings the old name, role or status
+    back. Refused: an entry of the old name, both names in NetBox, an observation of another device, a device that is
+    not offline or in inventory (nothing saved)."""
+    import json
+    seed = yaml.safe_load((DIR / "inventory.yaml").read_text())
+    seed["cables"] = []
+    before = copy.deepcopy(seed)  # the entry as it stood: pve-infra, outside the lifecycle, offline
+    entry = next(d for d in before["devices"] if d["name"] == "pve-rack")
+    for key in ("renamed_from", "lifecycle"):
+        del entry[key]
+    entry.update(name="pve-infra", status="offline")
+    observed = {"doku-lab": snapshots()["doku-lab"]}
+    seen = json.loads((ROOT / "tools/doku_proxmox_bootstrap/tests/fixtures/hardware-observation.json").read_text())
+    api = FakeNetBox()
+    sync.reconcile(before, MACHINES, observed, api, True, facts(), parked=())
+    infra = api.get("dcim/devices", name="pve-infra")
+    infra["serial"] = seen["identity"]["system"]["serial"]  # what NetBox recorded of the machine before it left
+    # The renamed entry before the repurpose: nothing planned for it, a review line says why; the other devices planned as usual.
+    plan = sync.reconcile(seed, MACHINES, observed, api, False, facts(), parked=())
+    assert not [op for op in plan.operations if "pve-rack" in op or "pve-infra" in op], plan.operations
+    assert any(line.startswith("device pve-rack: NetBox still calls it pve-infra; nothing is planned for it") for line in plan.review)
+    # Refused before anything is planned: an entry of the old name beside the renamed one; both names in NetBox.
+    doubled = copy.deepcopy(seed)
+    doubled["devices"].append({**entry})
+    refused(lambda: sync.reconcile(doubled, MACHINES, observed, api, False, facts(), parked=()), "an entry of the old name would be a second device")
+    saved = {name: getattr(sync, name) for name in ("load_seed", "NetBox", "PLAN_FILE", "SNAPSHOTS")}
+
+    def command(argv):
+        printed, code = [], 0
+        sync.print = lambda *args, **kw: printed.append(" ".join(str(a) for a in args))
+        try:
+            sync.main(argv)
+        except SystemExit as error:
+            code = error.code
+        finally:
+            del sync.print
+        return code, "\n".join(printed).splitlines()
+
+    with tempfile.TemporaryDirectory() as directory:
+        observation = Path(directory) / "observation.json"
+        observation.write_text(json.dumps(seen))
+        output = Path(directory) / "repurpose.json"
+        try:
+            sync.load_seed, sync.NetBox, sync.SNAPSHOTS = (lambda: seed), (lambda url, token: api), Path(directory)
+            sync.os.environ["NETBOX_SYNC_TOKEN"] = "synthetic-token"
+            # An observation that selects another device (the identity NetBox holds for pve-core): nothing saved.
+            core = api.get("dcim/devices", name="pve-core")
+            held, core["serial"], infra["serial"] = (core["serial"], core["status"]), infra["serial"], "SYN-OTHER-0002"
+            core["status"] = "offline"  # repurposable itself: only the name of the entry's `renamed_from` refuses it
+            code, out = command(["repurpose", "pve-rack", "--observation", str(observation), "--output", str(output)])
+            assert code == 2 and "selects the device pve-core, not pve-infra; nothing saved" in out[-1] and not output.exists(), (code, out)
+            (core["serial"], core["status"]), infra["serial"] = held, seen["identity"]["system"]["serial"]
+            # A device that is not offline or in inventory is a conflict: nothing saved.
+            infra["status"] = "active"
+            code, out = command(["repurpose", "pve-rack", "--observation", str(observation), "--output", str(output)])
+            assert code and any(line.startswith("conflict: ") for line in out) and not output.exists(), (code, out)
+            infra["status"] = "offline"
+            for argv in (["repurpose", "pve-core", "--observation", str(observation)], ["repurpose", "pve-rack"]):
+                code, out = command(argv)
+                assert code and not output.exists(), argv
+            # The plan: one update of the same device, saved with its digest.
+            writes = len(api.writes)
+            code, out = command(["repurpose", "pve-rack", "--observation", str(observation), "--output", str(output)])
+            assert code == 0 and len(api.writes) == writes, (code, out)
+            assert out[0] == "update  device pve-infra: repurposed as pve-rack (hypervisor), planned", out
+            digest = out[-1].removeprefix("digest: ")
+            assert re.fullmatch(r"sha256:[0-9a-f]{64}", digest) and oct(output.stat().st_mode & 0o777) == "0o600"
+            # Applied by its digest: the same device object, renamed, planned.
+            code, out = command(["apply", "--plan", str(output), "--digest", digest])
+            assert code == 0, (code, out)
+            rack = api.get("dcim/devices", id=infra["id"])
+            assert rack["name"] == "pve-rack" and rack["status"] == "planned" and rack["serial"] == seen["identity"]["system"]["serial"]
+            assert len(api.objects["dcim/devices"]) == len({d["id"] for d in api.objects["dcim/devices"]}) and \
+                not [d for d in api.objects["dcim/devices"] if d["name"] == "pve-infra"], "no second device"
+            code, out = command(["repurpose", "pve-rack", "--observation", str(observation), "--output", str(output)])
+            assert code == 0 and out[-1].endswith("nothing to apply"), out
+        finally:
+            sync.os.environ.pop("NETBOX_SYNC_TOKEN", None)
+            for name, value in saved.items():
+                setattr(sync, name, value)
+    # The sync follows: nothing reverses the name, the role or the lifecycle's status, and nothing creates pve-infra again.
+    plan = sync.reconcile(seed, MACHINES, observed, api, True, facts(), parked=())
+    assert not [op for op in plan.operations if op.startswith("create  device ")], plan.operations
+    rack = api.get("dcim/devices", id=infra["id"])
+    assert rack["name"] == "pve-rack" and rack["status"] == "planned", rack
+    assert not [op for op in sync.reconcile(seed, MACHINES, observed, api, False, facts(), parked=()).operations if "device pve-rack" in op]
+    # Both names in NetBox (a device created meanwhile under the old one): refused.
+    api.create("dcim/devices", {**{k: v for k, v in rack.items() if k != "id"}, "name": "pve-infra", "serial": ""})
+    refused(lambda: sync.reconcile(seed, MACHINES, observed, api, False, facts(), parked=()), "remove the duplicate first")
+
+
+def refused(call, words):
+    """The call ends as `die` ends it (exit 2), its message naming `words`."""
+    import contextlib
+    import io
+    err = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(err):
+            call()
+    except SystemExit as error:
+        assert error.code == 2 and words in err.getvalue(), (error.code, err.getvalue())
+    else:
+        raise AssertionError(f"not refused: {words}")
+
+
 def device_out_of_cluster():
     """A device declared with `cluster: null` (#1115, pve-infra) leaves its cluster: the planned update names the
     cluster and the status, the next plan nothing; a device without the key keeps its cluster, as the package does."""
     seed = yaml.safe_load((DIR / "inventory.yaml").read_text())
     seed["cables"] = []
+    # The entry as it stood before its repurpose (#1104): named pve-infra, outside the lifecycle, declared offline.
+    entry = next(d for d in seed["devices"] if d["name"] == "pve-rack")
+    for key in ("renamed_from", "lifecycle"):
+        del entry[key]
+    entry.update(name="pve-infra", status="offline")
 
     def taken():
         return {"doku-lab": snapshots()["doku-lab"]}
@@ -1598,8 +1878,11 @@ def main():
     make_guards()
     reconciliation()
     offline_node()
+    lifecycle_serial()
+    reviewed_plan()
     parked_guests()
     device_out_of_cluster()
+    repurpose()
     wireless_and_tunnels()
     allocation()
     host_facts()

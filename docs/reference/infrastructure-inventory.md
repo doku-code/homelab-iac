@@ -6,7 +6,7 @@ type: reference
 status: current
 importance: 3
 created: 2026-11-21
-updated: 2026-12-30
+updated: 2026-12-31
 tags: [reference, netbox, inventory, hardware, network]
 related: [ARCH-platform, M013, TASK-030]
 related_decisions: [ADR-016]
@@ -36,6 +36,31 @@ holds. The same goes for a guest Proxmox reports in state `unknown` on a node th
 else is applied, and the run succeeds, so `AutomationJobStale` stays quiet; the node's own alerts report the outage.
 Once the node is back and the next discovery describes its guests, they are compared again as before. A guest
 missing from the list of a node that is up is still reported as gone (`Not on Proxmox`).
+
+The reviewed plan is the plan applied (ADR-034). `make netbox-plan` saves the plan to `.local/netbox/plan.json`
+(mode 0600; `NETBOX_PLAN` names another file) and prints its digest. `make netbox-apply NETBOX_APPLY_APPROVED=yes
+NETBOX_PLAN_DIGEST=sha256:…` writes that file as it is, nothing computed again. It refuses, with nothing written:
+- another digest or an edited file;
+- a plan older than its snapshots allow (24 hours);
+- a plan whose objects changed in NetBox since it was made.
+
+The 15-minute autosync plans and applies in one run (`netbox-sync.py sync`).
+
+A device marked `lifecycle: true` in `services/netbox/inventory.yaml` belongs to the host lifecycle (doku-netbox, ADR-034).
+The reconciliation never writes the fields that lifecycle owns: its status, serial, asset tag, configuration context,
+primary and out-of-band addresses, its ports' primary hardware address, its addresses' status and its parts. A
+difference is a review line. It is created `planned`, its addresses `reserved`.
+
+A machine given a new name keeps its device. The rename is declared on the entry (`renamed_from: <old name>`, for
+example pve-rack, the former pve-infra), and the lifecycle's repurpose renames the device in place, keeping its history:
+1. `make netbox-repurpose NETBOX_DEVICE=<name> NETBOX_OBSERVATION=<file>` takes the machine's hardware observation (the
+   collector's `doku.hardware-observation/1`). It finds the device that holds the observed identity, never one by
+   name, and it must be the entry's `renamed_from`, offline or in inventory. It saves the plan and prints its digest.
+2. `make netbox-apply NETBOX_APPLY_APPROVED=yes NETBOX_PLAN=.local/netbox/repurpose-<name>.json NETBOX_PLAN_DIGEST=…`
+   gives the device the new name and role and the state `planned`.
+
+Until then the reconciliation plans nothing for the renamed entry and says why. `renamed_from` stays on the entry:
+an entry of the old name, or a device of each name in NetBox, is refused, so the old device is never created again.
 
 <!-- netbox:generated:start -->
 ## Devices

@@ -242,41 +242,43 @@ devices:
       - {name: enp1s0np0, type: 25gbase-x-sfp28, description: "Mellanox ConnectX-4 Lx, card added by the operator in November 2026; carries vmbr0 since 2026-11-26, linked at 10 Gbit/s over a 2 m SFP28 DAC"}
       - {name: amt, type: virtual, parent: nic0, mgmt_only: true, address: 192.168.0.9/24,
          description: "Intel AMT: the management engine answers on nic0's hardware address (ports 623 and 16992 open on 2026-11-20)"}
-  # Left the cluster doku-lab on 2026-12-30 (#1100, #1115) and powered off: the same machine and this device are
-  # reinstalled as pve-rack, standalone permanently (#1108, #1189). The entry keeps the name pve-infra until the rename
-  # goes through the lifecycle's repurpose (same device, the old name in its history; doku-netbox 0.5.0, #1104):
-  # renamed here first, the present sync would create a second device. The device stays with what was observed (serial, hardware, cables). `cluster: null` takes
-  # it out of its cluster (scripts/netbox-sync.py; the package writes a cluster only when one is named); no `facts`
-  # while it is off. Its lifecycle states beyond `offline` are #1103's.
-  - name: pve-infra
+  # The former pve-infra (the operator, #1104 comment 5012): it left the cluster doku-lab on 2026-12-30 (#1100, #1115)
+  # and is reinstalled as pve-rack, standalone permanently (#1108, #1189). The same machine and the same NetBox device:
+  # the lifecycle's repurpose renames it (`make netbox-repurpose`, a reviewed plan; the old name stays in the device's
+  # history). Until that plan is applied the synchronization plans nothing for it (NetBox still has pve-infra), and
+  # `renamed_from` stays after it: an entry named pve-infra is refused, never a second device. Under the lifecycle
+  # (`lifecycle: true`): its status, serial, addresses' status and parts are the lifecycle's, never the sync's.
+  # `cluster: null` keeps it out of every cluster; no `facts` while it is off.
+  - name: pve-rack
+    renamed_from: pve-infra
+    lifecycle: true
     type: beelink-mini-s
     role: hypervisor
     platform: proxmox-ve-9
     cluster: null
-    status: offline
-    description: "Intel Celeron N5095A, 16 GB RAM, 256 GB SATA SSD. To be reinstalled as pve-rack, a standalone rack utility host; off since 2026-12-30, out of doku-lab"
+    description: "Intel Celeron N5095A, 16 GB RAM, 256 GB SATA SSD. The former pve-infra, reinstalled as a standalone rack utility host (#1108); out of doku-lab since 2026-12-30"
     ports:
       - {name: vmbr0, type: bridge, members: [nic0], address: 192.168.0.12/24, primary: true}
   # Planned (#1099, #1104): bought, not connected. Only what the operator stated (model, processor, memory, intended
   # platform and role); no serial, port, address, disk, cluster, rack position or `facts` until the machine is connected
   # and discovered (#1105). Joining doku-lab is each machine's own phase (#1109, #1110, #1111).
   - name: pve-k3s-01
+    lifecycle: true
     type: lenovo-thinkstation-p340-tiny
     role: hypervisor
     platform: proxmox-ve-9
-    status: planned
     description: "Planned (operator, 2026-12-30): Intel Core i5-10500, 32 GiB RAM; one k3s server VM and one PostgreSQL member. Not connected; hardware facts empty until discovery"
   - name: pve-k3s-02
+    lifecycle: true
     type: lenovo-thinkstation-p340-tiny
     role: hypervisor
     platform: proxmox-ve-9
-    status: planned
     description: "Planned (operator, 2026-12-30): Intel Core i5-10500, 32 GiB RAM; one k3s server VM and one PostgreSQL member. Not connected; hardware facts empty until discovery"
   - name: pve-k3s-03
+    lifecycle: true
     type: lenovo-thinkstation-p340-tiny
     role: hypervisor
     platform: proxmox-ve-9
-    status: planned
     description: "Planned (operator, 2026-12-30): Intel Core i5-10500, 32 GiB RAM; one k3s server VM and one PostgreSQL member. Not connected; hardware facts empty until discovery"
   - name: pve-lab
     type: origimagic-nebula-series
@@ -466,8 +468,9 @@ retired:
   - {path: dcim/cables, between: [[pve-compute, enp1s0f1np1], [switch, "14"]], reason: "pve-compute announces port 16 (LLDP)"}
   - {path: dcim/cables, between: [[truenas, enp1s0], [switch, "16"]], reason: "Port 16 is pve-compute's; TrueNAS is on 14"}
   # The operator replaced the patch panel on 2026-11-27: pve-infra and pve-lab swapped switch ports (heard through
-  # LLDP: pve-infra on 6, pve-lab on 7). The reconciliation creates the right cables once these are gone.
-  - {path: dcim/cables, between: [[pve-infra, nic0], [switch, "7"]], reason: "pve-infra announces port 6 since the new patch panel (LLDP, 2026-11-27)"}
+  # LLDP: pve-infra on 6, pve-lab on 7). The reconciliation creates the right cables once these are gone. pve-infra's
+  # entry is gone (#1104 review, finding 2): its wrong cable was removed long ago, and NetBox answers 400 to a port
+  # filter naming a device it no longer has, which after the rename to pve-rack would stop every plan and sync.
   - {path: dcim/cables, between: [[pve-lab, nic0], [switch, "6"]], reason: "pve-lab announces port 7 since the new patch panel (LLDP, 2026-11-27)"}
   # Three disposable VMs of the PostgreSQL upgrade rehearsal (TASK-038), observed while they existed.
   - {path: virtualization/virtual-machines, name: pgr-01, cluster: doku-lab, reason: "VM366, upgrade rehearsal, destroyed 2026-11-27"}

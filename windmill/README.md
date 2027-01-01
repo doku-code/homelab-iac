@@ -10,8 +10,9 @@ operator accepts it).
   read-only token written by `make windmill-bootstrap`. No token or password belongs in a script.
 - A script proposes; provisioning itself stays in the OpenTofu roots and the approval-gated Make targets.
 - `f/netbox/*` read NetBox through the hash-pinned `doku-netbox` (TASK-109), which each run installs from the DokuLab
-  package registry on `git.doku-lab.net` (the pin in the script equals `requirements-doku.txt`, `tests/windmill-netbox.py`).
-  They need Forgejo's registry before they read NetBox and fail with a message naming it when it is unreachable.
+  release file on `git.doku-lab.net` (the pin in the script equals `requirements-doku.txt`, `tests/windmill-netbox.py`).
+  They need Forgejo's release download (not its package registry, since 0.5.0) before they read NetBox and fail with a
+  message naming the release page when it is unreachable.
   Windmill is never a recovery path (ADR-005): nothing that repairs the platform depends on these scripts.
 - Schedules live beside their script as `<name>.schedule.yaml` and are published by `make windmill-push` with the
   `enabled` their file states. `make windmill-push` never deletes: a script or schedule removed here stays in Windmill

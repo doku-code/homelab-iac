@@ -315,7 +315,7 @@ CONCURRENT_REVIEWED = {
         "ansible-playbook --syntax-check of each playbook against the collections installed before it",
     ("validate.yml", "Validate OpenTofu root terraform/stacks/disposable-vm offline", "c8872ad4578481121cb835acd3944b0717f39fe1e19bcd631afc4e120c01a49d"):
         "tofu fmt, init, validate and test with TF_DATA_DIR in its own mktemp",
-    ("validate.yml", "Check the hash-pinned DokuLab packages", "bb8020d8ec442d60d64c7756aa74b2f1e60ad15efba0f5e1eef7be529bbe3722"):
+    ("validate.yml", "Check the hash-pinned DokuLab packages", "8c17145d3f54e5faef4ef5224857c36116d0aee15155292403789f2cb7080a31"):
         "reads the installed versions of the controller venv",
     ("validate.yml", "Test the Wiki.js portal export and its checks offline", "6f7d0c7ceb14985917239faa34e2f3a8a83bf79576e7e25c9fe125ff2abc81b5"):
         "tests/wiki.py, tests/forgejo-external-wiki.py (a fake Forgejo in the process, no listener) and an export into its own mktemp",

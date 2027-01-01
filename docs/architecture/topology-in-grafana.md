@@ -179,7 +179,7 @@ the `instance` label of node_exporter, which is the short host name, equal to th
   `scripts/job_metrics.py` (`TOPOLOGY_METRICS_URL=off` disables it). The helper sends the text as given, so the
   script escapes label values itself (backslash, double quote, newline); ids hold `/`, `:` and `>`, which the text
   format carries unchanged.
-- `make netbox-autosync` runs `topology-model.py push` after `netbox-sync.py apply`, and ignores its status: the
+- `make netbox-autosync` runs `topology-model.py push` after `netbox-sync.py sync`, and ignores its status: the
   inventory sync's result, and the job-success metric its unit pushes, stay what they were. The unit already runs under
   the store paths `/pve-management /netbox`, which carry the read token: no new credential, no new timer.
 - **All or nothing**: a list that fails, times out or ends short of its count, an unreadable local file, or two

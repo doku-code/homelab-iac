@@ -48,8 +48,8 @@ make setup-controller
 ```
 
 `make setup-controller` creates `.venv` with Ansible and the controller's tools, installs the DokuLab Python
-packages pinned by version and hash in [`requirements-doku.txt`](requirements-doku.txt) (from the public package
-registry of `doku-automation`; no token needed) and, through `make collections`, the DokuLab Ansible collection
+packages pinned by hash in [`requirements-doku.txt`](requirements-doku.txt) (each a release file of the SDK's public
+repository, by its URL; no token needed) and, through `make collections`, the DokuLab Ansible collection
 `doku.infra` pinned by checksum in [`ansible/requirements.yml`](ansible/requirements.yml). The second line installs
 the agent harness vendored in [`tools/agent-harness`](tools/agent-harness/); the third shows the active milestones,
 the open tasks and the verification commands.

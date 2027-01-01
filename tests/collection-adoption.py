@@ -657,7 +657,7 @@ def check_inventory(module_users, rows):
     for directory in sorted(module_users):
         assert any(MODULES_REPOSITORY in deps(r) and any(fnmatch.fnmatchcase(f"{directory}/main.tf", f) for f in row_files(r))
                    for r in rows), f"{directory}: uses a shared module and no coverage.yaml row for it covers the root"
-    packages = re.findall(r"^(doku-[a-z-]+)==", (ROOT / "requirements-doku.txt").read_text(), re.M)
+    packages = re.findall(r"^(doku-[a-z-]+)(?:==| @ )", (ROOT / "requirements-doku.txt").read_text(), re.M)
     assert packages, "requirements-doku.txt names no package"
     for name in packages:
         assert any(name in deps(r) for r in rows), f"{name}: no coverage.yaml row names it"

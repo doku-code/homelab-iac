@@ -77,14 +77,14 @@ def settings():
     assert all(p["disks"] == 1 and p["reboot_mode"] == "power-off" for p in values["deployment_profiles"].values())
     # Hardware profiles apart from deployment profiles (#1189; the operator, #1099 comment 5007): each host to be
     # installed has the one its NetBox device type selects; the three P340 share one, with AMT, and one deployment
-    # profile, a future cluster member; pve-rack has its own, without out-of-band management, and is standalone. The
-    # device is still named pve-infra in the inventory: its rename is the lifecycle's, with doku-netbox 0.5.0 (#1104).
+    # profile, a future cluster member; pve-rack (the former pve-infra, renamed through the lifecycle's repurpose, #1104)
+    # has its own, without out-of-band management, and is standalone.
     inventory = yaml.safe_load((ROOT / "services/netbox/inventory.yaml").read_text())
     type_of = {d["name"]: d["type"] for d in inventory["devices"]}
     chosen = {name: hardware.profile_of(values["hardware_profiles"], type_of[name])
-              for name in ("pve-infra", "pve-k3s-01", "pve-k3s-02", "pve-k3s-03")}
+              for name in ("pve-rack", "pve-k3s-01", "pve-k3s-02", "pve-k3s-03")}
     assert len({chosen[f"pve-k3s-0{i}"] for i in (1, 2, 3)}) == 1, chosen
-    rack, p340 = values["hardware_profiles"][chosen["pve-infra"]], values["hardware_profiles"][chosen["pve-k3s-01"]]
+    rack, p340 = values["hardware_profiles"][chosen["pve-rack"]], values["hardware_profiles"][chosen["pve-k3s-01"]]
     assert rack is not p340, chosen
     assert rack["management"] == "none", "AMT unavailable until discovery shows it"
     assert p340["management"] == "amt", "the first AMT-assisted candidates (#1176 section 18)"
