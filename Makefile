@@ -2969,11 +2969,12 @@ proxmox-install-validate-storage-protection:
 # The single-media run on a disposable VM of pve-lab (#1236 increment 3; scripts/proxmox-install-validate.py
 # single-media): the twelve points of #1236 on one `storage-protection` VM with one reusable stick, the console driven
 # over the serial port as an operator would (PROXMOX_MEDIA_GROUP: ext4, the target changed among the envelope's
-# candidates; mirror, the two-disk ZFS whose set the envelope fixes); the kept disks and the refusals of a stale plan
-# and an expired envelope first. Same gates as the storage-protection runs.
+# candidates; mirror, the two-disk ZFS whose set the envelope fixes; onsite, an on-site selection's bundle, the target
+# holding an existing installation chosen on the console, nothing preselected); the kept disks first, and for ext4 and
+# mirror the refusals of a stale plan and an expired envelope. Same gates as the storage-protection runs.
 proxmox-install-validate-single-media:
 	@test "$(PROXMOX_VALIDATION_APPROVED)" = yes || (echo "A single-media run on a disposable VM of pve-lab needs PROXMOX_VALIDATION_APPROVED=yes" >&2; exit 1)
-	@[[ "$(PROXMOX_MEDIA_GROUP)" =~ ^(ext4|mirror)$$ ]] || { echo "Set PROXMOX_MEDIA_GROUP to ext4 or mirror" >&2; exit 1; }
+	@[[ "$(PROXMOX_MEDIA_GROUP)" =~ ^(ext4|mirror|onsite)$$ ]] || { echo "Set PROXMOX_MEDIA_GROUP to ext4, mirror or onsite" >&2; exit 1; }
 	@[[ "$$DISPOSABLE_OWNER" =~ $(DISPOSABLE_OWNER_RE) ]] || { echo "Set DISPOSABLE_OWNER to who the run is for (letters, digits, . _ @ -, at most 64)" >&2; exit 1; }
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	$(DOKU_SECRETS) run /pve-management /netbox -- $(VENV)/bin/python scripts/proxmox-install-validate.py single-media --group "$(PROXMOX_MEDIA_GROUP)" --owner "$$DISPOSABLE_OWNER"$(if $(filter yes,$(PROXMOX_ISO_DOWNLOAD)), --download)$(if $(filter yes,$(DISPOSABLE_KEEP_ON_FAILURE)), --keep-on-failure)

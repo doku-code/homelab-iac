@@ -623,6 +623,66 @@ blank() {
 }
 """
 
+# The on-site group's existing installation (#1236, the lead's request after review 5565): an LVM physical volume on
+# the blank target, so the console lists one signature to acknowledge (lvm2_member) and the approval asks for the
+# disk's short identity besides the host name.
+OLD_INSTALL = r"""set -euo pipefail
+shopt -s inherit_errexit
+""" + PROTECT_DISK + BLANK + r"""disk="$(disk_of "$1")"
+unused "$disk"
+blank "$disk" || { echo "refused: $disk ($1) is not blank" >&2; exit 2; }
+pvcreate -q -y "$disk" >/dev/null
+udevadm settle
+echo "signature $(blkid -p -o value -s TYPE "$disk")"
+echo "old installation ready"
+"""
+
+# What the console handed off, read back from the stick (the on-site group): the one removable USB disk's PROVDATA,
+# mounted read-only without replaying its journal, each used/ handoff's plan.json and input.json in base64. Nothing
+# is written to the stick.
+READ_USED = r"""set -euo pipefail
+shopt -s inherit_errexit
+sticks="$(lsblk -dnr -o NAME,TRAN,RM | awk '$2 == "usb" && $3 == "1" {print "/dev/" $1}')"
+[ "$(printf '%s\n' "$sticks" | grep -c .)" = 1 ] || { echo "refused: not one removable USB disk ($sticks)" >&2; exit 2; }
+data="$(lsblk -nrpo NAME,LABEL "$sticks" | awk '$2 == "PROVDATA" {print $1}')"
+[ "$(printf '%s\n' "$data" | grep -c .)" = 1 ] && [ -b "$data" ] || { echo "refused: no one PROVDATA on $sticks" >&2; exit 2; }
+mkdir -p /mnt/doku-stick
+mount -o ro,noload,nosuid,nodev,noexec "$data" /mnt/doku-stick
+trap 'umount /mnt/doku-stick 2>/dev/null || true' EXIT
+for d in /mnt/doku-stick/used/*/; do
+  [ -d "$d" ] || continue
+  echo "DOKU-USED $(basename "$d")"
+  for f in plan.json input.json; do
+    echo "DOKU-USED-FILE $f $(base64 -w0 < "$d$f")"
+  done
+done
+echo "used read"
+"""
+
+
+def used_of(out):
+    """{handoff name: {"plan": ..., "input": ...}} from READ_USED's output; Refused when a file does not read."""
+    import base64
+    import json
+    found, current = {}, None
+    for line in out.splitlines():
+        if line.startswith("DOKU-USED "):
+            current = found.setdefault(line.split(" ", 1)[1], {})
+        elif line.startswith("DOKU-USED-FILE ") and current is not None:
+            _, name, value = (line.split(" ", 2) + [""])[:3]
+            try:
+                current[name.removesuffix(".json")] = json.loads(base64.b64decode(value, validate=True))
+            except ValueError:
+                raise Refused(f"used/: {name} is not a JSON document") from None
+    return found
+
+
+def onsite_intent(document):
+    """The intent an on-site authorization fixes: the deployment input without its schema and its hardware."""
+    from . import envelope
+    return envelope.intent_of(document)
+
+
 # Foreign metadata on one blank disk that is no target: ext4 with a marker file, or a one-disk pool of that name,
 # exported. (A `pve` volume group: live.OLD_DISK, a former Proxmox VE layout.)
 FOREIGN_KINDS = ("ext4", "rpool", "dokuforeign")
