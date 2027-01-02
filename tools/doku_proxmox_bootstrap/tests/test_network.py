@@ -160,6 +160,76 @@ class Authorize(unittest.TestCase):
         self.assertNotEqual(code, 0, "a stale plan: the input changed since it was authorized")
         self.assertFalse((self.work / "network-authorization.json").exists())
 
+    def marked(self, index=1, **change):
+        """The input with its disk `index` marked to clear (and `change` applied to it), planned again."""
+        self.document["disks"][index].update(clear=True, **change)
+        self.input.write_text(json.dumps(self.document))
+        return self.cli("plan", *self.common())
+
+    def test_disks_to_clear_are_authorized_with_the_plan(self):
+        digest = self.planned()
+        self.assertNotIn("cleared_disks", json.loads((self.work / "plan.json").read_text())["bound"],
+                         "a plan that clears nothing keeps its digest")
+        code, _, err = self.marked()
+        self.assertEqual(code, 0, err)
+        made = json.loads((self.work / "plan.json").read_text())
+        excluded = self.document["disks"][1]
+        entry = {"property": "ID_SERIAL", "value": excluded["udev"]["ID_SERIAL"], "size_bytes": excluded["size_bytes"]}
+        self.assertEqual(made["bound"]["cleared_disks"], [entry])
+        self.assertNotEqual(made["digest"], digest, "the disks to clear are bound by the digest")
+        shown = (self.work / "plan.txt").read_text()
+        heading = shown.index("Excluded disks cleared before the installer starts")
+        self.assertIn(f"ID_SERIAL={entry['value']}: signatures seen: none; what it holds is lost", shown[heading:shown.index("Existing storage signatures")])
+        self.assertEqual(self.authorize(digest)[0], 1, "the plan authorized before the disk was marked no longer holds")
+        code, out, err = self.authorize(made["digest"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.bundle()["authorization"]["clear"], [entry])
+        self.assertIn("clears 1 excluded disk(s)", out)
+        # Only the network installation clears: every stage of the stick refuses such a plan.
+        code, _, err = self.cli("iso", *self.common(), "--authorized-digest", made["digest"], "--source-iso", str(self.dir / "x.iso"),
+                                "--engine", "docker")
+        self.assertNotEqual(code, 0)
+        self.assertIn("only the network installation clears them", err)
+
+    def test_a_changed_or_ambiguous_disk_to_clear_is_refused(self):
+        code, _, err = self.marked()
+        self.assertEqual(code, 0, err)
+        digest = json.loads((self.work / "plan.json").read_text())["digest"]
+        excluded = self.document["disks"][1]
+        for name, change in (("another serial", lambda d: d["udev"].update(ID_SERIAL="SYN_OTHER_SYN-DISK-0009")),
+                             ("another size", lambda d: d.update(size_bytes=d["size_bytes"] + 512)),
+                             ("a twin", None)):
+            with self.subTest(name):
+                seen = copy.deepcopy(self.seen)
+                (disk,) = [d for d in seen["storage"] if d["udev"].get("ID_SERIAL") == excluded["udev"]["ID_SERIAL"]]
+                if change:
+                    change(disk)
+                else:
+                    seen["storage"].append(copy.deepcopy(disk))
+                self.observation.write_text(json.dumps(seen))
+                code, _, err = self.authorize(digest)
+                self.assertNotEqual(code, 0)
+                self.assertFalse((self.work / "network-authorization.json").exists(), "nothing authorized")
+        self.observation.write_text(json.dumps(self.seen))
+        with self.assertRaisesRegex(Refused, "not exactly one fixed disk"):
+            seen = copy.deepcopy(self.seen)
+            seen["storage"] = [d for d in seen["storage"] if d["udev"].get("ID_SERIAL") != excluded["udev"]["ID_SERIAL"]]
+            network.clear_list(self.document, seen)
+
+    def test_the_installed_a_removable_or_an_ambiguous_disk_is_never_cleared(self):
+        for name, index, change, reason in (
+                ("the target", 0, {}, "only an excluded disk is cleared"),
+                ("a removable disk", 1, {"removable": True}, "a removable disk"),
+                ("unknown removability", 1, {"removable": None}, "a removable disk"),
+                ("a USB disk", 1, {"kind": "usb"}, "a removable disk"),
+                ("a twin", 1, {"udev": {"ID_SERIAL": self.document["disks"][0]["udev"]["ID_SERIAL"].lower()}}, "is ambiguous")):
+            with self.subTest(name):
+                saved = copy.deepcopy(self.document)
+                code, _, err = self.marked(index, **change)
+                self.assertNotEqual(code, 0)
+                self.assertIn(reason, err)
+                self.document = saved
+
     def test_only_one_ext4_target(self):
         self.site["deployment_profiles"]["single-ext4"]["filesystem"] = "zfs"
         with self.assertRaisesRegex(Refused, "exactly one ext4 target disk"):
@@ -167,15 +237,20 @@ class Authorize(unittest.TestCase):
 
 
 class NetworkAnswer(unittest.TestCase):
-    PLAN = '[global]\nkeyboard = "en-us"\nroot-password-hashed = "$6$a$b"\n\n[disk-setup]\nfilesystem = "ext4"\n'
+    PLAN = ('[global]\nkeyboard = "en-us"\nroot-password-hashed = "$6$a$b"\nreboot-mode = "power-off"\n\n'
+            '[disk-setup]\nfilesystem = "ext4"\n')
 
-    def test_two_changes_only(self):
+    def test_three_changes_only(self):
         text = network.network_answer(self.PLAN, "$6$c$d", "https://192.0.2.57/installed/" + "0" * 32, PIN)
         self.assertIn('root-password-hashed = "$6$c$d"', text)
         self.assertTrue(text.startswith('[global]\nkeyboard = "en-us"\n'))
+        self.assertEqual(tomllib.loads(text)["global"]["reboot-mode"], "reboot", "nobody has to switch it on (#1237)")
+        self.assertNotIn("power-off", text)
         for plan_text in (self.PLAN + f"\n[{network.WEBHOOK}]\nurl = \"x\"\n",
                           self.PLAN.replace('root-password-hashed = "$6$a$b"\n', ""),
-                          self.PLAN + 'root-password-hashed = "$6$e$f"\n'):
+                          self.PLAN + 'root-password-hashed = "$6$e$f"\n',
+                          self.PLAN.replace('reboot-mode = "power-off"\n', ""),
+                          self.PLAN + '\n[first-boot]\nreboot-mode = "power-off"\n'):
             with self.subTest(plan_text), self.assertRaises((Refused, tomllib.TOMLDecodeError)):
                 network.network_answer(plan_text, "$6$c$d", "https://192.0.2.57/installed/" + "0" * 32, PIN)
 

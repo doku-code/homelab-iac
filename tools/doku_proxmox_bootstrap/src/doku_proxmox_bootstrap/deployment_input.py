@@ -58,6 +58,15 @@ def pin(disk):
     raise Refused("a disk has no udev identity")  # unreachable after the schema (minProperties)
 
 
+def cleared(document):
+    """The disks to clear (#1237, comment 5667): excluded disks the input marks `clear`, each as the live system finds it
+    again (its pin, the first of PIN_ORDER it has, and its size). Only the network installation clears them, just
+    before the installer starts: signatures and partition tables, nothing else. An excluded disk not marked is never
+    touched."""
+    return [{"property": name, "value": value, "size_bytes": d["size_bytes"]}
+            for d in document["disks"] if d.get("clear") for name, value in [pin(d)]]
+
+
 def filters(document):
     """(disk, property, value) of each target, as the answer file selects it (answer.render, the plan's binding). One
     target: its pin. Two, a ZFS mirror (filter-match any, #1236): the first target by its pin, the second by the first
@@ -158,6 +167,20 @@ def meaning(document, profile):
         stale = [f for f in disk["approved_for_destruction"] if f not in known]
         if stale:
             errors.append(f"{where}: approved_for_destruction names {len(stale)} signature(s) the observation did not see")
+        if disk.get("clear"):
+            # The installed disk, a removable one (the boot medium among them) and one the live system could not find
+            # again exactly are never cleared: each refusal here stops the plan, so nothing is ever cleared by guess.
+            if disk["role"] != "excluded":
+                errors.append(f"{where}: only an excluded disk is cleared; a target is installed over, never cleared")
+            if disk["removable"] is not False or disk["kind"] in ("usb", "mmc"):
+                errors.append(f"{where}: a removable disk, or one of unknown removability, is never cleared (the boot "
+                              "medium is one)")
+            name, value = pin(disk)
+            twins = [i for i, other in enumerate(disks) if i != index and name in other["udev"]
+                     and other["udev"][name].casefold() == value.casefold()]
+            if twins:
+                errors.append(f"{where}: {name} {value!r} is also the {name} of disks{twins}: the disk to clear is "
+                              "ambiguous")
         if disk["role"] == "excluded":
             if disk["approved_for_destruction"]:
                 errors.append(f"{where}: an excluded disk approves no destruction")

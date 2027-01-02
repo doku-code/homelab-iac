@@ -153,7 +153,8 @@
           "approved_for_destruction": {
             "type": "array",
             "items": {"type": "string", "pattern": "^[0-9a-f]{16,64}$"}
-          }
+          },
+          "clear": {"type": "boolean", "description": "true: an excluded disk whose signatures and partition tables the network installation removes before the installer starts (#1237); absent or false: left untouched"}
         }
       }
     },

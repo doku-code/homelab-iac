@@ -130,6 +130,36 @@
             }
           }
         },
+        "cleared_disks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "property",
+              "value",
+              "size_bytes"
+            ],
+            "properties": {
+              "property": {
+                "enum": [
+                  "ID_SERIAL",
+                  "ID_SERIAL_SHORT",
+                  "ID_WWN"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9#+.:=@_-]{1,128}$"
+              },
+              "size_bytes": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "description": "the excluded disks the network installation clears (signatures and partition tables) before the installer starts; absent when none is (#1237)"
+        },
         "management_mac": {
           "type": "string",
           "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"

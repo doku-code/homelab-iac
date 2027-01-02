@@ -2,7 +2,7 @@
 # Managed by Ansible (role provisioning): live-config runs this as root in the live system, in memory (parameter hooks=).
 # It leaves a unit that starts once the system is up, so the hardware is settled and the result has a screen of its own (the eighth), which no login clears.
 mkdir -p /run/doku-discovery
-for name in collector.py send.py; do
+for name in collector.py send.py clear.py; do
   wget -q -O "/run/doku-discovery/$name" "http://{{ provisioning_address }}/discovery/$name" || echo "DISCOVERY FAILED: $name"
 done
 cat > /etc/systemd/system/doku-discovery.service <<'UNIT'
@@ -41,8 +41,10 @@ UNIT
   systemctl start --no-block doku-sandbox-ssh.service
 fi
 {% endif %}
-# The authorized installation (the menu's doku.install): this system only fetches, checks and starts the official installer. It
-# writes to no disk and decides nothing: the installer asks for its answer, which the service releases once.
+# The authorized installation (the menu's doku.install): this system fetches, checks and starts the official installer, and
+# decides nothing: the installer asks for its answer, which the service releases once. The one write is clear.py's, once
+# the installer is loaded: the excluded disks the operator's authorization lists (fetched over HTTPS pinned like the
+# answer), their signatures and partition tables only, each checked first (#1237); none when it lists none.
 unit=doku-discovery
 if grep -qw doku.install=1 /proc/cmdline; then
   unit=doku-install
@@ -50,6 +52,7 @@ if grep -qw doku.install=1 /proc/cmdline; then
 #!/bin/sh
 say() { printf '\n  %s\n' "$*"; }
 fail() { say "NOT INSTALLED: $*. Nothing was written to a disk. Restart this machine to try again."; exit 1; }
+stopped() { say "NOT INSTALLED: $*. Restart this machine to try again."; exit 1; }
 release=http://{{ provisioning_address }}/catalog/proxmox-ve-http/{{ (provisioning_answer_fingerprint | replace(':', '') | lower)[:16] }}/{{ provisioning_proxmox_release }}
 chvt 8
 say "Proxmox VE {{ provisioning_proxmox_release }}: preparing the official installer. Leave this machine alone."
@@ -66,6 +69,13 @@ done
 # The installer looks for proxmox.iso at the root of its first file system: a second archive after the first.
 mv pve.iso proxmox.iso && truncate -s %4 initrd.img && echo proxmox.iso | cpio -o -H newc --quiet >> initrd.img && rm proxmox.iso || fail "the installer could not be assembled"
 kexec -s -l vmlinuz --initrd=initrd.img --command-line="{{ provisioning_installer_parameters }} i915.modeset=0 splash=silent proxmox-start-auto-installer" || fail "the installer could not be loaded"
+say "Asking the provisioning server which other disks the authorization clears."
+python3 -I -B /run/doku-discovery/clear.py {{ provisioning_address }} {{ provisioning_answer_fingerprint }}
+case $? in
+  0) ;;
+  3) stopped "clearing the listed disks stopped part way (above: what was cleared)" ;;
+  *) fail "the disks to clear were not cleared (above: why)" ;;
+esac
 say "Starting the official installer."
 sleep 2
 kexec -e
