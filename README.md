@@ -10,7 +10,7 @@ editor: markdown
 
 # DokuLab documentation
 
-> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [51d217f5bfe4](https://git.doku-lab.net/Homelab/homelab-iac/commit/51d217f5bfe4e1caa1c1591ead6df971155164c8). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
+> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [fcfbe0425b4d](https://git.doku-lab.net/Homelab/homelab-iac/commit/fcfbe0425b4dd642e246beb1a527e4ba5229a09e). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
 
 ## Using the platform
 
@@ -31,7 +31,7 @@ The current state, the procedures, backup and recovery, what to do when somethin
 - [Deployment map](/docs/hubs/deployment-map): What deploys what: the OpenTofu root of each guest, the playbook that configures it and the Argo CD application of each service.
 - [Backup and recovery](/docs/architecture/backup-and-recovery): Where backups go (TrueNAS backup-pool), what covers each service, and the recovery order after a disaster; unencrypted for now; one disk, no off-site copy.
 - [Tracing a failed request](/docs/guides/tracing-a-failed-request): How every name is checked as a person meets it (TASK-104); from a time and a name to the access line, the Authentik event and the application's log; what is re…
-- By topic: [Proxmox hosts and cluster](/domains/proxmox) (48) · [Networking and DNS](/domains/network) (18) · [TrueNAS and storage](/domains/storage) (19) · [Kubernetes and GitOps](/domains/kubernetes) (26) · [Databases and data services](/domains/data-services) (20) · [Garage object storage](/domains/garage) (17) · [Backup and recovery](/domains/recovery) (28) · [Forgejo and CI/CD](/domains/forgejo) (29) · [Procedures](/domains/procedures) (52) · [Troubleshooting](/domains/troubleshooting) (23) · [Security and access](/domains/security) (43)
+- By topic: [Proxmox hosts and cluster](/domains/proxmox) (48) · [Networking and DNS](/domains/network) (18) · [TrueNAS and storage](/domains/storage) (19) · [Kubernetes and GitOps](/domains/kubernetes) (26) · [Databases and data services](/domains/data-services) (20) · [Garage object storage](/domains/garage) (17) · [Backup and recovery](/domains/recovery) (28) · [Forgejo and CI/CD](/domains/forgejo) (29) · [Procedures](/domains/procedures) (53) · [Troubleshooting](/domains/troubleshooting) (23) · [Security and access](/domains/security) (43)
 
 ## Developing the SDKs
 
@@ -44,7 +44,7 @@ The DokuLab repositories, their published releases and how the program builds th
 
 | Repository | Published revision | Status | Documents |
 |------------|--------------------|--------|-----------|
-| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [51d217f5bfe4](https://git.doku-lab.net/Homelab/homelab-iac/commit/51d217f5bfe4e1caa1c1591ead6df971155164c8) | live, public | 189 |
+| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [fcfbe0425b4d](https://git.doku-lab.net/Homelab/homelab-iac/commit/fcfbe0425b4dd642e246beb1a527e4ba5229a09e) | live, public | 190 |
 | [doku-automation/doku-secrets-sdk](/repositories/doku-secrets-sdk) | v0.1.0 at [d161b01327a8](https://git.doku-lab.net/doku-automation/doku-secrets-sdk/commit/d161b01327a80a267cd848b18793260d1e4b0250) | public | 3 |
 | [doku-automation/doku-netbox-sdk](/repositories/doku-netbox-sdk) | v0.7.0 at [c699ccf88d63](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/commit/c699ccf88d63d4d77f73c932818eb28099939ed6) | public | 4 |
 | [doku-platform/renovate-config](/repositories/renovate-config) | v1.1.0 at [ced0678ff0ea](https://git.doku-lab.net/doku-platform/renovate-config/commit/ced0678ff0eaae510b3a960abbc9efce2b23d554) | public | 1 |

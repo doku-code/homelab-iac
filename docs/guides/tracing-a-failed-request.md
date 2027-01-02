@@ -18,7 +18,7 @@ dateCreated: '2026-12-05T00:00:00.000Z'
 
 # Tracing a failed request
 
-> **ID:** GUIDE-tracing-a-failed-request · **Type:** guide · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [c5a5a50824b0](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/c5a5a50824b0d5cd563b405404968369d355c13c/docs/guides/tracing-a-failed-request.md) · `docs/guides/tracing-a-failed-request.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/tracing-a-failed-request.md)
+> **ID:** GUIDE-tracing-a-failed-request · **Type:** guide · **Status:** current · **Updated:** 2026-12-30 · **Source:** Homelab/homelab-iac · commit [5c329bfe1e3c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5c329bfe1e3c8ffe0bccbbdf2552404cf4feb861/docs/guides/tracing-a-failed-request.md) · `docs/guides/tracing-a-failed-request.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/tracing-a-failed-request.md)
 >
 > **Related:** [TASK-103 — Request and authentication logs: access logs of Traefik and the edge pair with redaction, Authentik and outpost logs in Loki, an accessibility dashboard](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-103-request-and-authentication-logs-access-logs-of-traefik-and-t.md) · [TASK-104 — Automated accessibility verification: synthetic checks of every user-facing URL (DNS, TLS, expected response or login redirect) with alerts and an overview](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-104-automated-accessibility-verification-synthetic-checks-of-eve.md) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k)
 
@@ -215,7 +215,7 @@ Checklist, in this order:
    ```sh
    args=(); for root in $(sed -n 's/^OBS_AGENT_ROOTS := //p' Makefile); do args+=(-i ".local/$root-inventory.json"); done
    .venv/bin/ansible-playbook "${args[@]}" -i ansible/inventories/proxmox-hosts.yml \
-     ansible/playbooks/configure-observability-agents.yml --list-hosts | sed -n 's/^      //p' | sort > .local/agent-hosts.txt
+     ansible/playbooks/configure-observability-agents.yml --list-hosts | sed -n 's/^      //p' | sort > .local/inventory/agent-hosts.txt
    ```
    A marker line in every agent host's journal:
    `.venv/bin/ansible "${args[@]}" -i ansible/inventories/proxmox-hosts.yml all -b -m ansible.builtin.command
@@ -224,7 +224,7 @@ Checklist, in this order:
    `kubectl --context doku-lab -n default run redaction-check --image=busybox:1.37.0 --restart=Never --command -- echo 'GET /cb?code=test-not-a-secret'`.
    After a minute, in Grafana Explore (Loki), over the last 15 minutes:
    - `count by (instance) (count_over_time({job="journal"} |= "redaction-check" |= "code=<redacted>" [15m]))` lists
-     exactly the hosts of `.local/agent-hosts.txt` (a host missing ran no current redaction, or nothing);
+     exactly the hosts of `.local/inventory/agent-hosts.txt` (a host missing ran no current redaction, or nothing);
    - `{job="pods", namespace="default", pod="redaction-check"} |= "code=<redacted>"` returns the pod's line;
    - `{job=~"pods|journal"} |= "test-not-a-secret"` returns **no line**.
    Then `kubectl --context doku-lab -n default delete pod redaction-check`.
