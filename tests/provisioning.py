@@ -469,7 +469,40 @@ def test_workstation():
             except SystemExit:
                 pass
     playbook = yaml.safe_load((ROOT / "ansible/playbooks/set-proxmox-root-password.yml").read_text())[0]
-    assert all(task.get("no_log") is True for task in playbook["tasks"]), "the password is never logged"
+    secret = [task for task in playbook["tasks"] if "proxmox_root_password" in str(task)]
+    assert len(secret) == 2 and all(task.get("no_log") is True for task in secret), "the password is never logged"
+    assert [next(k for k in task if "." in k) for task in playbook["tasks"][2:]] == [
+        "ansible.builtin.script", "ansible.builtin.reboot", "ansible.builtin.script"] and "when" in playbook["tasks"][3]
+
+
+def test_disk_first():
+    """The installed disk goes first, the others keep their order; a firmware that drops it is reported, never hidden."""
+    script = ROOT / "ansible/playbooks/files/installed-disk-first.sh"
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        for name, body in {"findmnt": "echo /dev/synthetic2", "lsblk": "echo 1111-aa", "efibootmgr": """
+case "$*" in
+"") echo "BootOrder: $(cat "$DIR/order")"; cat "$DIR/entries" ;;
+"-q -o "*) echo "$3" > "$DIR/order" ;;
+"-q -n "*) echo "$3" > "$DIR/next" ;;
+esac"""}.items():
+            (base / name).write_text(f"#!/bin/sh\n{body}\n")
+            (base / name).chmod(0o755)
+        own = "Boot0001* proxmox\tHD(2,GPT,1111-aa,0x800)/File(\\EFI\\PROXMOX\\SHIMX64.EFI)\n"
+        rest = "Boot0004* UEFI: PXE\nBoot0007* UEFI OS\tHD(2,GPT,1111-aa,0x800)/File(\\EFI\\BOOT\\BOOTX64.EFI)\n"
+        old = "Boot0002* proxmox\tHD(2,GPT,2222-bb,0x800)/File(\\EFI\\PROXMOX\\SHIMX64.EFI)\n"
+
+        def call(step, order, entries):
+            (base / "order").write_text(order + "\n")
+            (base / "entries").write_text(entries)
+            done = subprocess.run(["sh", str(script), step], capture_output=True, text=True,
+                                  env={"PATH": f"{base}:/usr/bin:/bin", "DIR": str(base)})
+            return done.returncode, (base / "order").read_text().strip()
+
+        assert call("set", "0004,0002,0001,0007", own + rest + old) == (0, "0001,0004,0002,0007")
+        assert (base / "next").read_text() == "0001\n", "the restart comes back to this disk"
+        assert call("check", "0001,0004", own + rest)[0] == 0 and call("check", "0004,0001", own + rest)[0] == 1
+        assert call("set", "0004,0002", rest + old) == (1, "0004,0002"), "another disk's entry is never taken"
 
 
 def test_make_targets():
@@ -484,7 +517,7 @@ def test_make_targets():
 
 
 if __name__ == "__main__":
-    for test in (test_menu, test_install, test_sandbox, test_server, test_discovery, test_publish, test_answer_service, test_workstation, test_make_targets):
+    for test in (test_menu, test_install, test_sandbox, test_server, test_discovery, test_publish, test_answer_service, test_workstation, test_disk_first, test_make_targets):
         test()
         print(f"ok {test.__name__}")
     print("provisioning: all checks passed")
