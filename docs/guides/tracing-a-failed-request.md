@@ -208,7 +208,7 @@ Checklist, in this order:
    ```sh
    args=(); for root in $(sed -n 's/^OBS_AGENT_ROOTS := //p' Makefile); do args+=(-i ".local/$root-inventory.json"); done
    .venv/bin/ansible-playbook "${args[@]}" -i ansible/inventories/proxmox-hosts.yml \
-     ansible/playbooks/configure-observability-agents.yml --list-hosts | sed -n 's/^      //p' | sort > .local/agent-hosts.txt
+     ansible/playbooks/configure-observability-agents.yml --list-hosts | sed -n 's/^      //p' | sort > .local/inventory/agent-hosts.txt
    ```
    A marker line in every agent host's journal:
    `.venv/bin/ansible "${args[@]}" -i ansible/inventories/proxmox-hosts.yml all -b -m ansible.builtin.command
@@ -217,7 +217,7 @@ Checklist, in this order:
    `kubectl --context doku-lab -n default run redaction-check --image=busybox:1.37.0 --restart=Never --command -- echo 'GET /cb?code=test-not-a-secret'`.
    After a minute, in Grafana Explore (Loki), over the last 15 minutes:
    - `count by (instance) (count_over_time({job="journal"} |= "redaction-check" |= "code=<redacted>" [15m]))` lists
-     exactly the hosts of `.local/agent-hosts.txt` (a host missing ran no current redaction, or nothing);
+     exactly the hosts of `.local/inventory/agent-hosts.txt` (a host missing ran no current redaction, or nothing);
    - `{job="pods", namespace="default", pod="redaction-check"} |= "code=<redacted>"` returns the pod's line;
    - `{job=~"pods|journal"} |= "test-not-a-secret"` returns **no line**.
    Then `kubectl --context doku-lab -n default delete pod redaction-check`.

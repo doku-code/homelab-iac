@@ -4,8 +4,10 @@
 Offline: files in the run's scratch directory, a second process holding a lock. tests/shared-clients.py stops a
 private copy from reappearing in scripts/.
 """
+import importlib.util
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -151,11 +153,33 @@ def _umask() -> int:
     return mask
 
 
+def test_layout(base: Path):
+    """scripts/local-layout.py: the guide's table is the layout; strays and old logs are named, nothing is changed."""
+    spec = importlib.util.spec_from_file_location("local_layout", ROOT / "scripts/local-layout.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    allowed = tool.layout(tool.GUIDE.read_text())
+    assert {"logs/", "work/", "inventory/", "recovery/", "secret-store"} <= allowed
+    folder = base / "local"
+    for name in ("logs/2026-10", "recovery", "logs-2"):
+        (folder / name).mkdir(parents=True)
+    for name in ("secret-store", "recovery.txt", "logs/2026-10/a.log", "logs/2026-10/b.log"):
+        (folder / name).write_text("x")
+    now = (folder / "logs/2026-10/b.log").stat().st_mtime
+    os.utime(folder / "logs/2026-10/a.log", (now - 61 * 86400,) * 2)
+    assert tool.misplaced(folder, allowed) == ["logs-2/", "recovery.txt"], "a name is matched whole, with its kind"
+    assert tool.old_logs(folder, now) == ["logs/2026-10/a.log"]
+    assert (folder / "logs/2026-10/a.log").exists() and (folder / "recovery.txt").exists()
+    for path in re.findall(r'\.local/[a-z0-9-]+-inventory\.json', (ROOT / "Makefile").read_text()):
+        raise AssertionError(f"{path}: inventories go to .local/inventory/")
+
+
 def main():
     base = Path(scratch.install())
     test_write(base)
     test_lock(base)
     test_inherit(base)
+    test_layout(base)
     print("PASS: local-state (atomic JSON write: sorted, private, fsynced, whole or not at all, no shared temporary "
           "name; the run lock: flock across file descriptions and processes, bounded wait, release, kept across an exec "
           "when inherited)")

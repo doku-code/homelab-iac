@@ -35,6 +35,8 @@ Environment=DEBIAN_FRONTEND=noninteractive
 ExecStart=/bin/sh -c 'apt-get -q update && apt-get -q -y --no-install-recommends install openssh-server && systemctl restart ssh'
 UNIT
   systemctl daemon-reload
+  # The image lists its own boot medium as a package source; started over the network, it has none.
+  sed -i '/file:/d' /etc/apt/sources.list
   systemctl start --no-block doku-sandbox-ssh.service
 fi
 {% endif %}

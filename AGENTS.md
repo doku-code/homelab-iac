@@ -170,6 +170,9 @@ Everything else in OpenProject (status, assignment, description, any other comme
   session's scratchpad, kept artifacts under the checkout's `.local/` or `~/workspace/`; application directories
   (`~/.claude`, `~/.config`, …) are left to their applications
   ([workstation layout](docs/guides/engineering-orchestration.md#workstation-layout)).
+- `.local/` has a fixed layout ([what goes where](docs/guides/local-folder.md)): nothing is dropped at its top, logs go to
+  `logs/<year-month>/`, a task's files to `work/<work package>-<topic>/`. Run `make local-layout` before ending a task that wrote
+  there, and fix what it lists; recovery files are never touched without the operator's word.
 - Several agents at once: each writing agent works in its own git worktree and branch, never in the main
   checkout; only the coordinating session writes `main`, pushes, and runs credentialed or live operations.
   Delegated work is recorded on its work package in OpenProject
