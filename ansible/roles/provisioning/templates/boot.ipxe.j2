@@ -36,11 +36,13 @@ choose --timeout 15000 --default ${first} target && goto ${target} || goto menu
 {% endif %}
 choose --default discovery target && goto ${target} || goto menu
 
+# i915.modeset=0, here and in the installer: Intel graphics set up by one Linux did not survive the start of the next
+# (ThinkStation P340: black screen, the installer stopped before asking for its answer); the firmware's display is kept.
 # The live system fetches the official installer and starts it (doku.install, in the hook): some firmware network drivers
 # stop answering within a file of 1.7 GB, Linux's do not. The installer then fetches its answer over HTTPS pinned to this VM's certificate.
 :authorized
 echo Loading the system that installs Proxmox VE {{ provisioning_proxmox_release }} on ${authorized}
-set install doku.install=1
+set install doku.install=1 i915.modeset=0
 goto live
 
 # The stock Debian live system, whole in memory (fetch=): it does not look at the local disks for itself.

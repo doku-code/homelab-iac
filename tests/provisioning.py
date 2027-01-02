@@ -63,6 +63,8 @@ def test_menu():
     # The automated installation: only in its own section, its item only while the service named this card.
     sections = dict(re.findall(r"^:(\w+)\n(.*?)(?=^:|\Z)", menu, re.M | re.S))
     assert [s for s, body in sections.items() if "doku.install=1" in body] == ["authorized"]
+    assert "set install doku.install=1 i915.modeset=0\n" in sections["authorized"], "the firmware's display reaches the installer"
+    assert menu.count("i915.modeset=0\n") == 1, "discovery keeps its own display"
     assert menu.count("doku.install") == 1 and "answer" not in menu.lower() and "proxmox-start-auto-installer" not in menu
     assert sections["authorized"].rstrip().endswith("goto live") and "clear install" in sections["discovery"], "discovery never installs"
     assert "initramfs_options=size=" in re.search(r"^set params (.*)$", menu, re.M)[1], "the image fits in memory"
@@ -127,6 +129,7 @@ def test_install():
     script = block.split("<<'INSTALL'\n")[1].split("\nINSTALL\n")[0]
     subprocess.run(["sh", "-n"], input=script, text=True, check=True)
     assert f"/catalog/proxmox-ve-http/{'ab' * 8}/9.3-1\n" in script, "the release pinned to this VM's certificate"
+    assert " i915.modeset=0 splash=silent proxmox-start-auto-installer" in script
     order = [script.index(step) for step in ("wget", "sha256sum -c", "cpio -o", "kexec -s -l", "kexec -e")]
     assert order == sorted(order), "fetched, checked, assembled, loaded, started"
     assert all("|| fail" in line for line in script.splitlines() if re.search(r"wget|sha256sum|cpio -o|kexec -s|mount", line)), "a failed step stops"

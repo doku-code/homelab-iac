@@ -102,6 +102,11 @@ checksums and starts it (`kexec`); the installer then asks for its answer as usu
 packages. The firmware does not fetch the image itself: on real hardware its network driver stopped answering within that file,
 each time at another point. A step that fails says so on the screen, and nothing was written to a disk.
 
+Both systems keep the firmware's display (`i915.modeset=0`): on a ThinkStation P340, Intel graphics set up by the first left
+the installer with a black screen, stopped before it asked for its answer. An authorization that is still `open` after such
+a stop means that no disk was touched: turn the machine off and start again. The VM sends its files evenly
+(`provisioning_send_rate`), because the built-in port of the Lenovo Tiny machines loses part of what arrives in bursts.
+
 ## A test machine
 
 While a machine is only for tests, it can run without a person at each step. Put its network card's address in a private file
