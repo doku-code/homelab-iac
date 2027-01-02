@@ -70,7 +70,8 @@ step 3). The answer file's keys and the assistant's subcommands are those of the
   [unverified].
 - `root-password-hashed` is written to `/etc/shadow` as given (a crypt string). [verified: wiki]
 - `prepare-iso --pxe` (any fetch mode) also writes `vmlinuz` and `initrd.img` (gzip) into `--output`, which must then be
-  an existing directory; the ISO is `<input stem>-auto-from-partition.iso` there (for `--fetch-from partition`), with
+  an existing directory; the ISO is `<input stem>-auto-from-partition.iso` there (for `--fetch-from partition`; `-auto-from-http-url-fp.iso`
+  with `--fetch-from http --url --cert-fingerprint`, seen 2027-01-01), with
   `/boot` removed. The installer's `/init` loop-mounts a file `/proxmox.iso` found inside its initial RAM disk without
   searching any device ("found proxmox ISO image inside initrd image"); otherwise it searches whole disks only, for an
   ISO 9660 filesystem with its id file ("no device with valid ISO found"). GRUB adds the file while loading:
