@@ -19,6 +19,9 @@ superseded_by: []
 
 # ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later
 
+> Since [ADR-023](ADR-023-data-services-postgresql-first-on-the-shared-cluster-garage.md) TrueNAS also serves Garage's object
+> storage. It still never serves k3s volumes.
+
 ## Context
 
 An earlier proposal used TrueNAS (NFS/iSCSI CSI) as the live Kubernetes storage. The operator rejected

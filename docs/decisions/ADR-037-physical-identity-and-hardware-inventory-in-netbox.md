@@ -14,6 +14,7 @@ related_tasks: []
 related_milestones: []
 supersedes: []
 superseded_by: []
+topics: [asset tag, owner, serial number, physical device, lifecycle]
 ---
 
 # Physical identity and hardware inventory in NetBox
@@ -51,7 +52,8 @@ being retired.
    approval.
 3. **One collector, built on maintained tools.** Ours stays for what matters here: rejecting factory placeholders and
    giving one format. Detection itself comes from standard utilities. Appliances are read through the access they
-   offer, into the same format. It only reads, and it never opens files, keys or personal data.
+   offer, into the same format. It only reads: it never updates firmware, changes a setting, or opens files,
+   keys or personal data.
 4. **NetBox is where a person looks.** Current identity, components, firmware, date and source of the last reading, and
    the changes that matter are reached from the device's page, with NetBox's own features first.
 5. **Components are Modules** in their physical bays, replacing the retired Inventory Items. A component is installed in

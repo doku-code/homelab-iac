@@ -1,6 +1,6 @@
 ---
 id: GUIDE-adding-a-service
-title: Adding a service
+title: "Adding a service: name, route, database, secret, backup"
 summary: Where a new service's deployment goes, and the service integration contract as the checklist its change and its task must meet
 type: guide
 status: current
@@ -9,7 +9,7 @@ created: 2026-12-04
 updated: 2026-12-22
 tags: [guide, service, homepage]
 related: [TASK-062, TASK-104, ADR-023, ARCH-data-services, ADR-011, ADR-017, ADR-020, ADR-016, ADR-004]
-topics: [service, homepage, integration]
+topics: [dns, route, database, secret, sign-on, backup]
 source_paths: [tests/service-integration.py, tests/access.py, ansible/vars/dns.yml, tests/data-services.py, services/data-services-exceptions.yaml, services/homepage/config/services.yaml, services/homepage/metrics/sources.json, AGENTS.md]
 ---
 

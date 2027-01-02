@@ -1,7 +1,7 @@
 ---
 id: ADR-024
 title: Backups go to Proxmox Backup Server on TrueNAS, encrypted by the clients from the first backup; the cluster side is a declared file applied as a controlled operation
-summary: PBS 4.2 VM on TrueNAS, datastore on backup-pool; client-side encryption with independently recoverable keys (master key on paper and in the bundle's companion) and jobs created only after a verified key-recovery drill; one identity and namespace per client with DatastoreBackup only, retention on the server; storage and jobs reconciled from services/pbs/backup-jobs.yaml by the lead over the existing SSH access (pvesm, pvesh), a read-only token plan; /pbs and the PBS recovery material in the recovery bundle; alerts from metrics and the hosts' journals, no inbound port
+summary: Unencrypted for now (amended 2026-12-26). PBS 4.2 VM on TrueNAS, datastore on backup-pool; client-side encryption with independently recoverable keys (master key on paper and in the bundle's companion) and jobs created only after a verified key-recovery drill; one identity and namespace per client with DatastoreBackup only, retention on the server; storage and jobs reconciled from services/pbs/backup-jobs.yaml by the lead over the existing SSH access (pvesm, pvesh), a read-only token plan; /pbs and the PBS recovery material in the recovery bundle; alerts from metrics and the hosts' journals, no inbound port
 type: decision
 status: accepted
 importance: 4

@@ -13,7 +13,9 @@ related: [GUIDE-proxmox-ve-automated-installation, GUIDE-operator-procedure-pve-
 
 # Install Proxmox VE by hand from the official ISO
 
-**Ready to use.** One ordinary stick for every machine. It holds no password and no key. Nothing is erased until you
+**Fallback.** The normal path is [network provisioning](network-provisioning.md).
+
+One ordinary stick for every machine. It holds no password and no key. Nothing is erased until you
 press **Install** on the last screen. The installer's screens come from Proxmox's own guide; they have not been seen on
 our machines yet, and no Mac command here was run on a Mac.
 

@@ -1,15 +1,16 @@
 ---
 id: GUIDE-network-provisioning
-title: "Network boot for Proxmox installations: infra-provisioning-01"
+title: "Install a physical host over the network (Proxmox VE)"
 summary: "The network boot service (TFTP and HTTP, no DHCP): deployment, publishing a Proxmox VE release, the DHCP entry of one machine, the authorized network installation (one answer released once), what happens when a part is down, and the safe first boot of a machine with an old disk."
 type: guide
 status: current
-importance: 4
+importance: 5
 created: 2027-01-01
 updated: 2027-01-01
 tags: [guide, proxmox, bare-metal, pxe]
 related: [GUIDE-operator-manual-proxmox-install, GUIDE-proxmox-ve-automated-installation, GUIDE-operator-procedure-pve-rack, GUIDE-operator-procedure-p340-amt]
 source_paths: [terraform/stacks/provisioning, ansible/roles/provisioning, scripts/provisioning-status.py, scripts/provisioning-publish.sh, scripts/provisioning-network.py, tools/doku_proxmox_bootstrap/src/doku_proxmox_bootstrap/network.py]
+topics: [physical host, installation, bare metal, pxe, ipxe, discovery, root password, pfsense, dhcp]
 ---
 
 # Network boot for Proxmox installations

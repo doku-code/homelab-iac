@@ -14,6 +14,7 @@ related_tasks: []
 related_milestones: []
 supersedes: []
 superseded_by: []
+topics: [asset tag, owner, serial number, physical device, lifecycle]
 ---
 
 # Field-level ownership of physical infrastructure data

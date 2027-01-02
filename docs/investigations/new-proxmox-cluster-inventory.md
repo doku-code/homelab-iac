@@ -1,10 +1,10 @@
 ---
 id: INV-new-proxmox-cluster-inventory
 title: New Proxmox cluster inventory
-summary: "Authoritative read-only audit of the new doku-lab cluster (pve-management, pve-core, pve-infra, new pve-lab .16): membership, hardware, NVMe, network, guests, capacity, placement."
+summary: "Snapshot of 2026-11-16, before pve-compute joined and pve-infra left: hardware, network and capacity of the first four nodes."
 type: investigation
 status: current
-importance: 5
+importance: 2
 created: 2026-11-16
 updated: 2026-12-06
 tags: [investigation, inventory, proxmox, cluster, hardware]

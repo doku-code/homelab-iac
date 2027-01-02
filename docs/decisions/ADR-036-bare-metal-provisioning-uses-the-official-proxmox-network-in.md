@@ -14,6 +14,7 @@ related_tasks: []
 related_milestones: []
 supersedes: []
 superseded_by: []
+topics: [physical host, installation, bare metal, pxe, usb, approval]
 ---
 
 # Bare-metal provisioning uses the official Proxmox network installer
@@ -49,10 +50,12 @@ step towards erasing it.
    recognize the machine, tie an approval to one plan, protect the disks, prepare credentials, verify the result.
 2. **An approval covers one machine, one disk, one plan, once.** It expires. Older plans, changed hardware or an
    ambiguous disk are refused. A finished installation is never offered again.
-3. **Discovery is the default.** An unknown machine can be read; it can never approve itself.
+3. **Discovery is the default.** An unknown machine can be read; it can never approve itself. The goal is
+   that an unregistered machine reaches discovery by itself; today each one first needs its entry in pfSense.
 4. **One system disk, ext4.** Disks are chosen by their permanent identity. Every other disk is left alone. No mirror.
 5. **Secrets stay in Phase.** Boot files, menus and answers hold none; the root password is set over SSH after the
-   installation. Serial numbers and addresses select a machine, they do not authenticate it.
+   installation. Serial numbers and addresses select a machine, they do not authenticate it. The host accepts named SSH
+   keys only, never a copy of another machine's list.
 6. **Joining a cluster is another operation.** A standalone host stays standalone.
 7. **A host is operational after its verification**, not when the installer ends.
 
@@ -76,8 +79,10 @@ before the real password is set.
 
 ## Consequences
 
-- The older paths are removed only after a network installation is proven, first on a disposable VM, then on `pve-rack`.
-- `pve-rack` is the first host, then `pve-k3s-01` to `03`. Each physical installation needs its own approval.
+- The older paths are removed only after a network installation is proven on `pve-rack`, the first host and test machine.
+- Network, USB and remote media are ways to start the same path, not separate installers. Remote management such as Intel
+  AMT is optional, and has nothing to do with joining a cluster.
+- `pve-k3s-01` to `03` follow. Each physical installation needs its own approval.
 - Other boot media and result import stay deferred (#1291) and would reuse this path, not add a second one.
 - Procedure: [network provisioning](../guides/network-provisioning.md). Data formats:
   [contracts](../guides/provisioning-data-contracts.md).

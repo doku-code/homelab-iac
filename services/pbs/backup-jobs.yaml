@@ -60,13 +60,13 @@ jobs:
     mode: snapshot
     comment: Shared PostgreSQL, member 2 of 3, alone (#1040)
     guests:
-      - {vmid: 362, name: pg-02, node: pve-lab, kind: qemu, gib: 16, data_gib: 40, why: "shared PostgreSQL (ADR-015)"}
+      - {vmid: 362, name: pg-02, node: pve-compute, kind: qemu, gib: 16, data_gib: 40, why: "shared PostgreSQL (ADR-015)"}
   - id: pbs-postgresql-03
     schedule: "01:20"
     mode: snapshot
     comment: Shared PostgreSQL, member 3 of 3, alone (#1040)
     guests:
-      - {vmid: 363, name: pg-03, node: pve-compute, kind: qemu, gib: 16, data_gib: 40, why: "shared PostgreSQL (ADR-015)"}
+      - {vmid: 363, name: pg-03, node: pve-lab, kind: qemu, gib: 16, data_gib: 40, why: "shared PostgreSQL (ADR-015)"}
   # Recovery-critical and management guests (ADR-020, ADR-015), every night. 14 guests, 649 GiB provisioned (349 GiB boot disks).
   - id: pbs-recovery-daily
     schedule: "01:30"
@@ -80,7 +80,7 @@ jobs:
       - {vmid: 308, name: mgmt-secrets-01, node: pve-management, kind: qemu, gib: 20, why: "Phase, the secret store"}
       - {vmid: 309, name: mgmt-vault-01, node: pve-management, kind: lxc, gib: 5.8, used: 1.4, why: "Vaultwarden"}
       - {vmid: 350, name: storage-01, node: pve-compute, kind: qemu, gib: 16, data_gib: 300, why: "storage services (ADR-012)"}
-      - {vmid: 354, name: infra-identity-01, node: pve-lab, kind: qemu, gib: 20, why: "Authentik"}
+      - {vmid: 354, name: infra-identity-01, node: pve-core, kind: qemu, gib: 20, why: "Authentik"}
       - {vmid: 355, name: infra-observability-01, node: pve-management, kind: qemu, gib: 48, why: "metrics, logs, alerts"}
       - {vmid: 370, name: dns-01, node: pve-core, kind: qemu, gib: 16, why: "LAN DNS"}
       - {vmid: 371, name: dns-02, node: pve-lab, kind: qemu, gib: 16, why: "LAN DNS"}

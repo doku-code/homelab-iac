@@ -4,7 +4,7 @@ title: pve-management bootstrap — readiness and implementation plan
 summary: Readiness, exact API privileges, SSH/TLS/state decisions, proposed VM values and the next step for provisioning mgmt-control-01 on pve-management; nothing applied.
 type: investigation
 status: current
-importance: 5
+importance: 1
 created: 2026-11-12
 updated: 2026-11-14
 tags: [investigation, bootstrap, pve-management, plan]

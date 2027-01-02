@@ -904,10 +904,6 @@
           "field": "related"
         },
         {
-          "from": "ARCH-platform",
-          "field": "related_decisions"
-        },
-        {
           "from": "GUIDE-handoff",
           "field": "related"
         },
@@ -995,10 +991,6 @@
         {
           "from": "ARCH-platform",
           "field": "related_decisions"
-        },
-        {
-          "from": "DOC-project-overview",
-          "field": "related"
         },
         {
           "from": "GUIDE-handoff",
@@ -1135,10 +1127,6 @@
         {
           "from": "ARCH-platform",
           "field": "related_decisions"
-        },
-        {
-          "from": "DOC-project-overview",
-          "field": "related"
         },
         {
           "from": "GUIDE-adding-a-service",
@@ -1398,10 +1386,6 @@
           "field": "related_decisions"
         },
         {
-          "from": "DOC-project-overview",
-          "field": "related"
-        },
-        {
           "from": "GUIDE-handoff",
           "field": "related"
         },
@@ -1592,14 +1576,6 @@
           "field": "related"
         },
         {
-          "from": "ARCH-platform",
-          "field": "related_decisions"
-        },
-        {
-          "from": "DOC-project-overview",
-          "field": "related"
-        },
-        {
           "from": "M007",
           "field": "related_decisions"
         },
@@ -1687,10 +1663,6 @@
         {
           "from": "ARCH-windmill-forms-for-homelab-iac",
           "field": "related_decisions"
-        },
-        {
-          "from": "DOC-project-overview",
-          "field": "related"
         },
         {
           "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
@@ -1807,6 +1779,10 @@
         },
         {
           "from": "ARCH-data-services",
+          "field": "related_decisions"
+        },
+        {
+          "from": "ARCH-platform",
           "field": "related_decisions"
         },
         {
@@ -2001,6 +1977,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "ARCH-platform",
+          "field": "related_decisions"
+        },
+        {
           "from": "ARCH-topology-in-grafana",
           "field": "related"
         },
@@ -2135,6 +2115,10 @@
         },
         {
           "from": "ARCH-dokulab-program",
+          "field": "related_decisions"
+        },
+        {
+          "from": "ARCH-platform",
           "field": "related_decisions"
         },
         {
@@ -2446,14 +2430,9 @@
       "importance": 5,
       "lifecycle": "active",
       "topics": [
-        "recovery",
-        "edge-proxy",
-        "keepalived",
-        "phase",
-        "observability",
-        "forgejo",
-        "authentik",
-        "vaultwarden"
+        "k3s outage",
+        "outside k3s",
+        "placement"
       ],
       "applies_to": [],
       "source_paths": [],
@@ -2550,6 +2529,10 @@
         },
         {
           "from": "ARCH-kiosk-display",
+          "field": "related_decisions"
+        },
+        {
+          "from": "ARCH-platform",
           "field": "related_decisions"
         },
         {
@@ -3293,6 +3276,10 @@
           "field": "related_decisions"
         },
         {
+          "from": "ARCH-platform",
+          "field": "related_decisions"
+        },
+        {
           "from": "GUIDE-adding-a-service",
           "field": "related"
         },
@@ -3373,7 +3360,7 @@
     {
       "id": "ADR-024",
       "title": "Backups go to Proxmox Backup Server on TrueNAS, encrypted by the clients from the first backup; the cluster side is a declared file applied as a controlled operation",
-      "summary": "PBS 4.2 VM on TrueNAS, datastore on backup-pool; client-side encryption with independently recoverable keys (master key on paper and in the bundle's companion) and jobs created only after a verified key-recovery drill; one identity and namespace per client with DatastoreBackup only, retention on the server; storage and jobs reconciled from services/pbs/backup-jobs.yaml by the lead over the existing SSH access (pvesm, pvesh), a read-only token plan; /pbs and the PBS recovery material in the recovery bundle; alerts from metrics and the hosts' journals, no inbound port",
+      "summary": "Unencrypted for now (amended 2026-12-26). PBS 4.2 VM on TrueNAS, datastore on backup-pool; client-side encryption with independently recoverable keys (master key on paper and in the bundle's companion) and jobs created only after a verified key-recovery drill; one identity and namespace per client with DatastoreBackup only, retention on the server; storage and jobs reconciled from services/pbs/backup-jobs.yaml by the lead over the existing SSH access (pvesm, pvesh), a read-only token plan; /pbs and the PBS recovery material in the recovery bundle; alerts from metrics and the hosts' journals, no inbound port",
       "importance": 4,
       "lifecycle": "active",
       "topics": [
@@ -3438,6 +3425,10 @@
         },
         {
           "from": "ARCH-backup-and-recovery",
+          "field": "related_decisions"
+        },
+        {
+          "from": "ARCH-platform",
           "field": "related_decisions"
         },
         {
@@ -3520,6 +3511,10 @@
         {
           "from": "ADR-028",
           "field": "related"
+        },
+        {
+          "from": "ARCH-platform",
+          "field": "related_decisions"
         },
         {
           "from": "GUIDE-ci-runners-the-pool-the-publication-process-rebuild-and-capa",
@@ -3906,6 +3901,14 @@
           "field": "related"
         },
         {
+          "from": "ARCH-platform",
+          "field": "related_decisions"
+        },
+        {
+          "from": "DOC-project-overview",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-agent-worker-rules",
           "field": "related"
         },
@@ -4104,7 +4107,13 @@
       "summary": "NetBox is the authoritative inventory and IPAM of physical infrastructure; per field: owner, writer, when, on a difference, public or private (extends ADR-016 and ADR-018)",
       "importance": 4,
       "lifecycle": "active",
-      "topics": [],
+      "topics": [
+        "asset tag",
+        "owner",
+        "serial number",
+        "physical device",
+        "lifecycle"
+      ],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
@@ -4157,6 +4166,10 @@
         },
         {
           "from": "ARCH-connected-provisioning-design",
+          "field": "related_decisions"
+        },
+        {
+          "from": "ARCH-platform",
           "field": "related_decisions"
         }
       ]
@@ -4230,7 +4243,14 @@
       "summary": "A machine boots from the network, is identified read-only, and the official installer runs once with one approved plan; our code keeps identity, approval and verification; USB is the fallback",
       "importance": 5,
       "lifecycle": "active",
-      "topics": [],
+      "topics": [
+        "physical host",
+        "installation",
+        "bare metal",
+        "pxe",
+        "usb",
+        "approval"
+      ],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
@@ -4280,6 +4300,14 @@
         {
           "from": "ADR-037",
           "field": "related"
+        },
+        {
+          "from": "ARCH-platform",
+          "field": "related_decisions"
+        },
+        {
+          "from": "DOC-project-overview",
+          "field": "related"
         }
       ]
     },
@@ -4289,7 +4317,13 @@
       "summary": "Each physical device has a permanent HL tag and a readable hardware record in NetBox; identity, composition and firmware are told apart; one collector built on maintained tools feeds it",
       "importance": 5,
       "lifecycle": "active",
-      "topics": [],
+      "topics": [
+        "asset tag",
+        "owner",
+        "serial number",
+        "physical device",
+        "lifecycle"
+      ],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
@@ -4331,17 +4365,29 @@
         {
           "from": "ADR-036",
           "field": "related"
+        },
+        {
+          "from": "ARCH-platform",
+          "field": "related_decisions"
+        },
+        {
+          "from": "DOC-project-overview",
+          "field": "related"
         }
       ]
     },
     {
       "id": "ARCH-backup-and-recovery",
       "title": "Backup and recovery: what covers each service, in which order it comes back, and what still has one copy",
-      "summary": "Per service: data, backup mechanism, consistency, restore and its order, state, and whether a copy outside backup-pool is needed; the one-disk failure domain; follow-ups",
+      "summary": "Where backups go (TrueNAS backup-pool), what covers each service, and the recovery order after a disaster; unencrypted for now; one disk, no off-site copy.",
       "importance": 4,
       "lifecycle": "active",
       "topics": [
         "backup",
+        "destination",
+        "backup-pool",
+        "disaster",
+        "nas",
         "recovery",
         "coverage",
         "restore-order",
@@ -5049,27 +5095,28 @@
     },
     {
       "id": "ARCH-platform",
-      "title": "Target homelab platform architecture",
-      "summary": "Layers and owners of the rebuilt homelab: Proxmox cluster, k3s, Headlamp, external NVMe storage via CSI, PostgreSQL/Patroni, Phase, Argo CD, Windmill, runner; TrueNAS for backups.",
+      "title": "Platform architecture: hosts, layers, owners, and what happens when a part is down",
+      "summary": "The whole system on one page: hosts today and target (pve-rack, pve-k3s-01 to 03), layers and owners, outage effects, recovery order.",
       "importance": 5,
       "lifecycle": "active",
       "topics": [
+        "hosts",
+        "pve-rack",
+        "pve-k3s",
         "proxmox",
         "cluster",
+        "layers",
+        "owners",
+        "outage",
+        "nas",
+        "recovery",
         "k3s",
-        "headlamp",
         "argocd",
-        "windmill",
         "storage",
-        "nvme",
-        "csi",
-        "ceph",
         "truenas",
         "postgresql",
-        "patroni",
         "phase",
         "forgejo",
-        "runner",
         "opentofu",
         "ansible"
       ],
@@ -5096,11 +5143,12 @@
       "source": null,
       "version": null,
       "headings": [
-        "Target homelab platform architecture",
+        "Platform architecture",
         "Overview",
         "Structure",
         "Layers and owners",
         "Hosts",
+        "When something is down",
         "Physical hosts: from the network to the inventory",
         "Repository layout",
         "State",
@@ -5121,12 +5169,21 @@
           "ADR-005",
           "ADR-007",
           "ADR-008",
-          "ADR-009",
           "ADR-010",
           "ADR-011",
           "ADR-012",
-          "ADR-013",
-          "ADR-014"
+          "ADR-014",
+          "ADR-015",
+          "ADR-016",
+          "ADR-017",
+          "ADR-020",
+          "ADR-023",
+          "ADR-024",
+          "ADR-025",
+          "ADR-030",
+          "ADR-034",
+          "ADR-036",
+          "ADR-037"
         ]
       },
       "backrefs": [
@@ -5814,23 +5871,14 @@
     {
       "id": "DOC-project-overview",
       "title": "homelab-iac — project vision and overview",
-      "summary": "Authoritative vision, rolling-rebuild strategy, target stack and roadmap M000-M012, current status, confirmed decisions vs pending technical choices; read first.",
+      "summary": "Vision, principles and ways of working of the homelab, and where the rest is written; read first.",
       "importance": 5,
       "lifecycle": "active",
       "topics": [
-        "rebuild",
-        "roadmap",
-        "proxmox",
-        "k3s",
-        "headlamp",
-        "storage",
-        "nvme",
-        "truenas",
-        "ceph",
-        "postgresql",
-        "phase",
-        "argocd",
-        "windmill"
+        "vision",
+        "principles",
+        "ways of working",
+        "rebuild"
       ],
       "applies_to": [],
       "source_paths": [],
@@ -5856,12 +5904,10 @@
         "Purpose",
         "Scope",
         "Principles",
-        "Target stack and responsibilities",
+        "How it is built",
+        "Ways of working",
+        "Where things stand",
         "Structure",
-        "Roadmap",
-        "Current status (2026-11-16)",
-        "Current priority (operator, 2026-11-14)",
-        "Confirmed decisions vs pending choices",
         "Where to look"
       ],
       "relations": {
@@ -5869,16 +5915,9 @@
           "ARCH-platform",
           "GUIDE-handoff",
           "ADR-001",
-          "ADR-010",
-          "ADR-011",
-          "ADR-012",
-          "ADR-013",
-          "ADR-014",
-          "INV-legacy-inventory",
-          "INV-new-proxmox-cluster-inventory",
-          "M001",
-          "M002",
-          "M003"
+          "ADR-030",
+          "ADR-036",
+          "ADR-037"
         ]
       },
       "backrefs": [
@@ -5966,14 +6005,17 @@
     },
     {
       "id": "GUIDE-adding-a-service",
-      "title": "Adding a service",
+      "title": "Adding a service: name, route, database, secret, backup",
       "summary": "Where a new service's deployment goes, and the service integration contract as the checklist its change and its task must meet",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
-        "service",
-        "homepage",
-        "integration"
+        "dns",
+        "route",
+        "database",
+        "secret",
+        "sign-on",
+        "backup"
       ],
       "applies_to": [],
       "source_paths": [
@@ -8313,11 +8355,21 @@
     },
     {
       "id": "GUIDE-network-provisioning",
-      "title": "Network boot for Proxmox installations: infra-provisioning-01",
+      "title": "Install a physical host over the network (Proxmox VE)",
       "summary": "The network boot service (TFTP and HTTP, no DHCP): deployment, publishing a Proxmox VE release, the DHCP entry of one machine, the authorized network installation (one answer released once), what happens when a part is down, and the safe first boot of a machine with an old disk.",
-      "importance": 4,
+      "importance": 5,
       "lifecycle": "active",
-      "topics": [],
+      "topics": [
+        "physical host",
+        "installation",
+        "bare metal",
+        "pxe",
+        "ipxe",
+        "discovery",
+        "root password",
+        "pfsense",
+        "dhcp"
+      ],
       "applies_to": [],
       "source_paths": [
         "terraform/stacks/provisioning",
@@ -9140,11 +9192,15 @@
     },
     {
       "id": "GUIDE-operator-procedure-pve-rack",
-      "title": "Beelink mini PC (`pve-rack`, former `pve-infra`): operator procedure, phases A to M",
-      "summary": "The operator's procedure for the Beelink mini PC reinstalled as the standalone pve-rack (the former pve-infra), phases A to M, G to J not applicable.",
+      "title": "pve-rack: first physical installation",
+      "summary": "First physical installation: pve-rack, over the network, with the operator at the machine; its old disk never starts on the network.",
       "importance": 3,
       "lifecycle": "active",
-      "topics": [],
+      "topics": [
+        "pve-rack",
+        "physical installation",
+        "operator procedure"
+      ],
       "applies_to": [],
       "source_paths": [],
       "last_verified": null,
@@ -9165,23 +9221,7 @@
       "source": null,
       "version": null,
       "headings": [
-        "Beelink mini PC (`pve-rack`, former `pve-infra`): operator procedure, phases A to M",
-        "Overview",
-        "A. Offline physical inspection",
-        "B. BIOS and firmware assessment",
-        "C. Bootable hardware discovery",
-        "D. NetBox asset reconciliation",
-        "E. Network address reservation",
-        "F. Phase credential preparation",
-        "G to J. Intel AMT activation, connection, TLS, remote validation",
-        "K. Automated Proxmox installation",
-        "Before",
-        "At the machine",
-        "If it does not finish",
-        "L. Post-installation configuration",
-        "M. Optional cluster membership",
-        "Not verified",
-        "Sources"
+        "`pve-rack`: first physical installation"
       ],
       "relations": {
         "related": [
@@ -10426,11 +10466,14 @@
     },
     {
       "id": "GUIDE-proxmox-hosts",
-      "title": "Proxmox hosts",
+      "title": "Proxmox hosts: where a new guest goes",
       "summary": "Which storage a new guest uses on each node of doku-lab, the disks behind them, and the headless boot setting of pve-core",
       "importance": 3,
       "lifecycle": "active",
       "topics": [
+        "placement",
+        "new vm",
+        "host",
         "proxmox",
         "storage",
         "local-lvm",
@@ -12218,10 +12261,6 @@
           "field": "related"
         },
         {
-          "from": "DOC-project-overview",
-          "field": "related"
-        },
-        {
           "from": "GUIDE-handoff",
           "field": "related"
         },
@@ -12298,8 +12337,8 @@
     {
       "id": "INV-new-proxmox-cluster-inventory",
       "title": "New Proxmox cluster inventory",
-      "summary": "Authoritative read-only audit of the new doku-lab cluster (pve-management, pve-core, pve-infra, new pve-lab .16): membership, hardware, NVMe, network, guests, capacity, placement.",
-      "importance": 5,
+      "summary": "Snapshot of 2026-11-16, before pve-compute joined and pve-infra left: hardware, network and capacity of the first four nodes.",
+      "importance": 2,
       "lifecycle": "active",
       "topics": [
         "proxmox",
@@ -12385,10 +12424,6 @@
         },
         {
           "from": "ARCH-platform",
-          "field": "related"
-        },
-        {
-          "from": "DOC-project-overview",
           "field": "related"
         },
         {
@@ -12825,7 +12860,7 @@
       "id": "INV-pve-management-bootstrap",
       "title": "pve-management bootstrap — readiness and implementation plan",
       "summary": "Readiness, exact API privileges, SSH/TLS/state decisions, proposed VM values and the next step for provisioning mgmt-control-01 on pve-management; nothing applied.",
-      "importance": 5,
+      "importance": 1,
       "lifecycle": "active",
       "topics": [
         "opentofu",
@@ -13347,10 +13382,6 @@
           "field": "related_milestones"
         },
         {
-          "from": "DOC-project-overview",
-          "field": "related"
-        },
-        {
           "from": "GUIDE-handoff",
           "field": "related"
         },
@@ -13448,10 +13479,6 @@
           "field": "related_milestones"
         },
         {
-          "from": "DOC-project-overview",
-          "field": "related"
-        },
-        {
           "from": "INV-new-proxmox-cluster-inventory",
           "field": "related"
         },
@@ -13527,10 +13554,6 @@
         {
           "from": "ADR-014",
           "field": "related_milestones"
-        },
-        {
-          "from": "DOC-project-overview",
-          "field": "related"
         },
         {
           "from": "GUIDE-handoff",

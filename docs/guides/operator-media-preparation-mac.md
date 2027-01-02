@@ -15,8 +15,8 @@ related: [GUIDE-proxmox-ve-automated-installation, GUIDE-operator-procedure-p340
 
 Date: 2026-12-31. For the Beelink and the three P340 Tiny machines.
 
-**To install now, use [Install Proxmox VE by hand from the official ISO](operator-manual-proxmox-install.md)** (2027-01-01): one ordinary stick, ready. This document is the
-automated route, for later.
+**Fallback only** ([ADR-036](../decisions/ADR-036-bare-metal-provisioning-uses-the-official-proxmox-network-in.md)): use it when a
+machine cannot start from the network. The normal path is [network provisioning](network-provisioning.md).
 
 State of this document:
 

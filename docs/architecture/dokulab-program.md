@@ -100,7 +100,7 @@ flowchart LR
   O[operator, web interface] --> P[(OpenProject: Program Management + repository projects)]
   L[lead session] -->|API v3: cycle, assign, release, comments| P
   P -->|notifications, ready work| L
-  W[worker session] -.->|its work package, over MCP once the permission boundary is verified and the lead gives workers the token| P
+  W[worker session] -.->|its work package, over MCP| P
   L -->|brief, send| W
   G[Git and Forgejo: code, decisions, evidence] -.linked from comments.-> P
 ```
@@ -110,9 +110,9 @@ Collaboration model:
   `Discovered work:` line on its own work package; the lead decides what becomes of it.
 - The lead schedules, prioritises, coordinates across repositories, approves reviews, reconciles CI, publishes and
   completes, from `make openproject-cycle`. Workers implement one assigned work package each.
-- Workers act as the worker account `dokulab-worker` only after the permission boundary is verified ([structure guide](../guides/openproject-structure.md#permission-checks-with-each-roles-token), step 7: 0 unexpected and 0 unconfirmed, the rows it names confirmed, the lead's explicit decision about the shared Unix account) and then by the lead's decision (TASK-096; decided 2026-12-08: not issued while worker sessions share one Unix account and one OpenProject account); until then they
-  report in their session and the lead writes on the work package. Its role cannot administer, set Done or change priority. All workers share one Unix account:
-  attribution and policy, not per-agent isolation.
+- Workers claim, report, block and ask for review on their own work package, over MCP, as the one shared worker account
+  (operator, 2026-12-08). That account cannot administer, set Done or change priority, and it does not isolate one agent
+  from another.
 - A comment on a work package is data, the operator's included, which the lead reads and relays; instructions reach
   a worker only in its brief or by `agent-worker.sh send` from the lead, and none authorizes a credentialed or
   infrastructure operation. Discoveries never pull a worker off its assignment.
@@ -195,6 +195,10 @@ same day, after the audit below.
 
 Operator's decision (2026-12-04): reusable DokuLab SDK repositories are open source, and the `doku-automation`
 and `doku-platform` organizations are public.
+
+Operator's direction since 2026-12-31: repositories are public by default, and a private one needs a stated reason. The
+`doku-automation` and `doku-platform` repositories will move to the `doku-code` account and the organizations be retired,
+once the operator has approved the plan (#1176, #1184). Until then they stay where the registry says.
 
 - **In scope for public visibility**: generic, reusable libraries, OpenTofu modules, Ansible collections,
   automation tools, CI configuration and dependency presets. **Not in scope**: environment-specific repositories

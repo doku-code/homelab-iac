@@ -9,7 +9,7 @@ created: 2026-12-01
 updated: 2026-12-01
 tags: [decision, recovery, edge, proxmox, k3s]
 component: platform
-topics: [recovery, edge-proxy, keepalived, phase, observability, forgejo, authentik, vaultwarden]
+topics: [k3s outage, outside k3s, placement]
 related: [ADR-011, ADR-004, ADR-012, ADR-015, ADR-017, ADR-019]
 related_tasks: [TASK-042]
 related_milestones: [M015, M012]

@@ -16,19 +16,19 @@ source_paths: [scripts/docs-maps.py]
 
 # Network and names
 
-One LAN, 192.168.0.0/24, behind pfSense (never changed by automation). `dns-01` answers the names below for the LAN;
-almost all of them point at the cluster's shared address, where Traefik picks the route and presents the
-certificate that cert-manager keeps valid.
+One LAN, 192.168.0.0/24, behind pfSense (changed only on the operator's go). The DNS pair answers the names below. A name
+whose application runs on k3s points at the cluster's shared address; every other name points at the edge pair.
 
 ```mermaid
 flowchart LR
-  client["A machine on the LAN"] -->|asks a name| dns["dns-01 · 192.168.0.20<br/>AdGuard Home"]
-  client -->|HTTPS| vip["192.168.0.45<br/>shared address, kube-vip"]
-  vip --> traefik["Traefik on k3s"]
-  traefik --> svc["Services on k3s"]
-  traefik --> outside["TrueNAS, Proxmox hosts,<br/>switch, pfSense"]
-  internet["Internet"] -->|Cloudflare tunnel| traefik
+  client["A machine on the LAN"] -->|asks a name| dns["192.168.0.20<br/>dns-01 or dns-02"]
+  client -->|HTTPS| vip["192.168.0.45<br/>Traefik on k3s"]
+  client -->|HTTPS| edge["192.168.0.21<br/>edge proxy pair"]
+  vip --> svc["Applications on k3s"]
+  edge --> outside["Forgejo, TrueNAS, Proxmox hosts, Phase,<br/>Authentik, Grafana, Home Assistant"]
+  internet["Internet"] -->|Cloudflare tunnel| edge
 ```
+````
 
 ## Names answered on the LAN
 
