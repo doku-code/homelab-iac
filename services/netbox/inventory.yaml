@@ -388,6 +388,7 @@ addresses:
   - {address: 192.168.0.17/24, status: reserved, dns_name: "", iac: true, reserved_for: pve-k3s-01, description: "Reserved for pve-k3s-01, Proxmox management (#1109; operator, 2027-01-01)"}
   - {address: 192.168.0.18/24, status: reserved, dns_name: "", iac: true, reserved_for: pve-k3s-02, description: "Reserved for pve-k3s-02, Proxmox management (#1109; operator, 2027-01-01)"}
   - {address: 192.168.0.19/24, status: reserved, dns_name: "", iac: true, reserved_for: pve-k3s-03, description: "Reserved for pve-k3s-03, Proxmox management (#1109; operator, 2027-01-01)"}
+  - {address: 192.168.0.27/24, status: reserved, dns_name: "", iac: true, description: "Reserved for pve-k3s-01, Intel AMT on its built-in network port (#1109; operator, 2027-01-02)"}
   - {address: 192.168.0.90/24, status: reserved, dns_name: "", iac: true, description: "Reserved for the Windows service VM 700 (moved from the old host, kept off); the edge route dropper.doku-lab.net forwards to it"}
   - {address: 192.168.0.45/24, role: vip, iac: true, description: "k3s shared address: API and ingress, held by one server at a time (kube-vip, ansible/roles/k3s); the published names answer it"}
   - {address: 192.168.0.21/24, role: vip, iac: true, description: "Edge proxy pair's shared address, held by one container at a time (keepalived, ansible/roles/edge_proxy); the names whose backend is outside k3s answer it"}
