@@ -22,11 +22,6 @@ route:
     - matchers: ['alertname=~"AccessCertificateExpiring|AccessDnsAnswerChanged|AccessSlow"']
       receiver: discord
       repeat_interval: 24h
-    # A new machine waits for its approval on the network menu (#1304): one message when it starts waiting, one when it
-    # stops (installed, or turned off); a reminder after four days (under the notification log's 120 hours).
-    - matchers: ['alertname="ProvisioningMachineWaiting"']
-      receiver: discord
-      repeat_interval: 96h
     # Operating-system patching (TASK-132): from a daily report; a reminder a day is enough.
     - matchers: ['alertname=~"OsPatch.+"']
       receiver: discord

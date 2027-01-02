@@ -20,14 +20,13 @@ LAN: its identifiers select an authorization, they prove nothing.
 - POST /waiting (HTTPS): a machine in discovery that waits for its approval (#1304) asks whether an authorization is
   open for it, on the answer's own rule; it starts the installer itself when one is (and the installer still asks for
   its answer). Nothing is noted on an authorization: a question, not a request. The machine's model is kept, by a
-  digest of its cards, for the waiting-machines metric (admin metrics), which names no serial and no card.
+  digest of its cards, for the list of waiting machines (admin waiting), which names no serial and no card.
 - GET /authorized/<card>.ipxe (HTTP): the menu's fragment: `set class` to what the menu may start by itself for that
   card (classify) and, while an open authorization names it, `set authorized <host>`. The class comes from the
   authorizations and the card registry the workstation keeps here (admin card), never from the machine.
 State: one JSON file per authorization, the registry and the waiting machines, each written whole, under one lock
-shared with the admin commands (open, list, revoke, notice, status, card, cards, waiting,
-metrics), which run as this service's
-user (provisioning-authorization)."""
+shared with the admin commands (open, list, revoke, notice, status, card, cards,
+waiting), which run as this service's user (provisioning-authorization)."""
 import datetime
 import fcntl
 import hashlib
@@ -299,7 +298,7 @@ def menu(directory, card, now):
 
 
 def model_of(document):
-    """The machine's model as it claims it, for the metric: a short printable name, or "unknown"."""
+    """The machine's model as it claims it, for the list of waiting machines: a short printable name, or "unknown"."""
     value = document.get("model") if isinstance(document, dict) else None
     value = " ".join(value.split()) if isinstance(value, str) else ""
     return value if MODEL.fullmatch(value) else "unknown"
@@ -526,18 +525,6 @@ def admin_waiting(directory, now):
     return "\n".join(lines) or "no machine waits"
 
 
-def admin_metrics(directory, now):
-    """The waiting machines as node_exporter's textfile format: when each model last asked (seconds), one series per
-    model; no serial, no card."""
-    latest = {}
-    for entry in waiting_now(directory, now):
-        moment = int(parse(entry["last"]).timestamp())
-        latest[entry["model"]] = max(latest.get(entry["model"], 0), moment)
-    name = "provisioning_machine_waiting_last_seen_timestamp_seconds"
-    return "\n".join([f"# HELP {name} When a machine in discovery of this model last asked for its approval.",
-                      f"# TYPE {name} gauge", *[f'{name}{{model="{model}"}} {value}' for model, value in sorted(latest.items())]])
-
-
 def utcnow():
     return datetime.datetime.now(datetime.timezone.utc)
 
@@ -602,9 +589,7 @@ def admin(command, rest):
         return admin_cards(rest[0], utcnow())
     if command == "waiting" and len(rest) == 1:
         return admin_waiting(rest[0], utcnow())
-    if command == "metrics" and len(rest) == 1:
-        return admin_metrics(rest[0], utcnow())
-    raise SystemExit("serve <port> <directory> | admin open|list|cards|waiting|metrics <directory> | admin revoke|notice|status <directory> <id>"
+    raise SystemExit("serve <port> <directory> | admin open|list|cards|waiting <directory> | admin revoke|notice|status <directory> <id>"
                      " | admin card <directory> <card> installed|hold|forget")
 
 
@@ -619,7 +604,7 @@ def main(argv):
         except Refusal as refusal:
             raise SystemExit(refusal.reason) from None
     else:
-        raise SystemExit("serve <port> <directory> | admin open|list|cards|waiting|metrics <directory> | admin revoke|notice|status <directory> <id>"
+        raise SystemExit("serve <port> <directory> | admin open|list|cards|waiting <directory> | admin revoke|notice|status <directory> <id>"
                      " | admin card <directory> <card> installed|hold|forget")
 
 

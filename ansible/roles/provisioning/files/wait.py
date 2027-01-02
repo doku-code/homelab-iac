@@ -28,7 +28,7 @@ def load_clear(directory=Path(__file__).resolve().parent):
 
 
 def model(sysfs=Path("/sys")):
-    """The model as the firmware names it (vendor, family, product), for the screen and the waiting-machines metric."""
+    """The model as the firmware names it (vendor, family, product), for the screen and the list of waiting machines."""
     def read(name):
         try:
             return " ".join((sysfs / "class/dmi/id" / name).read_text().split())

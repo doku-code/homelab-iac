@@ -1,9 +1,0 @@
-# Managed by Ansible (role provisioning): the machines in discovery that wait for their approval (#1304), one series per
-# model, for node_exporter's textfile collector (the Alloy agent) and the alert ProvisioningMachineWaiting; no serial,
-# no card. Written whole, then renamed: the collector never reads half a file.
-[Unit]
-Description=Waiting machines metric of the network installation
-
-[Service]
-Type=oneshot
-ExecStart=/bin/sh -c '/usr/local/sbin/provisioning-authorization metrics > /var/lib/provisioning-metrics/.waiting.prom && mv /var/lib/provisioning-metrics/.waiting.prom /var/lib/provisioning-metrics/waiting.prom'
