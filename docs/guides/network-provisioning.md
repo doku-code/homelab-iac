@@ -15,7 +15,7 @@ dateCreated: '2027-01-01T00:00:00.000Z'
 
 # Network boot for Proxmox installations
 
-> **ID:** GUIDE-network-provisioning · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [9b5ac899bd9c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9b5ac899bd9cfe7efb7ebc2ab2288318cabe8b43/docs/guides/network-provisioning.md) · `docs/guides/network-provisioning.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/network-provisioning.md)
+> **ID:** GUIDE-network-provisioning · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [eb03bde5258c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/eb03bde5258c2968d55edc76ef98d9e7e2459b7b/docs/guides/network-provisioning.md) · `docs/guides/network-provisioning.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/network-provisioning.md)
 >
 > **Related:** [Install Proxmox VE by hand from the official ISO](/docs/guides/operator-manual-proxmox-install) · [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation) · [`pve-rack`: first physical installation](/docs/guides/operator-procedure-pve-rack) · [ThinkStation P340 Tiny with Intel AMT: operator procedure, phases A to M](/docs/guides/operator-procedure-p340-amt)
 
@@ -91,7 +91,9 @@ Changing pfSense is the operator's decision, each time.
 - UEFI only, **Secure Boot off**, IPv4 network boot on, at least 10 GB of memory: the whole image is held in
   memory. "Initramfs unpacking failed: write error" means its space there is too small (`provisioning_installer_parameters`);
   16 GB was not enough on real hardware with Linux's default.
-- After the installation, put the disk before the network in the boot order.
+- After every installation the installed disk goes first in the boot order: `make proxmox-install-root-password` does it,
+  restarts the host once and checks it. Some firmware puts back its own order (the Beelink's does); the command then says
+  so, and the disk is put first by hand in the firmware's setup.
 - **A machine whose old disk must not start on this network:** the firmware starts the next boot entry when network boot
   fails, which can be that disk. Before connecting the cable, turn the disk's entry off in the firmware and restart once
   without the cable: the old system must not start. If it does, disconnect the disk for the first test. In the menu, do
