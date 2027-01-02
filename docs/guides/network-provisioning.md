@@ -15,7 +15,7 @@ dateCreated: '2027-01-01T00:00:00.000Z'
 
 # Network boot for Proxmox installations
 
-> **ID:** GUIDE-network-provisioning · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [eb03bde5258c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/eb03bde5258c2968d55edc76ef98d9e7e2459b7b/docs/guides/network-provisioning.md) · `docs/guides/network-provisioning.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/network-provisioning.md)
+> **ID:** GUIDE-network-provisioning · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [9b171ac9eee0](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9b171ac9eee0d14d3e7872f7f9eb9ce73630f2e8/docs/guides/network-provisioning.md) · `docs/guides/network-provisioning.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/network-provisioning.md)
 >
 > **Related:** [Install Proxmox VE by hand from the official ISO](/docs/guides/operator-manual-proxmox-install) · [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation) · [`pve-rack`: first physical installation](/docs/guides/operator-procedure-pve-rack) · [ThinkStation P340 Tiny with Intel AMT: operator procedure, phases A to M](/docs/guides/operator-procedure-p340-amt)
 
@@ -105,6 +105,11 @@ The firmware only loads the discovery system's kernel. That Linux, in memory, fe
 checksums and starts it (`kexec`); the installer then asks for its answer as usual. It needs Internet access for two Debian
 packages. The firmware does not fetch the image itself: on real hardware its network driver stopped answering within that file,
 each time at another point. A step that fails says so on the screen, and nothing was written to a disk.
+
+Both systems keep the firmware's display (`i915.modeset=0`): on a ThinkStation P340, Intel graphics set up by the first left
+the installer with a black screen, stopped before it asked for its answer. An authorization that is still `open` after such
+a stop means that no disk was touched: turn the machine off and start again. The VM sends its files evenly
+(`provisioning_send_rate`), because the built-in port of the Lenovo Tiny machines loses part of what arrives in bursts.
 
 ## A test machine
 
