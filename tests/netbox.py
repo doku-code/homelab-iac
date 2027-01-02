@@ -20,6 +20,8 @@ from chart_render import ChartUnavailable, template
 
 ROOT = Path(__file__).resolve().parents[1]
 DIR = ROOT / "services/netbox"
+# The `retired` list before #1299 emptied it (every entry executed): the mechanism's fixture.
+FORMER_RETIRED = yaml.safe_load((Path(__file__).resolve().parent / "fixtures/netbox-retired.yaml").read_text())["retired"]
 HOST = "netbox.doku-lab.net"
 SECRET = "netbox-secrets"
 
@@ -376,6 +378,8 @@ def facts():
 
 def reconciliation():
     seed = second_environment(yaml.safe_load((DIR / "inventory.yaml").read_text()))
+    assert seed["retired"] == [], "every entry was executed (#1299): the mechanism is tested on the former list"
+    seed["retired"] = FORMER_RETIRED
     seed["cables"] = []  # the cables this file states are checked in seed_and_inventory; here only the heard one counts
     api = FakeNetBox()
 
@@ -942,7 +946,7 @@ def wireless_and_tunnels():
     # A guest that moved keeps its name: the retired record is the one of the old cluster only.
     old = api.create("virtualization/virtual-machines", {"name": "ts-router-01", "cluster": api.get("virtualization/clusters", name="homelab")["id"]})
     removed = []
-    lines, refused = sync.prune(seed, api, lambda path, object_id: removed.append((path, object_id)))
+    lines, refused = sync.prune({**seed, "retired": FORMER_RETIRED}, api, lambda path, object_id: removed.append((path, object_id)))
     assert ("virtualization/virtual-machines", old["id"]) in removed and ("virtualization/virtual-machines", router["id"]) not in removed
     assert refused == 0 and any(line.startswith("removed  virtualization/virtual-machines {'name': 'ts-router-01', 'cluster': 'homelab'}") for line in lines)
 
@@ -1449,11 +1453,12 @@ def seed_and_inventory():
         assert cluster in {s["cluster"] for s in seed["sources"].values()}
         assert all(n["role"] in roles and n.get("platform", "debian") in platforms and ("vmid" in n) != ("vmids" in n) for n in notes)
     assert set(seed["ostypes"].values()) <= platforms and all(m["role"] in roles for m in seed["virtual_machines"])
-    assert all(set(e) - {"cluster"} == {"path", "reason", "name"} or set(e) in ({"path", "reason", "slug"}, {"path", "reason", "address"}, {"path", "reason", "cluster", "every"}, {"path", "reason", "between"})
-               for e in seed["retired"])
-    # A retired guest names the cluster it was in: the one that exists, or the old environment's, itself retired.
-    assert all(e["cluster"] in {s["cluster"] for s in seed["sources"].values()} | {"homelab"} for e in seed["retired"] if "cluster" in e)
-    assert any(e["path"] == "virtualization/clusters" and e.get("name") == "homelab" for e in seed["retired"])
+    for entries in (seed["retired"], FORMER_RETIRED):  # the present list (empty since #1299) and the fixture's shapes
+        assert all(set(e) - {"cluster"} == {"path", "reason", "name"} or set(e) in ({"path", "reason", "slug"}, {"path", "reason", "address"}, {"path", "reason", "cluster", "every"}, {"path", "reason", "between"})
+                   for e in entries)
+        # A retired guest names the cluster it was in: the one that exists, or the old environment's, itself retired.
+        assert all(e["cluster"] in {s["cluster"] for s in seed["sources"].values()} | {"homelab"} for e in entries if "cluster" in e)
+    assert any(e["path"] == "virtualization/clusters" and e.get("name") == "homelab" for e in FORMER_RETIRED)
     groups = {g["slug"] for g in seed["tunnel_groups"]}
     assert all(t["group"] in groups and t["members"]["role"] in roles and t["encapsulation"] == "wireguard" for t in seed["tunnels"])
     assert {"wireless.wirelesslan", "vpn.tunnel", "vpn.tunneltermination"} <= set(sync.SYNC_MODELS) and {"wireless", "vpn"} <= set(sync.READ_APPS)
@@ -2030,40 +2035,53 @@ def fill_only():
                 setattr(sync, name, value)
 
 
-# A device's own parts: NetBox scopes them by device, a retired entry cannot (doku_netbox.plan.retired_query).
-DEVICE_PARTS = re.compile(r"dcim/(interfaces|front-ports|rear-ports|console-ports|console-server-ports|power-ports|power-outlets|"
-                          r"device-bays|module-bays|modules|inventory-items|[a-z-]+-templates)")
-
-
-def unsafe_retired(entries):
-    """The retired entries that could name another device's object: a device's part (its port, item, template, ...)
-    by its name alone. retired_query selects by name, slug or address (and a guest's cluster), never by device, so such
-    an entry matches that part on every device; a cable is named by both its ports, with their devices."""
-    from doku_netbox.plan import retired_query
-    unsafe = []
-    for entry in entries:
-        query = retired_query(entry)  # the package's own refusal of an entry that names nothing or more than one key
-        assert set(query) <= {"name", "slug", "address", "cluster", "between"}, (entry, query)
-        if DEVICE_PARTS.fullmatch(entry["path"]):
-            unsafe.append(f"{entry['path']} {query}")
-    return unsafe
-
-
 def retired_entries():
     """#1299 change 2: no retired entry may name another device's object (the executed `nic2` did: every device's port
-    nic2). The guard refuses the synthetic cases and passes inventory.yaml."""
+    nic2). netbox-sync.py refuses one before it reads or writes anything (load_seed, doku-config): the former list's
+    two `nic2` entries, a part or template by name, a cable not named by both its ends; a device, a cable by both ends,
+    a guest in its cluster, a type pass. The mechanism works with the present empty list."""
     seed = yaml.safe_load((DIR / "inventory.yaml").read_text())
-    assert unsafe_retired(seed.get("retired", [])) == [], "a retired entry names a part of every device"
-    parts = [{"path": "dcim/interfaces", "name": "nic9", "reason": "synthetic"},
-             {"path": "dcim/interface-templates", "name": "nic9", "reason": "synthetic"},
-             {"path": "dcim/inventory-items", "name": "disk 3", "reason": "synthetic"},
-             {"path": "dcim/module-bays", "name": "slot 1", "reason": "synthetic"}]
-    assert len(unsafe_retired(parts)) == len(parts)
+    assert seed["retired"] == [] and sync.unsafe_retired(seed["retired"]) == []
+    assert sync.unsafe_retired(FORMER_RETIRED) == [], "the fixture holds no unsafe entry"
+    former_with_nic2 = FORMER_RETIRED + [{"path": "dcim/interfaces", "name": "nic2", "reason": "synthetic, as before #1299"},
+                                         {"path": "dcim/interface-templates", "name": "nic2", "reason": "synthetic, as before #1299"}]
+    assert [line.split()[0] for line in sync.unsafe_retired(former_with_nic2)] == ["dcim/interfaces", "dcim/interface-templates"]
+    parts = [{"path": "dcim/inventory-items", "name": "disk 3", "reason": "synthetic"},
+             {"path": "dcim/module-bays", "name": "slot 1", "reason": "synthetic"},
+             {"path": "dcim/front-port-templates", "name": "1", "reason": "synthetic"},
+             {"path": "dcim/cables", "name": "cable 7", "reason": "synthetic: no ends"},
+             {"path": "dcim/cables", "between": [["syn-host", "nic0"], ["", "3"]], "reason": "synthetic: one end names no device"}]
+    assert len(sync.unsafe_retired(parts)) == len(parts)
     own = [{"path": "dcim/devices", "name": "syn-old-host", "reason": "synthetic"},
            {"path": "dcim/cables", "between": [["syn-host", "nic0"], ["switch", "3"]], "reason": "synthetic"},
            {"path": "virtualization/virtual-machines", "name": "syn-vm", "cluster": "doku-lab", "reason": "synthetic"},
            {"path": "dcim/device-types", "slug": "syn-type", "reason": "synthetic"}]
-    assert unsafe_retired(own) == [], "a device, a cable by both ports, a guest in its cluster, a type: each its own record"
+    assert sync.unsafe_retired(own) == []
+    for seed_ in ({"retired": parts[:1]}, {"retired": former_with_nic2}):
+        refused = io.StringIO()
+        with contextlib.redirect_stderr(refused):
+            try:
+                sync.checked_retired(seed_)
+                raise AssertionError("an unsafe retired entry was accepted")
+            except SystemExit as stop:
+                assert stop.code == 2 and "by hand" in refused.getvalue(), refused.getvalue()
+    assert sync.checked_retired({"retired": []}) == {"retired": []} and sync.checked_retired({}) == {}
+    # What the commands read: refused before anything else, the generated configuration as well.
+    saved = sync.SEED
+    with tempfile.TemporaryDirectory() as tmp:
+        bad = Path(tmp) / "inventory.yaml"
+        bad.write_text((DIR / "inventory.yaml").read_text().replace("retired: []", "retired:\n  - {path: dcim/interfaces, name: nic2, reason: synthetic}"))
+        sync.SEED = bad
+        try:
+            for call in (sync.load_seed, sync.doku_config_text):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    try:
+                        call()
+                        raise AssertionError(f"{call.__name__} read an unsafe retired entry")
+                    except SystemExit:
+                        pass
+        finally:
+            sync.SEED = saved
 
 
 def main():

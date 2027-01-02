@@ -439,52 +439,12 @@ guests:
     - {vmids: [700, 799], role: desktop, description: "Windows VM moved from the old environment on 2026-11-21, kept off; its network is set by the operator when it is started again"}
 
 # Records an earlier version of this file created and that are wrong: removed by `make netbox-prune` (the
-# reconciliation itself never deletes). NetBox refuses to remove a record something still refers to.
-retired:
-  - {path: dcim/devices, name: pbs, reason: "The backup server is a VM on TrueNAS, not a device"}
-  - {path: dcim/device-types, slug: unknown-unknown, reason: "Every device has a named type now"}
-  - {path: dcim/device-types, slug: asus-custom-built-pc, reason: "Replaced by custom-ryzen-9-9950x3d-tower"}
-  - {path: dcim/device-types, slug: azw-mini-s, reason: "Replaced by beelink-mini-s"}
-  - {path: dcim/manufacturers, slug: unknown, reason: "No device type uses it"}
-  - {path: dcim/manufacturers, slug: azw, reason: "The maker is recorded as Beelink"}
-  - {path: dcim/device-types, slug: unidentified-firewall-appliance, reason: "pfSense runs on a Lenovo ThinkCentre M75q Gen 2"}
-  - {path: dcim/manufacturers, slug: unidentified, reason: "No device type uses it"}
-  # Guests of the old environment that were replaced and then deleted from the old host on 2026-11-21 (operator's
-  # decision). Their ports and addresses go with them.
-  - {path: virtualization/virtual-machines, name: media-01, cluster: doku-lab, reason: "VM380, replaced by one container per media service, deleted 2026-11-27"}
-  - {path: virtualization/virtual-machines, name: adguard, reason: "CT200, replaced by dns-01, deleted 2026-11-21"}
-  - {path: virtualization/virtual-machines, name: homepage, reason: "CT201, replaced by the dashboard on k3s, deleted 2026-11-21"}
-  - {path: virtualization/virtual-machines, name: wiki-js, reason: "CT202, replaced by the wiki on k3s, deleted 2026-11-21"}
-  - {path: virtualization/virtual-machines, name: windmill, reason: "CT210, replaced by Windmill on k3s, deleted 2026-11-21"}
-  - {path: virtualization/virtual-machines, name: deb13-infisical, reason: "VM207, replaced by Phase, deleted 2026-11-21"}
-  - {path: virtualization/virtual-machines, name: deb13-monitoring, reason: "VM208, replaced by the monitoring on k3s, deleted 2026-11-21"}
-  - {path: virtualization/virtual-machines, name: k3s-server-1, reason: "VM303, Stage A k3s replaced by the doku-lab cluster, deleted 2026-11-21"}
-  - {path: virtualization/virtual-machines, name: k3s-server-2, reason: "VM304, Stage A k3s replaced by the doku-lab cluster, deleted 2026-11-21"}
-  - {path: virtualization/virtual-machines, name: k3s-server-3, reason: "VM305, Stage A k3s replaced by the doku-lab cluster, deleted 2026-11-21"}
-  # The two Tailscale routers moved to the new cluster on 2026-11-21 (same containers, same addresses); the copies
-  # on the old host were deleted on the operator's word. Their records in the old cluster go, the new ones stay.
-  - {path: virtualization/virtual-machines, name: ts-router-01, cluster: homelab, reason: "CT306 moved to pve-core, old copy deleted 2026-11-21"}
-  - {path: virtualization/virtual-machines, name: ts-router-02, cluster: homelab, reason: "CT307 moved to pve-management, old copy deleted 2026-11-21"}
-  # The old environment no longer exists (2026-11-24): its last guests were replaced or moved, the host joined
-  # doku-lab. Every record of its cluster goes, then the cluster.
-  - {path: virtualization/virtual-machines, cluster: homelab, every: true, reason: "Guest of the old environment, replaced, moved or deleted by 2026-11-24"}
-  - {path: virtualization/clusters, name: homelab, reason: "The old environment joined doku-lab as pve-compute on 2026-11-24"}
-  - {path: ipam/ip-addresses, address: 192.168.0.116/24, reason: "DHCP lease the switch had until the operator gave it 192.168.0.3 on 2026-11-22"}
-  - {path: dcim/device-types, slug: tp-link-eap220, reason: "The access point is an EAP720 (operator, 2026-11-23)"}
-  # Review of every record, 2026-11-24. The two SFP+ cables were recorded on each other's port; the right ones are
-  # created by the reconciliation once these are gone (pve-compute - 16 heard through LLDP, truenas - 14 above).
-  - {path: dcim/cables, between: [[pve-compute, enp1s0f1np1], [switch, "14"]], reason: "pve-compute announces port 16 (LLDP)"}
-  - {path: dcim/cables, between: [[truenas, enp1s0], [switch, "16"]], reason: "Port 16 is pve-compute's; TrueNAS is on 14"}
-  # The operator replaced the patch panel on 2026-11-27: pve-infra and pve-lab swapped switch ports (heard through
-  # LLDP: pve-infra on 6, pve-lab on 7). The reconciliation creates the right cables once these are gone. pve-infra's
-  # entry is gone (#1104 review, finding 2): its wrong cable was removed long ago, and NetBox answers 400 to a port
-  # filter naming a device it no longer has, which after the rename to pve-rack would stop every plan and sync.
-  - {path: dcim/cables, between: [[pve-lab, nic0], [switch, "6"]], reason: "pve-lab announces port 7 since the new patch panel (LLDP, 2026-11-27)"}
-  # Three disposable VMs of the PostgreSQL upgrade rehearsal (TASK-038), observed while they existed.
-  - {path: virtualization/virtual-machines, name: pgr-01, cluster: doku-lab, reason: "VM366, upgrade rehearsal, destroyed 2026-11-27"}
-  - {path: virtualization/virtual-machines, name: pgr-02, cluster: doku-lab, reason: "VM367, upgrade rehearsal, destroyed 2026-11-27"}
-  - {path: virtualization/virtual-machines, name: pgr-03, cluster: doku-lab, reason: "VM368, upgrade rehearsal, destroyed 2026-11-27"}
-  - {path: virtualization/virtual-machines, name: mgmt-control-01, cluster: doku-lab, reason: "VM100, the former operator workstation, replaced by agent-compute-01, deleted 2026-12-29"}
+# reconciliation itself never deletes). NetBox refuses to remove a record something still refers to. An entry names
+# one record by name, slug or address (a guest also by its cluster), or a cable by its two ends, [device, port] each
+# (`between`). A device's part (a port, a hardware item, a module, a bay) or a template cannot be named here: the entry
+# would match that part on every device (#1299), so `netbox-sync.py` refuses one. Remove an entry once `make
+# netbox-plan` no longer reports it (every entry up to #1299 was executed, 2027-01-02).
+retired: []
 
 # OpenTofu roots whose VMs are inventoried from `tofu output -json ansible_inventory` (state on the workstation).
 # `unapplied: true` marks a root that is in the repository but has never been applied (no state file): the sync
