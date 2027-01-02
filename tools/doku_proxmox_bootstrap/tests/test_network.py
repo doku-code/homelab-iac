@@ -206,7 +206,7 @@ class Release(unittest.TestCase):
         path, record, engine = self.build({"auto-installer-mode.toml": self.http_mode()})
         script = engine.calls[0][-1]
         self.assertIn(f"--fetch-from http --url {self.FETCH['url']} --cert-fingerprint {PIN} ", script)
-        self.assertIn("auto-from-http.iso", script)
+        self.assertIn("mv /work/release/proxmox-ve_9.3-1-auto-from-http-url-fp.iso /work/release/pve.iso", script)
         self.assertEqual(record["fetch"], {"mode": "http", **self.FETCH})
         with self.assertRaisesRegex(Refused, "network installation's release, not the stick's"):
             stick.check_release(path, settings(), FIRST_BOOT)

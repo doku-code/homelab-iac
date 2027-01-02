@@ -217,7 +217,7 @@ def release_script(assistant, source, stem, staging=STAGING, fetch=None):
         f"proxmox-auto-install-assistant prepare-iso {source} --fetch-from {mode_of(fetch)} "
         + (f"--url {fetch['url']} --cert-fingerprint {fetch['cert_fingerprint']} " if fetch else "")
         + f"--on-first-boot /work/first-boot.sh --pxe --output /work/release --tmp {staging}",
-        f"mv /work/release/{stem}-auto-from-{mode_of(fetch)}.iso /work/release/pve.iso",
+        f"mv /work/release/{stem}-auto-from-{suffix_of(fetch)}.iso /work/release/pve.iso",
         f"{TOLERANT} {extract} 2> /work/readback/xorriso.log",
         f"if {TOLERANT} -extract /answer.toml /work/readback/answer.toml 2>/dev/null; then echo present; else echo absent; fi "
         "> /work/readback/answer",
@@ -233,6 +233,11 @@ def release_script(assistant, source, stem, staging=STAGING, fetch=None):
 
 def mode_of(fetch):
     return "http" if fetch else "partition"
+
+
+def suffix_of(fetch):
+    """How the assistant names the ISO: the mode, then what is built in (address, certificate fingerprint)."""
+    return "http-url-fp" if fetch else "partition"
 
 
 HTTP_URL = re.compile(r"https://[0-9]{1,3}(\.[0-9]{1,3}){3}/answer")
