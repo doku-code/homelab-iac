@@ -23,6 +23,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -61,11 +62,11 @@ def test_menu():
     assert "--default discovery" in choose and "--timeout" not in choose, choose
     # The automated installation: only in its own section, its item only while the service named this card.
     sections = dict(re.findall(r"^:(\w+)\n(.*?)(?=^:|\Z)", menu, re.M | re.S))
-    assert [s for s, body in sections.items() if "proxmox-start-auto-installer" in body] == ["authorized"]
-    assert menu.count("proxmox-start-auto-installer") == 1 and "answer" not in menu.lower()
+    assert [s for s, body in sections.items() if "doku.install=1" in body] == ["authorized"]
+    assert menu.count("doku.install") == 1 and "answer" not in menu.lower() and "proxmox-start-auto-installer" not in menu
+    assert sections["authorized"].rstrip().endswith("goto live") and "clear install" in sections["discovery"], "discovery never installs"
     assert "initramfs_options=size=" in re.search(r"^set params (.*)$", menu, re.M)[1], "the image fits in memory"
-    assert "${network}/pve.iso proxmox.iso" in sections["authorized"] and "${catalog}" not in sections["authorized"]
-    assert f"/catalog/proxmox-ve-http/{'ab' * 8}/9.3-1" in menu, "the release pinned to this VM's certificate"
+    assert "${catalog}" not in sections["authorized"] and "pve.iso" not in sections["authorized"], "Linux fetches it, not the firmware"
     assert "clear authorized\nchain --autofree http://192.0.2.57/authorized/${netX/mac:hexraw}.ipxe || clear authorized" in menu
     (entry,) = [line for line in menu.splitlines() if re.search(r"item authorized\b", line)]
     assert entry.startswith("isset ${authorized} && item authorized Install Proxmox VE as authorized"), entry
@@ -73,6 +74,7 @@ def test_menu():
     assert items[0] == "discovery" and items[-1] == "authorized" and set(items) <= labels, (items, labels)
     (live,) = re.findall(r"^kernel \$\{live\}/vmlinuz (.*?) \|\|", menu, re.M)
     assert "fetch=${live}/filesystem.squashfs" in live and "hooks=http://192.0.2.57/discovery/hook" in live, "whole in memory, our hook"
+    assert " ${install} " in f" {live} ", "the menu's choice reaches the live system"
     assert not re.search(r"\b(persistence|swap|findiso|toram|live-media)\b", live), "nothing that looks at a local disk"
     assert re.search(r"^:local\nexit 1$", menu, re.M)
     assert set(re.findall(r"goto (\w+)", menu)) <= labels
@@ -81,6 +83,56 @@ def test_menu():
     first = code(render("autoexec.ipxe.j2"))
     assert first.startswith("#!ipxe\ndhcp || goto failed\nchain") and first.rstrip().endswith("exit 1")
     assert "chain --replace --autofree http://192.0.2.57/boot.ipxe || goto failed" in first, "Leave returns to the firmware, not to the error"
+
+
+def run_install(script):
+    """The script with every command that fetches or starts something replaced: what it starts, and what stops it."""
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        for name in ("bin", "release", "apt"):
+            (base / name).mkdir()
+        stubs = {"wget": 'for last; do :; done; cp "$RELEASE/${last##*/}" .', "apt-get": "exit ${APT:-0}", "sed": "", "chvt": "", "sleep": "",
+                 "cpio": "cat >/dev/null; echo archive", "kexec": 'echo "$*" >> "$LOG"'}
+        for name, body in stubs.items():
+            (base / "bin" / name).write_text(f"#!/bin/sh\n{body}\n")
+            (base / "bin" / name).chmod(0o755)
+        files = {name: f"{name} content".encode() for name in ("vmlinuz", "initrd.img", "pve.iso")}
+        sums = {name: f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in files.items()}
+
+        def attempt(change=(), listed=tuple(files), apt="0"):
+            for name, data in {**files, **dict(change)}.items():
+                (base / "release" / name).write_bytes(data)
+            (base / "release/SHA256SUMS").write_text("".join(sums[name] for name in listed))
+            (base / "log").write_text("")
+            shutil.rmtree(base / "shm", ignore_errors=True)
+            local = script.replace("/dev/shm/installer", str(base / "shm")).replace("/run/doku-discovery", str(base / "apt"))
+            done = subprocess.run(["sh", "-c", local], capture_output=True, text=True, timeout=20, env={
+                "PATH": f"{base / 'bin'}:/usr/bin:/bin", "RELEASE": str(base / "release"), "LOG": str(base / "log"), "APT": apt})
+            return done, (base / "log").read_text()
+
+        done, started = attempt()
+        assert started.startswith("-s -l vmlinuz --initrd=initrd.img") and started.endswith("-e\n"), (done, started)
+        for case in ({"change": {"pve.iso": b"damaged"}}, {"listed": ("vmlinuz", "initrd.img")}, {"apt": "1"}):
+            done, started = attempt(**case)
+            assert done.returncode == 1 and started == "" and "NOT INSTALLED" in done.stdout, (case, done, started)
+
+
+def test_install():
+    """The live system's installation mode: only with the menu's parameter, whole and checked files, no disk named, no loop."""
+    hook = render("discovery-hook.sh.j2")
+    start = hook.index("if grep -qw doku.install=1 /proc/cmdline; then")
+    block, rest = hook[start:hook.index("\nfi\n", start)], hook[:start]
+    assert "kexec" not in rest and "unit=doku-discovery\n" in rest and "unit=doku-install" in block, "discovery stays the default"
+    assert hook.rstrip().endswith('systemctl start --no-block "$unit.service"')
+    script = block.split("<<'INSTALL'\n")[1].split("\nINSTALL\n")[0]
+    subprocess.run(["sh", "-n"], input=script, text=True, check=True)
+    assert f"/catalog/proxmox-ve-http/{'ab' * 8}/9.3-1\n" in script, "the release pinned to this VM's certificate"
+    order = [script.index(step) for step in ("wget", "sha256sum -c", "cpio -o", "kexec -s -l", "kexec -e")]
+    assert order == sorted(order), "fetched, checked, assembled, loaded, started"
+    assert all("|| fail" in line for line in script.splitlines() if re.search(r"wget|sha256sum|cpio -o|kexec -s|mount", line)), "a failed step stops"
+    assert "proxmox-start-auto-installer" in script and DEFAULTS["provisioning_installer_parameters"] in script
+    run_install(script)
+    assert not re.search(r"/dev/(?!null|shm/installer)|mkfs|wipefs|\bdd\b|sgdisk|reboot", script), "no disk, no restart"
 
 
 def test_sandbox():
@@ -99,6 +151,7 @@ def test_sandbox():
     hook = render("discovery-hook.sh.j2", provisioning_sandbox_card=card)
     subprocess.run(["sh", "-n"], input=hook, text=True, check=True)
     guarded = hook[hook.index(f"if grep -qix '{card}' /sys/class/net/*/address; then"):hook.index("\nfi\n")]
+    assert "\nBefore=doku-install.service\n" in guarded, "one package installation at a time"
     for line in ("ssh-ed25519 AAAAsynthetic lead", "PasswordAuthentication no", "KbdInteractiveAuthentication no", "PermitRootLogin prohibit-password",
                  "AllowUsers root"):
         assert -1 < guarded.find(line) < guarded.index("install openssh-server"), line
@@ -431,7 +484,7 @@ def test_make_targets():
 
 
 if __name__ == "__main__":
-    for test in (test_menu, test_sandbox, test_server, test_discovery, test_publish, test_answer_service, test_workstation, test_make_targets):
+    for test in (test_menu, test_install, test_sandbox, test_server, test_discovery, test_publish, test_answer_service, test_workstation, test_make_targets):
         test()
         print(f"ok {test.__name__}")
     print("provisioning: all checks passed")

@@ -44,3 +44,6 @@ provisioning_answer_tls: /etc/provisioning-answer
 # Its open authorization then starts without a key press, and its discovery system accepts the key below over SSH. Empty: neither exists.
 provisioning_sandbox_card: ""
 provisioning_sandbox_key: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../keys/mgmt-control-01.pub') }}"
+
+# The official installer's kernel parameters, started from the menu or by the live system.
+provisioning_installer_parameters: ro ramdisk_size=16777216 rw quiet initramfs_options=size=6G

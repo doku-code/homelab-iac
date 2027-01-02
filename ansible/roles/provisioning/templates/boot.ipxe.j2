@@ -8,8 +8,7 @@
 set catalog http://{{ provisioning_address }}/catalog/proxmox-ve/{{ provisioning_proxmox_release }}
 set live http://{{ provisioning_address }}/catalog/debian-live/{{ provisioning_live_release }}
 # The image unpacks into memory: Linux's default limit, half of what it counts that early, was too small on real hardware.
-set params ro ramdisk_size=16777216 rw quiet initramfs_options=size=6G
-set network http://{{ provisioning_address }}/catalog/proxmox-ve-http/{{ (provisioning_answer_fingerprint | replace(':', '') | lower)[:16] }}/{{ provisioning_proxmox_release }}
+set params {{ provisioning_installer_parameters }}
 
 :menu
 clear authorized
@@ -37,20 +36,20 @@ choose --timeout 15000 --default ${first} target && goto ${target} || goto menu
 {% endif %}
 choose --default discovery target && goto ${target} || goto menu
 
-# The official installer with the network release: it fetches its answer over HTTPS pinned to this VM's certificate.
+# The live system fetches the official installer and starts it (doku.install, in the hook): some firmware network drivers
+# stop answering within a file of 1.7 GB, Linux's do not. The installer then fetches its answer over HTTPS pinned to this VM's certificate.
 :authorized
-echo Loading Proxmox VE {{ provisioning_proxmox_release }} for the authorized installation of ${authorized}
-imgfree
-kernel ${network}/vmlinuz ${params} splash=silent proxmox-start-auto-installer initrd=initrd.img || goto failed
-initrd ${network}/initrd.img || goto failed
-initrd ${network}/pve.iso proxmox.iso || initrd ${network}/pve.iso proxmox.iso || initrd ${network}/pve.iso proxmox.iso || goto failed
-boot || goto failed
+echo Loading the system that installs Proxmox VE {{ provisioning_proxmox_release }} on ${authorized}
+set install doku.install=1
+goto live
 
 # The stock Debian live system, whole in memory (fetch=): it does not look at the local disks for itself.
 :discovery
 echo Loading the discovery system (1.4 GB)
+clear install
+:live
 imgfree
-kernel ${live}/vmlinuz boot=live components BOOTIF=01-${netX/mac:hexhyp} fetch=${live}/filesystem.squashfs hooks=http://{{ provisioning_address }}/discovery/hook noeject initrd=initrd.img || goto failed
+kernel ${live}/vmlinuz boot=live components BOOTIF=01-${netX/mac:hexhyp} fetch=${live}/filesystem.squashfs hooks=http://{{ provisioning_address }}/discovery/hook noeject ${install} initrd=initrd.img || goto failed
 initrd ${live}/initrd.img || goto failed
 boot || goto failed
 
