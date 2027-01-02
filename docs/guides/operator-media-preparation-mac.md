@@ -162,7 +162,7 @@ Label the stick "B: DOKUSTICK". The volume label must stay `DOKUSTICK`: the disc
 
 ### 7.4 After each discovery: copy the result
 
-The steps at the machine are in phase C of each procedure. Back at the Mac, insert stick B. The example is for `pve-k3s-01`; use the name of the machine you discovered.
+What to type at the machine is in [the live-stick route](proxmox-ve-automated-installation.md#the-live-stick-route-proven-on-a-vm). Back at the Mac, insert stick B. The example is for `pve-k3s-01`; use the name of the machine you discovered.
 
 1. See what is already there:
 
