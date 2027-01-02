@@ -44,7 +44,8 @@ provisioning_answer_port: 8083
 provisioning_answer_tls: /etc/provisioning-answer
 
 # One test machine, for the time of its tests (operator, 2027-01-01): its card address, from a private file, never Git.
-# Its open authorization then starts without a key press, and its discovery system accepts the key below over SSH. Empty: neither exists.
+# Its discovery system accepts the key below over SSH; nothing else (#1304: what the menu starts by itself is the same
+# for every machine, from the answer service's class of its card). Empty: no SSH in the discovery system.
 provisioning_sandbox_card: ""
 provisioning_sandbox_key: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../keys/mgmt-control-01.pub') }}"
 

@@ -11,6 +11,7 @@
     stage_a_hostname: "{{ inventory_hostname }}"
     headless_baseline_hostname: "{{ stage_a_hostname }}"
     alloy_agent_systemd_units: [nginx.service, tftpd-hpa.service, provisioning-catalog.service]
+    alloy_agent_textfile_directory: /var/lib/provisioning-metrics # the machines waiting for their approval (#1304)
   vars_files:
     - ../vars/internal-resolvers.yml # inputs of doku.infra.internal_resolvers
   roles:

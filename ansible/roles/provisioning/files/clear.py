@@ -50,10 +50,15 @@ def identifiers(sysfs=Path("/sys")):
             "network_interfaces": [{"mac": mac} for mac in cards if mac]}
 
 
-def fetch(server, fingerprint, body, connection=http.client.HTTPSConnection):
-    """The service's answer to POST /clear, over TLS whose certificate must have this SHA-256 fingerprint; the pin is
-    checked before the request is sent (the certificate is self-signed: it is the pin that is trusted, as the installer
-    does for its answer)."""
+class Unpinned(Exception):
+    """The server's certificate is not the pinned one: nothing was sent."""
+
+
+def ask(server, fingerprint, path, body, connection=http.client.HTTPSConnection):
+    """(status, body of at most LIMIT + 1 bytes) of POST <path> to the answer service, over TLS whose certificate must have
+    this SHA-256 fingerprint; the pin is checked before the request is sent (the certificate is self-signed: it is the
+    pin that is trusted, as the installer does for its answer). Also for wait.py, the machine that waits (#1304).
+    Raises Unpinned, OSError or http.client.HTTPException."""
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
     link = connection(server, 443, timeout=30, context=context)
@@ -61,17 +66,25 @@ def fetch(server, fingerprint, body, connection=http.client.HTTPSConnection):
         link.connect()
         seen = hashlib.sha256(link.sock.getpeercert(binary_form=True)).hexdigest()
         if seen != fingerprint.replace(":", "").lower():
-            raise NotCleared("the provisioning server's certificate is not the pinned one")
-        link.request("POST", "/clear", body=body, headers={"Content-Type": "application/json"})
+            raise Unpinned("the provisioning server's certificate is not the pinned one")
+        link.request("POST", path, body=body, headers={"Content-Type": "application/json"})
         response = link.getresponse()
-        data = response.read(LIMIT + 1)
-        if response.status != 200 or len(data) > LIMIT:
-            raise NotCleared("the provisioning server gave no list of disks to clear (is the authorization still open?)")
-        return data
-    except (OSError, http.client.HTTPException) as error:
-        raise NotCleared(f"the provisioning server could not be asked for the disks to clear ({error.__class__.__name__})") from None
+        return response.status, response.read(LIMIT + 1)
     finally:
         link.close()
+
+
+def fetch(server, fingerprint, body, connection=http.client.HTTPSConnection):
+    """The service's answer to POST /clear (ask)."""
+    try:
+        status, data = ask(server, fingerprint, "/clear", body, connection)
+    except Unpinned as refusal:
+        raise NotCleared(str(refusal)) from None
+    except (OSError, http.client.HTTPException) as error:
+        raise NotCleared(f"the provisioning server could not be asked for the disks to clear ({error.__class__.__name__})") from None
+    if status != 200 or len(data) > LIMIT:
+        raise NotCleared("the provisioning server gave no list of disks to clear (is the authorization still open?)")
+    return data
 
 
 def listed(data):

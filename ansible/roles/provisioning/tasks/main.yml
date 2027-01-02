@@ -223,6 +223,7 @@
     - {name: collector.py, src: "{{ provisioning_collector }}"}
     - {name: send.py, src: send.py}
     - {name: clear.py, src: clear.py}
+    - {name: wait.py, src: wait.py}
 
 - name: Write the discovery's start script
   ansible.builtin.template:
@@ -276,10 +277,27 @@
     group: root
     mode: "0750"
 
+- name: Create the directory of the waiting machines metric
+  ansible.builtin.file:
+    path: /var/lib/provisioning-metrics
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Write the waiting machines metric's units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [provisioning-waiting-metrics.service, provisioning-waiting-metrics.timer]
+
 - name: Enable the services
   ansible.builtin.systemd_service:
     name: "{{ item }}"
     enabled: true
     state: started
     daemon_reload: true
-  loop: [provisioning-catalog, provisioning-receiver, provisioning-answer, tftpd-hpa, nginx]
+  loop: [provisioning-catalog, provisioning-receiver, provisioning-answer, provisioning-waiting-metrics.timer, tftpd-hpa, nginx]

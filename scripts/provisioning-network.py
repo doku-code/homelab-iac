@@ -6,6 +6,10 @@
   authorize      opens one authorization on the VM for a device's authorized plan (the iso stage's gate, the device's
                  observation at most 24 hours old and agreeing with its input); prints its id and expiry
   authorizations lists them; revoke <id> revokes one
+  waiting        the machines in discovery that wait for their approval (#1304): model, since when; no serial, no card
+  cards          the card registry the menu reads: installed (leaves to its own disk by itself) or hold (nothing starts)
+  card           registers one card (--card, --class installed|hold|forget); an authorization that closes with its
+                 notice registers the machine's cards as installed by itself
   finish         right after authorize, with the same device and authorization (#1237, comment 5667): waits for the
                  installer's notice and finishes the host without anyone at the machine (finish() says each step and why
                  it is safe); one result line, done or failed with the reason; run again after an interruption, it
@@ -44,6 +48,8 @@ WORK = ROOT / ".local/proxmox-install"
 DEVICE = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 SERVER = re.compile(r"debian@([0-9]{1,3}(\.[0-9]{1,3}){3})")
 ID = re.compile(r"[0-9a-f]{32}")
+CARD = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}")
+CARD_CLASSES = ("installed", "hold", "forget")
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ForwardAgent=no",
        "-o", "ClearAllForwardings=yes", "-o", "ConnectTimeout=8"]
 ADMIN = ["sudo", "-n", "/usr/local/sbin/provisioning-authorization"]
@@ -369,7 +375,8 @@ def observe_host(workdir, address, device, known_hosts):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("command", choices=("release", "authorize", "authorizations", "revoke", "finish", "root-password"))
+    parser.add_argument("command", choices=("release", "authorize", "authorizations", "revoke", "finish", "root-password",
+                                            "waiting", "cards", "card"))
     parser.add_argument("--server", required=True, help="debian@<the provisioning VM's address>")
     parser.add_argument("--device", help="authorize, root-password: the NetBox device name")
     parser.add_argument("--authorized-digest", default="", help="authorize: the plan digest the operator authorized")
@@ -379,6 +386,8 @@ def main(argv=None):
     parser.add_argument("--known-hosts", type=Path, help="finish: the known_hosts file the verified host keys are added to")
     parser.add_argument("--minutes", type=int, default=NOTICE_MINUTES, help="finish: how long to wait for the notice")
     parser.add_argument("--download", action="store_true", help="release: fetch the official ISO when it is not cached")
+    parser.add_argument("--card", default="", help="card: the card's address (aa:bb:cc:dd:ee:ff)")
+    parser.add_argument("--class", dest="card_class", default="", help="card: installed, hold or forget")
     args = parser.parse_args(argv)
     if not SERVER.fullmatch(args.server):
         parser.error("--server: debian@<IPv4 address>")
@@ -392,6 +401,15 @@ def main(argv=None):
         return authorize(args.server, args.device, args.authorized_digest, args.observation, args.valid_minutes)
     if args.command == "authorizations":
         print(remote(args.server, ADMIN + ["list"]).rstrip())
+        return 0
+    if args.command in ("waiting", "cards"):
+        print(remote(args.server, ADMIN + [args.command]).rstrip())
+        return 0
+    if args.command == "card":
+        card = args.card.strip().lower().replace("-", ":")
+        if not CARD.fullmatch(card) or args.card_class not in CARD_CLASSES:
+            parser.error("card: --card aa:bb:cc:dd:ee:ff --class installed|hold|forget")
+        print(remote(args.server, ADMIN + ["card", card, args.card_class]).strip())
         return 0
     if args.command == "revoke":
         if not ID.fullmatch(args.authorization):

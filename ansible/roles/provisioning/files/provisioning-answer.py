@@ -17,10 +17,17 @@ LAN: its identifiers select an authorization, they prove nothing.
   same machine), which closes it. No notice leaves it used, never open.
 - Every refused request that names an authorization is also kept on it (time and reason): the finish command stops on
   one, since the answer may have gone to another machine (make provisioning-finish).
-- GET /authorized/<card>.ipxe (HTTP): the menu's fragment, which names the host only while an open authorization
-  names that card.
-State: one JSON file per authorization, written whole, under one lock shared with the admin commands (open, list,
-revoke, notice, status), which run as this service's user (provisioning-authorization)."""
+- POST /waiting (HTTPS): a machine in discovery that waits for its approval (#1304) asks whether an authorization is
+  open for it, on the answer's own rule; it starts the installer itself when one is (and the installer still asks for
+  its answer). Nothing is noted on an authorization: a question, not a request. The machine's model is kept, by a
+  digest of its cards, for the waiting-machines metric (admin metrics), which names no serial and no card.
+- GET /authorized/<card>.ipxe (HTTP): the menu's fragment: `set class` to what the menu may start by itself for that
+  card (classify) and, while an open authorization names it, `set authorized <host>`. The class comes from the
+  authorizations and the card registry the workstation keeps here (admin card), never from the machine.
+State: one JSON file per authorization, the registry and the waiting machines, each written whole, under one lock
+shared with the admin commands (open, list, revoke, notice, status, card, cards, waiting,
+metrics), which run as this service's
+user (provisioning-authorization)."""
 import datetime
 import fcntl
 import hashlib
@@ -46,6 +53,10 @@ PIN_KEYS = ("ID_SERIAL", "ID_SERIAL_SHORT", "ID_WWN")
 PIN_VALUE = re.compile(r"[A-Za-z0-9#+.:=@_-]{1,128}")
 MAX_CLEAR = 16
 KEEP_REFUSALS = 20
+CARD_CLASSES = ("installed", "hold")  # the registry's; "authorized" and "new" are never stored
+KEEP_WAITING = 50
+WAITING_FOR = datetime.timedelta(days=1)  # a machine that stopped asking longer ago is forgotten
+MODEL = re.compile(r"[A-Za-z0-9 ._()/+-]{1,64}")
 NOTICE_CARDS = "network-interfaces"  # proxmox-post-hook's form (kebab-case)
 
 
@@ -113,6 +124,17 @@ class State:
 
     def forget_answer(self, record):
         self.answer_path(record).unlink(missing_ok=True)
+
+    def read_json(self, name, default):
+        try:
+            return json.loads((self.root / name).read_text())
+        except FileNotFoundError:
+            return default
+        except (OSError, ValueError):
+            raise Refusal(f"{name} is unreadable: a person looks at it before anything is answered") from None
+
+    def write_json(self, name, data):
+        write_whole(self.root / name, (json.dumps(data, indent=2, sort_keys=True) + "\n").encode())
 
     def note(self, refusal, now):
         """A refused request that named an authorization, kept on it (time and reason, the latest few)."""
@@ -229,18 +251,82 @@ def log(line):
     print(line, file=sys.stderr, flush=True)
 
 
+def classify(state, mac, now):
+    """(class, host) for a card, what the menu may start by itself (#1304), in this order:
+    - hold: the registry says a person decides (a known machine whose old disk must not start, a retired one); with an
+      open authorization, its entry is shown and still waits for a person;
+    - authorized: exactly one open authorization names the card (the host's name with it); two or more are a doubt;
+    - installed: the registry says so, or the latest authorization that names the card closed with its notice: the menu
+      leaves to the machine's own disk;
+    - new: nothing here names the card: the read-only discovery starts, and the machine waits for its approval.
+    None, and the menu starts nothing, on a doubt: the state cannot be read, two open authorizations name the card, the
+    latest one was used and its installation never sent its notice (what its disk holds is not known), the registry says another
+    thing."""
+    records = state.records()
+    named = [r for r in records if mac in r["match"]["macs"]]
+    open_ = [r for r in named if status(r, now) == "open"]
+    registered = state.read_json("cards.json", {}).get(mac)
+    if len(open_) > 1 or registered not in (None, *CARD_CLASSES):
+        return None, None
+    host = open_[0]["device"] if open_ else None
+    if registered == "hold":
+        return "hold", host
+    if host:
+        return "authorized", host
+    latest = max(named, key=lambda r: r["created"])["state"] if named else None
+    if latest == "used":
+        return None, None
+    if registered == "installed" or latest == "closed":
+        return "installed", None
+    return "new", None
+
+
 def menu(directory, card, now):
-    """The menu's fragment for a card (12 hex digits, iPXE's hexraw): the host's name while exactly one open
-    authorization names that card, nothing otherwise. It decides nothing: the answer is decided on the installer's own
-    request."""
+    """The menu's fragment for a card (12 hex digits, iPXE's hexraw): `set class <class>` (classify) and the host's name
+    while exactly one open authorization names that card; nothing when in doubt, so the menu starts nothing. It decides
+    no installation: the answer is decided on the installer's own request."""
     mac = ":".join(card[i:i + 2] for i in range(0, 12, 2))
     try:
         with State(directory) as state:
-            named = [r for r in state.records() if mac in r["match"]["macs"] and status(r, now) == "open"]
+            kind, host = classify(state, mac, now)
     except Refusal as refusal:
         log(f"menu: {refusal.reason}")
-        named = []
-    return b"#!ipxe\n" + (f"set authorized {named[0]['device']}\n".encode() if len(named) == 1 else b"")
+        kind, host = None, None
+    return b"#!ipxe\n" + (f"set class {kind}\n".encode() if kind else b"") + \
+        (f"set authorized {host}\n".encode() if host else b"")
+
+
+def model_of(document):
+    """The machine's model as it claims it, for the metric: a short printable name, or "unknown"."""
+    value = document.get("model") if isinstance(document, dict) else None
+    value = " ".join(value.split()) if isinstance(value, str) else ""
+    return value if MODEL.fullmatch(value) else "unknown"
+
+
+def waiting(directory, body, now):
+    """(HTTP status, content type, body) for a machine in discovery that waits: {"state": "authorized"} when exactly
+    one open authorization names it (the answer's rule), {"state": "waiting"} otherwise. Kept: its model and when it
+    last asked, by a digest of its cards; never its serial or a card."""
+    try:
+        document = json.loads(body)
+        seen = identifiers(document)
+        if not seen["macs"]:
+            raise Refusal("a waiting machine names no card")
+        key = hashlib.sha256(",".join(sorted(seen["macs"])).encode()).hexdigest()[:16]
+        with State(directory) as state:
+            open_ = [r for r in state.records() if names(r, seen) and status(r, now) == "open"]
+            machines = {k: v for k, v in state.read_json("waiting.json", {}).items()
+                        if now - parse(v["last"]) <= WAITING_FOR}
+            machines[key] = {"model": model_of(document), "first": machines.get(key, {}).get("first", stamp(now)),
+                             "last": stamp(now)}
+            machines = dict(sorted(machines.items(), key=lambda kv: kv[1]["last"])[-KEEP_WAITING:])
+            state.write_json("waiting.json", machines)
+    except (ValueError, RecursionError, KeyError, TypeError):
+        return refuse(Refusal("the request is not JSON of its form"))
+    except Refusal as refusal:
+        return refuse(refusal)
+    answer_ = {"state": "authorized" if len(open_) == 1 else "waiting"}
+    return 200, "application/json", (json.dumps(answer_) + "\n").encode()
 
 
 def installed(directory, record_id, body, now):
@@ -258,6 +344,7 @@ def installed(directory, record_id, body, now):
             write_whole(state.root / "notices" / f"{record_id}.json", body)
             record.update(state="closed", closed=stamp(now))
             state.save(record)
+            register_installed(state, record)
     except (ValueError, RecursionError):
         log(f"notice refused: not JSON (authorization {record_id[:8]}…)")
         return 403, REFUSED
@@ -384,6 +471,64 @@ def admin_status(directory, record_id, now):
     return json.dumps(shown, sort_keys=True)
 
 
+def register_installed(state, record):
+    """A closed authorization's cards: installed here, so the menu leaves to the machine's disk (a held card stays held)."""
+    cards = state.read_json("cards.json", {})
+    cards.update({mac: "installed" for mac in record["match"]["macs"] if cards.get(mac) != "hold"})
+    state.write_json("cards.json", cards)
+
+
+def admin_card(directory, mac, kind):
+    """The registry: a card is `installed` (the menu leaves to its disk by itself), `hold` (a person decides, nothing
+    starts) or forgotten (`forget`: a new machine again). Kept on this VM only, never in Git."""
+    mac = mac.lower()
+    if not MAC.fullmatch(mac) or kind not in (*CARD_CLASSES, "forget"):
+        raise SystemExit("card <aa:bb:cc:dd:ee:ff> installed|hold|forget")
+    with State(directory) as state:
+        cards = state.read_json("cards.json", {})
+        if kind == "forget":
+            cards.pop(mac, None)
+        else:
+            cards[mac] = kind
+        state.write_json("cards.json", cards)
+    return f"card {mac}: {kind}"
+
+
+def admin_cards(directory, now):
+    """Every registered card with its class, and the cards of closed authorizations (installed by them)."""
+    with State(directory) as state:
+        cards = state.read_json("cards.json", {})
+        closed = {mac: r["device"] for r in state.records() if r["state"] == "closed" for mac in r["match"]["macs"]}
+    lines = [f"{mac}  {kind}" for mac, kind in sorted(cards.items())]
+    lines += [f"{mac}  installed (authorization closed for {device})" for mac, device in sorted(closed.items()) if mac not in cards]
+    return "\n".join(lines) or "no card"
+
+
+def waiting_now(directory, now):
+    with State(directory) as state:
+        machines = state.read_json("waiting.json", {})
+    return [entry for entry in machines.values() if now - parse(entry["last"]) <= WAITING_FOR]
+
+
+def admin_waiting(directory, now):
+    """The machines that asked for their approval in the last day: model, first and last time (no serial, no card)."""
+    lines = [f"{entry['model']}  waiting since {entry['first']}, last asked {entry['last']}"
+             for entry in sorted(waiting_now(directory, now), key=lambda e: e["first"])]
+    return "\n".join(lines) or "no machine waits"
+
+
+def admin_metrics(directory, now):
+    """The waiting machines as node_exporter's textfile format: when each model last asked (seconds), one series per
+    model; no serial, no card."""
+    latest = {}
+    for entry in waiting_now(directory, now):
+        moment = int(parse(entry["last"]).timestamp())
+        latest[entry["model"]] = max(latest.get(entry["model"], 0), moment)
+    name = "provisioning_machine_waiting_last_seen_timestamp_seconds"
+    return "\n".join([f"# HELP {name} When a machine in discovery of this model last asked for its approval.",
+                      f"# TYPE {name} gauge", *[f'{name}{{model="{model}"}} {value}' for model, value in sorted(latest.items())]])
+
+
 def utcnow():
     return datetime.datetime.now(datetime.timezone.utc)
 
@@ -413,6 +558,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         notice, data = re.fullmatch(r"/installed/([0-9a-f]{32})", self.path), self.body()
         if self.path == "/answer":
             self.reply(*(answer(self.server.directory, data, utcnow()) if data else refuse(Refusal("no body of its size"))))
+        elif self.path == "/waiting":
+            self.reply(*(waiting(self.server.directory, data, utcnow()) if data else refuse(Refusal("no body of its size"))))
         elif self.path == "/clear":
             self.reply(*(clear(self.server.directory, data, utcnow()) if data else refuse(Refusal("no body of its size"))))
         elif notice:
@@ -440,7 +587,16 @@ def admin(command, rest):
         return admin_notice(rest[0], rest[1]).rstrip("\n")
     if command == "status" and len(rest) == 2:
         return admin_status(rest[0], rest[1], utcnow())
-    raise SystemExit("serve <port> <directory> | admin open|list <directory> | admin revoke|notice|status <directory> <id>")
+    if command == "card" and len(rest) == 3:
+        return admin_card(rest[0], rest[1], rest[2])
+    if command == "cards" and len(rest) == 1:
+        return admin_cards(rest[0], utcnow())
+    if command == "waiting" and len(rest) == 1:
+        return admin_waiting(rest[0], utcnow())
+    if command == "metrics" and len(rest) == 1:
+        return admin_metrics(rest[0], utcnow())
+    raise SystemExit("serve <port> <directory> | admin open|list|cards|waiting|metrics <directory> | admin revoke|notice|status <directory> <id>"
+                     " | admin card <directory> <card> installed|hold|forget")
 
 
 def main(argv):
@@ -454,7 +610,8 @@ def main(argv):
         except Refusal as refusal:
             raise SystemExit(refusal.reason) from None
     else:
-        raise SystemExit("serve <port> <directory> | admin open|list <directory> | admin revoke|notice|status <directory> <id>")
+        raise SystemExit("serve <port> <directory> | admin open|list|cards|waiting|metrics <directory> | admin revoke|notice|status <directory> <id>"
+                     " | admin card <directory> <card> installed|hold|forget")
 
 
 if __name__ == "__main__":

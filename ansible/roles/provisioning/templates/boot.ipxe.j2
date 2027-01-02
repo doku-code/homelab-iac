@@ -1,25 +1,38 @@
 #!ipxe
-# Managed by Ansible (role provisioning). The menu waits for a person: no entry starts alone, so that a machine whose
-# old disk must not start on this network stays here. The official installer's entries ask for the disk and for a last
-# confirmation. One entry erases without asking: "Install Proxmox VE as authorized", shown only while the operator's
-# authorization is open for the card this machine booted from (#1237), never the default; it starts the official
-# installer, which fetches the one answer the authorization releases, once. Without an authorization the menu is as
-# before.
+# Managed by Ansible (role provisioning). What starts by itself after the countdown (#1304) is what the answer service
+# says of the card this machine booted from (its fragment's class, never the machine's own claim):
+# - new (nothing there names it): the read-only discovery, which then waits for the operator's approval;
+# - authorized (its one open authorization): "Install Proxmox VE as authorized", which erases the planned disk; the
+#   official installer fetches the one answer the authorization releases, once (#1237);
+# - installed (installed from here): Leave, back to the firmware, which starts the machine's own disk;
+# - hold (known, its old disk must not start, e.g. retired), or no class (no answer, or a doubt): nothing; a person
+#   chooses. A key stops the countdown; back in the menu, nothing starts by itself again. The official installer's
+#   entries ask for the disk and for a last confirmation.
 set catalog http://{{ provisioning_address }}/catalog/proxmox-ve/{{ provisioning_proxmox_release }}
 set live http://{{ provisioning_address }}/catalog/debian-live/{{ provisioning_live_release }}
 # The image unpacks into memory: Linux's default limit, half of what it counts that early, was too small on real hardware.
 set params {{ provisioning_installer_parameters }}
 
+# Each value is set before it is compared: iseq with an empty value has one argument and fails with its usage text.
+# iPXE's "a && b ||" runs b only when a succeeded, and ignores either's failure.
 :menu
 clear authorized
-chain --autofree http://{{ provisioning_address }}/authorized/${netX/mac:hexraw}.ipxe || clear authorized
+set class none
+set first none
+chain --autofree http://{{ provisioning_address }}/authorized/${netX/mac:hexraw}.ipxe || set class none
+iseq ${class} new && set first discovery ||
+iseq ${class} installed && set first local ||
+iseq ${class} authorized && isset ${authorized} && set first authorized ||
+isset ${shown} && set first none ||
+set shown 1
+set note Nothing starts by itself.
+iseq ${class} hold && set note A known machine that waits for a person: nothing starts by itself. ||
+iseq ${first} discovery && set note A new machine: the discovery starts after 15 seconds, then waits for approval. ||
+iseq ${first} local && set note Installed from here: it leaves to its own disk after 15 seconds. ||
+iseq ${first} authorized && set note Authorized: the installation starts after 15 seconds and ERASES its planned disk. ||
 menu DokuLab network boot   ${manufacturer} ${product}   ${netX/mac}   ${netX/ip}
-{% if provisioning_sandbox_card %}
-iseq ${netX/mac} {{ provisioning_sandbox_card | lower }} && item --gap Test machine: the selected entry starts after 15 seconds. || item --gap Nothing starts by itself.
-{% else %}
-item --gap Nothing starts by itself.
-{% endif %}
-item discovery Hardware discovery: reads this machine, writes nothing
+item --gap ${note}
+item discovery Hardware discovery: reads this machine, then waits for approval
 item local     Leave: back to the firmware, which may start this machine's own disk
 item graphical Proxmox VE {{ provisioning_proxmox_release }}: official installer, graphical
 item text      Proxmox VE {{ provisioning_proxmox_release }}: official installer, text
@@ -27,13 +40,9 @@ item restart   Restart
 item off       Power off
 isset ${authorized} && item --gap The operator authorized an installation on this machine: || echo -n
 isset ${authorized} && item authorized Install Proxmox VE as authorized: ${authorized} (ERASES its planned disk) || echo -n
-{% if provisioning_sandbox_card %}
-# The test machine only (provisioning_sandbox_card): its open authorization starts by itself, otherwise discovery does.
-iseq ${netX/mac} {{ provisioning_sandbox_card | lower }} || goto person
-isset ${authorized} && set first authorized || set first discovery
+iseq ${first} none && goto person ||
 choose --timeout 15000 --default ${first} target && goto ${target} || goto menu
 :person
-{% endif %}
 choose --default discovery target && goto ${target} || goto menu
 
 # i915.modeset=0, here and in the installer: Intel graphics set up by one Linux did not survive the start of the next
@@ -48,7 +57,8 @@ goto live
 # The stock Debian live system, whole in memory (fetch=): it does not look at the local disks for itself.
 :discovery
 echo Loading the discovery system (1.4 GB)
-clear install
+# Also here: once approved, this system starts the installer itself (#1304).
+set install i915.modeset=0
 :live
 imgfree
 kernel ${live}/vmlinuz boot=live components BOOTIF=01-${netX/mac:hexhyp} fetch=${live}/filesystem.squashfs hooks=http://{{ provisioning_address }}/discovery/hook noeject ${install} initrd=initrd.img || goto failed

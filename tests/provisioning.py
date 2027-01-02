@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Network boot (#1107), offline: what the menu may start, what the server serves, and how a release is published.
 
-- The menu: no entry starts alone, the default entry only reads the machine; the automated installation's entry only
-  when the answer service names the booting card, never the default (#1237).
+- The menu (#1304), run by a small interpreter of the iPXE commands it uses: after the countdown, discovery for a new
+  card, the installation for an authorized one, Leave for an installed one; nothing for a held card, without an answer
+  from the service, on a doubt or on the second showing. The installation's entry only when the service names the
+  booting card (#1237). Discovery reports, waits for its approval, then runs the same installation; nothing else.
 - iPXE's first script returns to the firmware when the server does not answer.
 - The server: no DHCP anywhere in the role, HTTP serves only the named boot files, the firewall admits the LAN only, the
   catalogue's key only reads its bucket and appears in no served file.
@@ -55,31 +57,135 @@ def code(text):
     return "\n".join(line for line in text.splitlines() if not line.startswith("#") or line.startswith("#!"))
 
 
+class Ipxe:
+    """The iPXE commands the menu's start rules use, with iPXE's evaluation: a command runs when the separator before it
+    holds for the return code of the last command that ran ("a && b ||" runs b only when a succeeded and ignores either's
+    failure); a variable that is not set expands to nothing, so iseq then has one argument and fails with its usage."""
+
+    def __init__(self, fragment, shown=False):
+        self.vars = {"netX/mac": "00:00:5e:00:53:01", "netX/mac:hexraw": "0000005e0053"} | ({"shown": "1"} if shown else {})
+        self.fragment, self.items, self.usage, self.chose = fragment, [], [], None
+
+    def expand(self, text):
+        return re.sub(r"\$\{([^}]+)\}", lambda m: self.vars.get(m.group(1), ""), text)
+
+    def command(self, argv):
+        name, args = argv[0], argv[1:]
+        if name == "set":
+            self.vars[args[0]] = " ".join(args[1:])
+        elif name == "clear":
+            self.vars.pop(args[0], None)
+        elif name == "iseq":
+            if len(args) != 2:
+                self.usage.append(argv)
+                return 1
+            return 0 if args[0] == args[1] else 1
+        elif name == "isset":
+            return 0 if args else 1
+        elif name == "chain":
+            if self.fragment is None:
+                return 1
+            for line in self.fragment.decode().splitlines()[1:]:
+                self.run_line(line)
+        elif name == "item":
+            self.items.append(" ".join(args))
+        elif name == "goto":
+            raise Jump(args[0])
+        elif name == "choose":
+            options = dict(zip(args[0:-1:2], args[1:-1:2]))
+            raise Chosen("countdown" if "--timeout" in options else "person", options.get("--timeout"), options["--default"])
+        elif name not in ("menu", "echo"):
+            raise AssertionError(f"not in the interpreter: {name}")
+        return 0
+
+    def run_line(self, line):
+        parts = re.split(r"\s+(&&|\|\|)(?:\s+|$)", line.strip())
+        rc, separator = 0, None
+        for index in range(0, len(parts), 2):
+            words = parts[index].split()
+            if words and (separator is None or (separator == "&&") == (rc == 0)):
+                rc = self.command(self.expand(" ".join(words)).split())
+            separator = parts[index + 1] if index + 1 < len(parts) else None
+
+    def run(self, menu):
+        """From :menu to the first choose that is reached (iPXE waits there for it), following a goto to a label."""
+        lines = menu.split(":menu\n", 1)[1].splitlines()
+        index = 0
+        while index < len(lines):
+            try:
+                self.run_line(lines[index])
+            except Jump as jump:
+                index = lines.index(f":{jump.args[0]}")
+            except Chosen as chosen:
+                self.chose = chosen.args
+                return self
+            index += 1
+        raise AssertionError("no choose reached")
+
+
+class Jump(Exception):
+    pass
+
+
+class Chosen(Exception):
+    pass
+
+
 def test_menu():
     menu = code(render("boot.ipxe.j2"))
     assert menu.startswith("#!ipxe\n")
-    (choose,) = re.findall(r"^choose .*$", menu, re.M)
-    assert "--default discovery" in choose and "--timeout" not in choose, choose
+    countdown, person = re.findall(r"^choose .*$", menu, re.M)
+    assert countdown == "choose --timeout 15000 --default ${first} target && goto ${target} || goto menu", countdown
+    assert person == "choose --default discovery target && goto ${target} || goto menu", "a person: no countdown"
+    assert "iseq ${first} none && goto person ||\n" + countdown + "\n:person\n" + person in menu
+    # What starts by itself: the service's class of the booting card, never anything else.
+    svc, now = service(), datetime.datetime(2027, 1, 1, 12, 0, tzinfo=datetime.timezone.utc)
+    cases = {b"#!ipxe\nset class new\n": ("countdown", "discovery", "A new machine: the discovery starts after 15 seconds"),
+             b"#!ipxe\nset class installed\n": ("countdown", "local", "Installed from here: it leaves to its own disk"),
+             b"#!ipxe\nset class authorized\nset authorized syn-pve-01\n": ("countdown", "authorized", "Authorized: the installation starts after 15 seconds and ERASES"),
+             b"#!ipxe\nset class authorized\n": ("person", "discovery", "Nothing starts by itself."),
+             b"#!ipxe\nset class hold\n": ("person", "discovery", "A known machine that waits for a person"),
+             b"#!ipxe\nset class hold\nset authorized syn-pve-01\n": ("person", "discovery", "A known machine that waits for a person"),
+             b"#!ipxe\n": ("person", "discovery", "Nothing starts by itself."),
+             b"#!ipxe\nset class other\n": ("person", "discovery", "Nothing starts by itself."),
+             None: ("person", "discovery", "Nothing starts by itself.")}
+    for fragment, (how, default, note) in cases.items():
+        for shown in (False, True):
+            seen = Ipxe(fragment, shown).run(menu)
+            assert not seen.usage, (fragment, seen.usage)
+            expected = ("person", None, "discovery") if shown else (how, "15000" if how == "countdown" else None, default)
+            assert seen.chose == expected, (fragment, shown, seen.chose)
+            said = note if how == "person" or not shown else "Nothing starts by itself."
+            assert seen.items[0].startswith(f"--gap {said}"), (fragment, shown, seen.items[0])
+            authorized = [i for i in seen.items if i.startswith("authorized ")]
+            assert bool(authorized) == (b"set authorized" in (fragment or b"")), (fragment, seen.items)
+    # Every fragment the service gives is one of those.
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
+        assert svc.menu(Path(tmp), CARD.replace(":", ""), now) in cases
+        svc.admin_open(Path(tmp), bundle(now), now)
+        assert svc.menu(Path(tmp), CARD.replace(":", ""), now) in cases
     # The automated installation: only in its own section, its item only while the service named this card.
     sections = dict(re.findall(r"^:(\w+)\n(.*?)(?=^:|\Z)", menu, re.M | re.S))
     assert [s for s, body in sections.items() if "doku.install=1" in body] == ["authorized"]
     assert "set install doku.install=1 i915.modeset=0\n" in sections["authorized"], "the firmware's display reaches the installer"
-    assert menu.count("i915.modeset=0\n") == 1, "discovery keeps its own display"
+    # The waiting discovery system starts the installer itself once approved (#1304): the same need, and no doku.install.
+    assert "set install i915.modeset=0\n" in sections["discovery"], "the display survives the start of the installer"
     assert menu.count("doku.install") == 1 and "answer" not in menu.lower() and "proxmox-start-auto-installer" not in menu
-    assert sections["authorized"].rstrip().endswith("goto live") and "clear install" in sections["discovery"], "discovery never installs"
+    assert sections["authorized"].rstrip().endswith("goto live") and "doku.install" not in sections["discovery"], "discovery never installs by itself"
     assert "initramfs_options=size=" in re.search(r"^set params (.*)$", menu, re.M)[1], "the image fits in memory"
     assert "${catalog}" not in sections["authorized"] and "pve.iso" not in sections["authorized"], "Linux fetches it, not the firmware"
-    assert "clear authorized\nchain --autofree http://192.0.2.57/authorized/${netX/mac:hexraw}.ipxe || clear authorized" in menu
+    assert "clear authorized\nset class none\nset first none\nchain --autofree http://192.0.2.57/authorized/${netX/mac:hexraw}.ipxe || set class none" in menu
     (entry,) = [line for line in menu.splitlines() if re.search(r"item authorized\b", line)]
     assert entry.startswith("isset ${authorized} && item authorized Install Proxmox VE as authorized"), entry
     labels, items = set(re.findall(r"^:(\w+)$", menu, re.M)), re.findall(r"^(?:isset \S+ && )?item (?!--gap)(\w+)", menu, re.M)
     assert items[0] == "discovery" and items[-1] == "authorized" and set(items) <= labels, (items, labels)
+    assert {"discovery", "local", "authorized"} <= labels
     (live,) = re.findall(r"^kernel \$\{live\}/vmlinuz (.*?) \|\|", menu, re.M)
     assert "fetch=${live}/filesystem.squashfs" in live and "hooks=http://192.0.2.57/discovery/hook" in live, "whole in memory, our hook"
     assert " ${install} " in f" {live} ", "the menu's choice reaches the live system"
     assert not re.search(r"\b(persistence|swap|findiso|toram|live-media)\b", live), "nothing that looks at a local disk"
     assert re.search(r"^:local\nexit 1$", menu, re.M)
-    assert set(re.findall(r"goto (\w+)", menu)) <= labels
+    assert set(re.findall(r"goto (\w+)", menu)) - {"${target}"} <= labels
     for name in ("vmlinuz", "initrd.img", "pve.iso proxmox.iso"):
         assert f"${{catalog}}/{name}" in menu, name
     first = code(render("autoexec.ipxe.j2"))
@@ -129,13 +235,25 @@ def run_install(script):
 
 
 def test_install():
-    """The live system's installation mode: only with the menu's parameter, whole and checked files, no disk named, no loop."""
+    """The installation: one script, started by the menu's parameter or by discovery once its approval is open; whole and
+    checked files, no disk named, no loop. Discovery reports, then waits, then installs: a failed step ends it."""
     hook = render("discovery-hook.sh.j2")
+    subprocess.run(["sh", "-n"], input=hook, text=True, check=True)
+    script = hook.split("<<'INSTALL'\n")[1].split("\nINSTALL\n")[0]
+    discover = hook.split("<<'DISCOVER'\n")[1].split("\nDISCOVER\n")[0]
+    outside = hook.replace(script, "")
+    assert "kexec" not in outside and "proxmox-start-auto-installer" not in outside, "only the installation starts a kernel"
     start = hook.index("if grep -qw doku.install=1 /proc/cmdline; then")
     block, rest = hook[start:hook.index("\nfi\n", start)], hook[:start]
-    assert "kexec" not in rest and "unit=doku-discovery\n" in rest and "unit=doku-install" in block, "discovery stays the default"
+    assert "unit=doku-discovery\n" in rest and "unit=doku-install" in block and "INSTALL" not in block, "discovery stays the default"
     assert hook.rstrip().endswith('systemctl start --no-block "$unit.service"')
-    script = block.split("<<'INSTALL'\n")[1].split("\nINSTALL\n")[0]
+    assert "ExecStart=/bin/sh /run/doku-discovery/discover.sh" in hook
+    assert "for name in collector.py send.py clear.py wait.py; do" in hook
+    assert discover.splitlines() == [
+        "#!/bin/sh",
+        "python3 -I -B /run/doku-discovery/send.py 192.0.2.57 /run/doku-discovery/collector.py || exit 1",
+        f"python3 -I -B /run/doku-discovery/wait.py 192.0.2.57 {PIN} || exit 1",
+        "exec /bin/sh /run/doku-discovery/install.sh"], discover
     subprocess.run(["sh", "-n"], input=script, text=True, check=True)
     assert f"/catalog/proxmox-ve-http/{'ab' * 8}/9.3-1\n" in script, "the release pinned to this VM's certificate"
     assert " i915.modeset=0 splash=silent proxmox-start-auto-installer" in script
@@ -145,25 +263,35 @@ def test_install():
     assert "proxmox-start-auto-installer" in script and DEFAULTS["provisioning_installer_parameters"] in script
     run_install(script)
     assert not re.search(r"/dev/(?!null|shm/installer)|mkfs|wipefs|\bdd\b|sgdisk|reboot", script), "no disk, no restart"
+    # Discovery's order, with python3 and the installation stubbed: no installation after a failed report or wait.
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        (base / "bin").mkdir()
+        (base / "bin/python3").write_text('#!/bin/sh\necho "$3" >> "$LOG"\ncase "$3" in *send.py) exit $SEND;; *wait.py) exit $WAIT;; esac\n')
+        (base / "bin/python3").chmod(0o755)
+        (base / "install.sh").write_text('echo install >> "$LOG"\n')
+        local = discover.replace("/run/doku-discovery/install.sh", str(base / "install.sh"))
+        for send, wait, expected in (("0", "0", ["send.py", "wait.py", "install"]), ("1", "0", ["send.py"]),
+                                     ("0", "1", ["send.py", "wait.py"])):
+            (base / "log").write_text("")
+            done = subprocess.run(["sh", "-c", local], capture_output=True, text=True, timeout=20, env={
+                "PATH": f"{base / 'bin'}:/usr/bin:/bin", "LOG": str(base / "log"), "SEND": send, "WAIT": wait})
+            steps = [line.rsplit("/", 1)[-1] for line in (base / "log").read_text().splitlines()]
+            assert steps == expected and (done.returncode == 0) == (expected[-1] == "install"), (send, wait, steps, done)
 
 
 def test_sandbox():
+    """The test machine setting (provisioning_sandbox_card) gives its discovery system the lead's SSH key, and nothing
+    else: the menu is the same with it or without it (#1304)."""
     card = "00:00:5e:00:53:af"
     assert DEFAULTS["provisioning_sandbox_card"] == "", "no test machine unless a private file names one"
-    for name in ("boot.ipxe.j2", "discovery-hook.sh.j2"):
-        assert not re.search(r"choose --timeout|openssh|authorized_keys|iseq", code(render(name))), name
-    menu = code(render("boot.ipxe.j2", provisioning_sandbox_card=card))
-    other, person = menu.split(":person\n")
-    assert other.index("|| goto person") < other.index("choose --timeout") and menu.count("choose --timeout") == 1, "the card first"
-    assert f"iseq ${{netX/mac}} {card} &&" in code(render("boot.ipxe.j2", provisioning_sandbox_card=card.upper())), "iPXE prints lower case"
-    assert "Test machine" in menu and "Test machine" not in code(render("boot.ipxe.j2"))
-    assert f"iseq ${{netX/mac}} {card} || goto person\n" in other, "only that card"
-    assert "isset ${authorized} && set first authorized || set first discovery\nchoose --timeout 15000 --default ${first}" in other
-    assert "choose --timeout" not in person and person.lstrip().startswith("choose --default discovery")
+    assert not re.search(r"openssh|authorized_keys|iseq", code(render("discovery-hook.sh.j2")))
+    assert render("boot.ipxe.j2", provisioning_sandbox_card=card) == render("boot.ipxe.j2"), "the menu does not know it"
+    assert "sandbox" not in (ROLE / "templates/boot.ipxe.j2").read_text()
     hook = render("discovery-hook.sh.j2", provisioning_sandbox_card=card)
     subprocess.run(["sh", "-n"], input=hook, text=True, check=True)
     guarded = hook[hook.index(f"if grep -qix '{card}' /sys/class/net/*/address; then"):hook.index("\nfi\n")]
-    assert "\nBefore=doku-install.service\n" in guarded, "one package installation at a time"
+    assert "\nBefore=doku-install.service doku-discovery.service\n" in guarded, "one package installation at a time"
     for line in ("ssh-ed25519 AAAAsynthetic lead", "PasswordAuthentication no", "KbdInteractiveAuthentication no", "PermitRootLogin prohibit-password",
                  "AllowUsers root"):
         assert -1 < guarded.find(line) < guarded.index("install openssh-server"), line
@@ -186,10 +314,12 @@ def test_server():
     assert re.search(fragment, "/authorized/0000005e0053.ipxe") and not re.search(fragment, "/authorized/00:00.ipxe")
     assert re.search(notice, "/installed/" + "0" * 32) and not re.search(notice, "/installed/" + "0" * 31)
     assert re.search(files, "/discovery/clear.py") and not re.search(files, "/discovery/clear.pyc")
-    assert nginx.count("limit_except GET { deny all; }") == 4 and nginx.count("limit_except POST { deny all; }") == 4
+    assert re.search(files, "/discovery/wait.py") and not re.search(files, "/discovery/wait.pyc")
+    assert nginx.count("limit_except GET { deny all; }") == 4 and nginx.count("limit_except POST { deny all; }") == 5
     plain, tls = nginx.split("listen 443 ssl", 1)
     assert "/answer" not in plain and "/installed/" not in plain and "/authorized/" not in tls, "the answer over HTTPS only"
     assert "location = /clear {" in tls and "/clear {" not in plain, "the disks to clear over HTTPS only, pinned like the answer"
+    assert "location = /waiting {" in tls and "/waiting {" not in plain, "the waiting machine's question too"
     assert "access_log off;" in tls and "ssl_certificate_key /etc/provisioning-answer/key.pem;" in tls
     assert "client_max_body_size 1m;" in nginx
     for path, served in (("/catalog/proxmox-ve/9.3-1/pve.iso", True), ("/catalog/proxmox-ve/9.3-1/vmlinuz", True),
@@ -215,6 +345,8 @@ def test_server():
     wrapper = (ROLE / "files/provisioning-authorization").read_text()
     subprocess.run(["sh", "-n"], input=wrapper, text=True, check=True)
     assert "-p User=provisioning-answer -p StateDirectory=provisioning-answer" in wrapper
+    copied = [item["name"] for item in tasks["Put the discovery's files where HTTP serves them"]["loop"]]
+    assert copied == ["collector.py", "send.py", "clear.py", "wait.py"], copied
     key = tasks["Make the answer service's key and certificate"]["ansible.builtin.command"]
     assert "subjectAltName=IP:{{ provisioning_address }}" in key["cmd"] and key["creates"].endswith("/key.pem")
     assert tasks["Keep the key to root"]["ansible.builtin.file"]["mode"] == "0600"
@@ -392,11 +524,11 @@ def test_answer_service():
         state = Path(tmp)
         refused = (403, "text/plain", svc.REFUSED)
         assert svc.answer(state, request(), now) == refused, "no authorization"
-        assert svc.menu(state, CARD.replace(":", ""), now) == b"#!ipxe\n", "the menu as before"
+        assert svc.menu(state, CARD.replace(":", ""), now) == b"#!ipxe\nset class new\n", "a new machine"
         print(svc.admin_open(state, bundle(now), now), file=sys.stderr)
-        assert svc.menu(state, CARD.replace(":", ""), now) == b"#!ipxe\nset authorized syn-pve-01\n"
-        assert svc.menu(state, "0000005e0099", now) == b"#!ipxe\n", "another machine's card"
-        assert svc.menu(state, CARD.replace(":", ""), now + datetime.timedelta(hours=2)) == b"#!ipxe\n", "expired"
+        assert svc.menu(state, CARD.replace(":", ""), now) == b"#!ipxe\nset class authorized\nset authorized syn-pve-01\n"
+        assert svc.menu(state, "0000005e0099", now) == b"#!ipxe\nset class new\n", "another machine's card"
+        assert svc.menu(state, CARD.replace(":", ""), now + datetime.timedelta(hours=2)) == b"#!ipxe\nset class new\n", "expired"
         for other in (request(macs=(CARD, USB_CARD)), request(release="9.2"), b"[]", b"{"):
             assert svc.answer(state, other, now) == refused, other[:60]
         assert svc.answer(state, request(), now + datetime.timedelta(minutes=61)) == refused, "expired"
@@ -409,11 +541,12 @@ def test_answer_service():
         record = json.loads((state / "authorizations" / f"{'1' * 32}.json").read_text())
         assert record["state"] == "used" and not list((state / "answers").iterdir()), "used, the answer gone"
         assert svc.answer(state, request(), now) == refused, "a second request"
-        assert svc.menu(state, CARD.replace(":", ""), now) == b"#!ipxe\n", "used: the entry goes"
+        assert svc.menu(state, CARD.replace(":", ""), now) == b"#!ipxe\n", "used, no notice yet: a doubt, nothing starts"
         assert svc.installed(state, "1" * 32, notice(macs=(USB_CARD,)), now)[0] == 403, "another machine's notice"
         assert svc.installed(state, "1" * 32, notice(form="_"), now)[0] == 403, "the notice in the answer request's form"
         assert svc.answer(state, request().replace(b"network_interfaces", b"network-interfaces"), now) == refused
         assert svc.installed(state, "1" * 32, notice(), now) == (200, b"recorded\n")
+        assert svc.menu(state, CARD.replace(":", ""), now) == b"#!ipxe\nset class installed\n", "closed: leaves to its disk"
         assert svc.installed(state, "1" * 32, notice(), now)[0] == 403, "the notice once"
         assert json.loads(svc.admin_notice(state, "1" * 32))["ssh-public-host-keys"]
         assert "closed" in svc.admin_list(state, now)
@@ -637,6 +770,18 @@ def test_workstation():
         assert "StrictHostKeyChecking=yes" in script.SSH and "BatchMode=yes" in script.SSH
         assert not (Path(tmp) / "syn-pve-01/network-authorization.json").exists(), "the bundle is removed once sent"
         assert script.authorize("debian@192.0.2.57", "syn-pve-01", "d" * 64, None, 60, run, lambda a: stage(a, 1)) == 1
+        sent = []
+        script.remote = lambda server, command, data=None: sent.append((server, command)) or "done\n"
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert script.main(["card", "--server", "debian@192.0.2.57", "--card", CARD.upper().replace(":", "-"), "--class", "hold"]) == 0
+            assert script.main(["waiting", "--server", "debian@192.0.2.57"]) == script.main(["cards", "--server", "debian@192.0.2.57"]) == 0
+        assert sent == [("debian@192.0.2.57", [*script.ADMIN, "card", CARD, "hold"]), ("debian@192.0.2.57", [*script.ADMIN, "waiting"]),
+                        ("debian@192.0.2.57", [*script.ADMIN, "cards"])]
+        for bad in (["--card", "00:00:5e:00:53", "--class", "hold"], ["--card", CARD, "--class", "authorized"], ["--card", CARD]):
+            with contextlib.suppress(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                script.main(["card", "--server", "debian@192.0.2.57", *bad])
+                raise AssertionError(bad)
+        assert len(sent) == 3, "a refused card reaches nothing"
         assert not (Path(tmp) / "syn-pve-01/network-authorization.json").exists(), "and when the stage refused"
         keys = {"ed25519": "ssh-ed25519 AAAAC3Nza root@syn", "rsa": "ssh-rsa AAAA; rm -rf x"}
         assert script.host_keys({"fqdn": "syn-pve-01.example.test", "ssh-public-host-keys": keys}, document) == ["ssh-ed25519 AAAAC3Nza"]
@@ -847,6 +992,257 @@ esac"""}.items():
         assert call("set", "0004,0002", rest + old) == (1, "0004,0002"), "another disk's entry is never taken"
 
 
+WAITING_SYSFS = {"class/dmi/id/sys_vendor": "SYN Vendor\n", "class/dmi/id/product_family": "SYN Family\n",
+                 "class/dmi/id/product_name": "SYN Box 1\n", "class/dmi/id/product_serial": "SYN-SYS-0001\n",
+                 "class/dmi/id/product_uuid": "00000000-0000-4000-8000-0000000000AB\n",
+                 "class/net/eth0/address": CARD.upper() + "\n", "class/net/eth0/device/vendor": "",
+                 "class/net/lo/address": "00:00:00:00:00:00\n"}
+
+
+def waiting_request(macs=(CARD, OTHER_CARD), model="SYN Vendor SYN Family SYN Box 1", serial="SYN-SYS-0001"):
+    """What wait.py posts: clear.py's identifiers and the model."""
+    return json.dumps({"dmi": {"system": {"serial": serial, "uuid": "00000000-0000-4000-8000-0000000000ab"}},
+                       "network_interfaces": [{"mac": m} for m in macs], "model": model}).encode()
+
+
+def snapshot(directory):
+    return {p.relative_to(directory).as_posix(): p.read_bytes() for p in sorted(Path(directory).rglob("*")) if p.is_file()}
+
+
+def test_classes():
+    """The class the menu reads for a card (#1304): new, authorized, installed (registered, or its latest authorization
+    closed), hold (with or without an open authorization); nothing on a doubt. The registry's refusals write nothing."""
+    svc, now = service(), datetime.datetime(2027, 1, 1, 12, 0, tzinfo=datetime.timezone.utc)
+    card = CARD.replace(":", "")
+    journal = io.StringIO()
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(journal):
+        state = Path(tmp)
+        assert svc.menu(state, card, now) == b"#!ipxe\nset class new\n"
+        # The registry: refused forms write nothing.
+        for mac, kind in (("00:00:5e:00:53", "hold"), ("00-00-5e-00-53-01", "hold"), (CARD, "authorized"), (CARD, "new"), (CARD, "")):
+            before = snapshot(state)
+            with contextlib.suppress(SystemExit):
+                svc.admin_card(state, mac, kind)
+                raise AssertionError((mac, kind))
+            assert snapshot(state) == before, (mac, kind)
+        assert svc.admin_card(state, CARD.upper(), "hold") == f"card {CARD}: hold"
+        assert svc.menu(state, card, now) == b"#!ipxe\nset class hold\n"
+        svc.admin_open(state, bundle(now), now)
+        assert svc.menu(state, card, now) == b"#!ipxe\nset class hold\nset authorized syn-pve-01\n", "held: a person decides"
+        svc.admin_card(state, CARD, "forget")
+        assert svc.menu(state, card, now) == b"#!ipxe\nset class authorized\nset authorized syn-pve-01\n"
+        # Two open authorizations for one card (written by hand: admin open refuses the second) are a doubt.
+        second = bundle(now, "2" * 32)["authorization"]
+        second["match"] = {"macs": [CARD]}
+        (state / "authorizations" / f"{'2' * 32}.json").write_text(json.dumps({**second, "state": "open"}))
+        assert svc.menu(state, card, now) == b"#!ipxe\n"
+        (state / "authorizations" / f"{'2' * 32}.json").unlink()
+        # Used without notice: a doubt; closed: installed, and its cards registered; a later authorization decides.
+        svc.answer(state, request(), now)
+        assert svc.menu(state, card, now) == b"#!ipxe\n"
+        assert svc.installed(state, "1" * 32, notice(), now)[0] == 200
+        assert json.loads((state / "cards.json").read_text()) == {CARD: "installed", OTHER_CARD: "installed"}
+        assert svc.menu(state, card, now) == svc.menu(state, OTHER_CARD.replace(":", ""), now) == b"#!ipxe\nset class installed\n"
+        later = now + datetime.timedelta(minutes=5)
+        svc.admin_open(state, bundle(later, "3" * 32), later)
+        assert svc.menu(state, card, later) == b"#!ipxe\nset class authorized\nset authorized syn-pve-01\n", "a reinstallation"
+        svc.answer(state, request(), later)
+        assert svc.menu(state, card, later) == b"#!ipxe\n", "the latest used, no notice: a doubt again"
+        svc.admin_card(state, CARD, "hold")
+        svc.installed(state, "3" * 32, notice(), later)
+        assert json.loads((state / "cards.json").read_text())[CARD] == "hold", "a held card stays held"
+        # An unknown registry value, an unreadable registry: nothing starts.
+        (state / "cards.json").write_text(json.dumps({CARD: "other"}))
+        assert svc.menu(state, card, later) == b"#!ipxe\n"
+        (state / "cards.json").write_text("{")
+        assert svc.menu(state, card, later) == svc.menu(state, "0000005e0099", later) == b"#!ipxe\n"
+        try:
+            svc.admin_cards(state, later)
+            raise AssertionError("an unreadable registry listed")
+        except svc.Refusal as refusal:
+            assert "cards.json is unreadable" in refusal.reason
+        (state / "cards.json").write_text(json.dumps({"00:00:5e:00:53:09": "hold"}))
+        listed = svc.admin_cards(state, later)
+        assert "00:00:5e:00:53:09  hold" in listed and f"{CARD}  installed (authorization closed for syn-pve-01)" in listed
+    assert "cards.json is unreadable" in journal.getvalue()
+
+
+def test_waiting():
+    """A machine in discovery that waits (#1304): the service says waiting or authorized on the answer's rule and notes
+    nothing on an authorization; it keeps the model only, for the metric and the alert, which name no serial or card;
+    each refused question writes nothing."""
+    svc, now = service(), datetime.datetime(2027, 1, 1, 12, 0, tzinfo=datetime.timezone.utc)
+    refused = (403, "text/plain", svc.REFUSED)
+    journal = io.StringIO()
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(journal):
+        state = Path(tmp)
+        for bad in (b"{", b"[]", b"[" * 100000, waiting_request(macs=()), json.dumps({"network_interfaces": "x"}).encode()):
+            before = snapshot(state)
+            assert svc.waiting(state, bad, now) == refused, bad[:40]
+            assert snapshot(state) == before and not (state / "waiting.json").exists(), bad[:40]
+        assert svc.waiting(state, waiting_request(), now) == (200, "application/json", b'{"state": "waiting"}\n')
+        kept = (state / "waiting.json").read_text()
+        assert "SYN-SYS-0001" not in kept and CARD not in kept and "0000000000ab" not in kept, kept
+        (entry,) = json.loads(kept).values()
+        assert entry == {"model": "SYN Vendor SYN Family SYN Box 1", "first": "2027-01-01T12:00:00Z", "last": "2027-01-01T12:00:00Z"}
+        svc.admin_open(state, bundle(now), now)
+        record = (state / "authorizations" / f"{'1' * 32}.json").read_bytes()
+        later = now + datetime.timedelta(seconds=30)
+        assert svc.waiting(state, waiting_request(), later) == (200, "application/json", b'{"state": "authorized"}\n')
+        assert (state / "authorizations" / f"{'1' * 32}.json").read_bytes() == record, "a question: nothing noted on it"
+        second = {**bundle(now, "2" * 32)["authorization"], "state": "open"}  # by hand: admin open refuses a second one
+        (state / "authorizations" / f"{'2' * 32}.json").write_text(json.dumps(second))
+        assert svc.waiting(state, waiting_request(), later)[2] == b'{"state": "waiting"}\n', "two open: not one approval"
+        (state / "authorizations" / f"{'2' * 32}.json").unlink()
+        assert svc.waiting(state, waiting_request(macs=(CARD,)), later)[2] == b'{"state": "waiting"}\n', "the plan's cards, all of them"
+        assert svc.waiting(state, waiting_request(), now + datetime.timedelta(minutes=61))[2] == b'{"state": "waiting"}\n', "expired"
+        (entry,) = [e for e in json.loads((state / "waiting.json").read_text()).values() if e["first"] == "2027-01-01T12:00:00Z"]
+        assert entry["last"] == "2027-01-01T13:01:00Z", "the same machine, asked again"
+        # A model the LAN claims: printable and short, or "unknown"; forgotten after a day; at most KEEP_WAITING kept.
+        for claimed in ('x"} 1\nevil 2', "a" * 65, 7, None):
+            assert svc.model_of({"model": claimed}) == "unknown", claimed
+        assert svc.model_of({"model": "  LENOVO   ThinkStation P340 "}) == "LENOVO ThinkStation P340"
+        svc.waiting(state, waiting_request(macs=("00:00:5e:00:53:10",), model='bad"model'), now + datetime.timedelta(minutes=62))
+        metrics = svc.admin_metrics(state, now + datetime.timedelta(minutes=62))
+        name = "provisioning_machine_waiting_last_seen_timestamp_seconds"
+        assert metrics.splitlines() == [
+            f"# HELP {name} When a machine in discovery of this model last asked for its approval.", f"# TYPE {name} gauge",
+            f'{name}{{model="SYN Vendor SYN Family SYN Box 1"}} {int((now + datetime.timedelta(minutes=61)).timestamp())}',
+            f'{name}{{model="unknown"}} {int((now + datetime.timedelta(minutes=62)).timestamp())}'], metrics
+        listed = svc.admin_waiting(state, now + datetime.timedelta(minutes=62))
+        assert listed.splitlines()[0] == "SYN Vendor SYN Family SYN Box 1  waiting since 2027-01-01T12:00:00Z, last asked 2027-01-01T13:01:00Z"
+        tomorrow = now + datetime.timedelta(days=1, minutes=62)
+        assert svc.admin_metrics(state, tomorrow).count("\n") == 2 and svc.admin_waiting(state, tomorrow + datetime.timedelta(seconds=1)) == "no machine waits"
+        svc.KEEP_WAITING = 2
+        for n in range(4):
+            svc.waiting(state, waiting_request(macs=(f"00:00:5e:00:53:2{n}",)), now + datetime.timedelta(minutes=70 + n))
+        assert len(json.loads((state / "waiting.json").read_text())) == 2
+        (state / "waiting.json").write_text("{")
+        before = snapshot(state)
+        assert svc.waiting(state, waiting_request(), now) == refused and snapshot(state) == before, "an unreadable file is kept"
+    logged = journal.getvalue()
+    for secret in ("SYN-SYS-0001", CARD, CARD.upper(), "0000000000ab"):
+        assert secret not in logged, secret
+
+
+def test_wait_script():
+    """wait.py (#1304), against a synthetic /sys and a stand-in for the pinned request: the screen names the model and
+    the serial's last characters; exit 0 only on "authorized"; a wrong certificate or a refused question stops it after
+    that one request; a network failure is asked again, said once."""
+    spec = importlib.util.spec_from_file_location("wait", ROLE / "files/wait.py")
+    wait = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(wait)
+    clear = wait.load_clear(ROLE / "files")
+    assert clear.ask is not None and clear.Unpinned is not None and clear.identifiers is not None
+    with tempfile.TemporaryDirectory() as tmp:
+        sysfs = Path(tmp)
+        for name, text in WAITING_SYSFS.items():
+            (sysfs / name).parent.mkdir(parents=True, exist_ok=True)
+            (sysfs / name).write_text(text)
+        assert wait.model(sysfs) == "SYN Vendor SYN Family SYN Box 1"
+        (sysfs / "class/dmi/id/product_family").write_text("SYN Vendor\n")
+        assert wait.model(sysfs) == "SYN Vendor SYN Box 1", "a part said twice once"
+
+        def against(*answers, rounds=10):
+            sent, slept = [], []
+
+            class Clear:
+                Unpinned, identifiers = clear.Unpinned, staticmethod(clear.identifiers)
+
+                @staticmethod
+                def ask(server, fingerprint, path, body):
+                    sent.append((server, fingerprint, path, json.loads(body)))
+                    answer = answers[min(len(sent), len(answers)) - 1]
+                    if isinstance(answer, Exception):
+                        raise answer
+                    return answer
+            screen = io.StringIO()
+            with contextlib.redirect_stdout(screen):
+                code_ = wait.main(["192.0.2.57", PIN], clear=Clear, sysfs=sysfs, sleep=slept.append, rounds=rounds)
+            return code_, sent, slept, screen.getvalue()
+
+        waiting, authorized = (200, b'{"state": "waiting"}\n'), (200, b'{"state": "authorized"}\n')
+        code_, sent, slept, screen = against(waiting, waiting, authorized)
+        assert code_ == 0 and len(sent) == 3 and slept == [30, 30], (code_, sent, slept)
+        assert sent[0][:3] == ("192.0.2.57", PIN, "/waiting")
+        assert sent[0][3] == {"dmi": {"system": {"serial": "SYN-SYS-0001", "uuid": "00000000-0000-4000-8000-0000000000ab"}},
+                              "network_interfaces": [{"mac": CARD}], "model": "SYN Vendor SYN Box 1"}, "a card with a device, lower case"
+        assert "WAITING FOR APPROVAL: SYN Vendor SYN Box 1, serial …0001" in screen and "SYN-SYS-0001" not in screen
+        assert "APPROVED" in screen
+        for stop, said in ((clear.Unpinned("the provisioning server's certificate is not the pinned one"), "not the pinned one"),
+                           ((403, b"no answer"), "refused the question")):
+            code_, sent, slept, screen = against(stop, authorized)
+            assert code_ == 1 and len(sent) == 1 and slept == [] and said in screen and "APPROVED" not in screen, (stop, screen)
+        code_, sent, slept, screen = against(OSError("down"), OSError("down"), (502, b""), waiting, authorized)
+        assert code_ == 0 and len(sent) == 5 and len(slept) == 4
+        assert screen.count("could not be asked (OSError)") == 1 and "could not be asked (status 502)" in screen
+        assert "answers again" in screen
+        code_, sent, slept, screen = against((200, b"{"), (200, b'{"state": "other"}'), (200, b"[]"), rounds=3)
+        assert code_ == 1 and len(sent) == 3, "anything but authorized is not an approval"
+        code_, sent, slept, screen = against(OSError("down"), rounds=4)
+        assert code_ == 1 and len(sent) == 4 and screen.count("could not be asked") == 1
+    # The pinned request itself: nothing sent to another certificate.
+    certificate = b"synthetic certificate"
+    pin = ":".join(f"{b:02X}" for b in hashlib.sha256(certificate).digest())
+
+    class Link:
+        def __init__(self, presented):
+            self.presented, self.sent = presented, []
+
+        def __call__(self, host, port, timeout, context):
+            link = self
+
+            class Connection:
+                sock = type("Sock", (), {"getpeercert": lambda self, binary_form: link.presented})()
+
+                def connect(self):
+                    pass
+
+                def request(self, *args, **kwargs):
+                    link.sent.append(args)
+
+                def getresponse(self):
+                    return type("Response", (), {"status": 200, "read": lambda self, n: b'{"state": "waiting"}'})()
+
+                def close(self):
+                    pass
+            return Connection()
+    good, wrong = Link(certificate), Link(b"another certificate")
+    assert clear.ask("192.0.2.57", pin, "/waiting", b"{}", connection=good) == (200, b'{"state": "waiting"}')
+    assert good.sent[0][:2] == ("POST", "/waiting")
+    with contextlib.suppress(clear.Unpinned):
+        clear.ask("192.0.2.57", pin, "/waiting", b"{}", connection=wrong)
+        raise AssertionError("asked")
+    assert wrong.sent == []
+    compile((ROLE / "files/wait.py").read_text(), "wait.py", "exec")
+
+
+def test_waiting_notice():
+    """The one notice for a waiting machine: the metric the service writes, read by the host's agent, one warning per
+    model over the existing alert channel, no repeat for four days; no serial or card in the rule."""
+    tasks = {t["name"]: t for t in yaml.safe_load((ROLE / "tasks/main.yml").read_text())}
+    assert tasks["Create the directory of the waiting machines metric"]["ansible.builtin.file"]["mode"] == "0755"
+    assert "provisioning-waiting-metrics.timer" in tasks["Enable the services"]["ansible.builtin.systemd_service"]["name"] or \
+        "provisioning-waiting-metrics.timer" in tasks["Enable the services"]["loop"]
+    unit = (ROLE / "files/provisioning-waiting-metrics.service").read_text()
+    assert ("/usr/local/sbin/provisioning-authorization metrics > /var/lib/provisioning-metrics/.waiting.prom && "
+            "mv /var/lib/provisioning-metrics/.waiting.prom /var/lib/provisioning-metrics/waiting.prom") in unit
+    assert "OnUnitActiveSec=1min" in (ROLE / "files/provisioning-waiting-metrics.timer").read_text()
+    wrapper = (ROLE / "files/provisioning-authorization").read_text()
+    assert "  open|list|cards|waiting|metrics) [ $# -eq 1 ] || exit 2 ;;" in wrapper
+    play = yaml.safe_load((ROOT / "ansible/playbooks/configure-provisioning.yml").read_text())[0]
+    assert play["vars"]["alloy_agent_textfile_directory"] == "/var/lib/provisioning-metrics"
+    groups = yaml.safe_load((ROOT / "services/observability/alerts.yml").read_text())["groups"]
+    (rule,) = [r for g in groups if g["name"] == "provisioning" for r in g["rules"]]
+    assert rule["alert"] == "ProvisioningMachineWaiting" and rule["labels"] == {"severity": "warning"}
+    assert re.findall(r"\b(provisioning_[a-z_]+)", rule["expr"]) == ["provisioning_machine_waiting_last_seen_timestamp_seconds"]
+    assert "max by (model)" in rule["expr"] and "serial" not in str(rule).lower() and not re.search(r"\bmac\b|card", rule["expr"])
+    assert re.findall(r"\$labels\.(\w+)", rule["annotations"]["summary"]) == ["model"]
+    routes = yaml.safe_load((ROOT / "ansible/roles/observability/templates/alertmanager.yml.j2").read_text())["route"]["routes"]
+    (route,) = [r for r in routes if "ProvisioningMachineWaiting" in str(r["matchers"])]
+    assert route["receiver"] == "discord" and route["repeat_interval"] == "96h"
+
+
 def test_make_targets():
     for target, variable in (("provisioning-plan", "PROVISIONING_ALLOCATION_REVIEWED"), ("provisioning-apply", "PROVISIONING_APPLY_APPROVED"),
                              ("provisioning-configure", "PROVISIONING_CONFIGURE_APPROVED"),
@@ -862,11 +1258,16 @@ def test_make_targets():
         done = reaper.run(["make", "--no-print-directory", "-C", str(ROOT), "provisioning-finish"], capture_output=True,
                           text=True, env={**env, **given}, timeout=120)
         assert done.returncode != 0 and missing in done.stderr, (given, done.stderr[-300:])
+    for given, missing in (({}, "PROVISIONING_CARD"), ({"PROVISIONING_CARD": CARD}, "PROVISIONING_CARD_CLASS")):
+        done = reaper.run(["make", "--no-print-directory", "-C", str(ROOT), "provisioning-card"], capture_output=True,
+                          text=True, env={**env, **given}, timeout=120)
+        assert done.returncode != 0 and missing in done.stderr, (given, done.stderr[-300:])
 
 
 if __name__ == "__main__":
     for test in (test_menu, test_install, test_sandbox, test_server, test_discovery, test_publish, test_answer_service,
-                 test_clear_and_status, test_clear, test_workstation, test_finish, test_disk_first, test_make_targets):
+                 test_clear_and_status, test_clear, test_classes, test_waiting, test_wait_script, test_waiting_notice,
+                 test_workstation, test_finish, test_disk_first, test_make_targets):
         test()
         print(f"ok {test.__name__}")
     print("provisioning: all checks passed")
