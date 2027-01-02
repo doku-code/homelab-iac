@@ -159,10 +159,6 @@ again. The service keeps each waiting machine's model and times only, by a diges
 make provisioning-waiting                # model, waiting since, last asked; no serial, no card
 ```
 
-One notice per waiting model goes to the alert channel (`ProvisioningMachineWaiting`, a warning: the model only, from the
-metric `provisioning_machine_waiting_last_seen_timestamp_seconds`, written each minute by `provisioning-waiting-metrics.timer`
-and read by the VM's Alloy agent); it resolves when the machine stops asking, and repeats after four days at most.
-
 ## A test machine
 
 A machine only for tests can be reached over SSH in its discovery system. Put its network card's address in a private

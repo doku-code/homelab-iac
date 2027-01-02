@@ -1115,16 +1115,10 @@ def test_waiting():
             assert svc.model_of({"model": claimed}) == "unknown", claimed
         assert svc.model_of({"model": "  LENOVO   ThinkStation P340 "}) == "LENOVO ThinkStation P340"
         svc.waiting(state, waiting_request(macs=("00:00:5e:00:53:10",), model='bad"model'), now + datetime.timedelta(minutes=62))
-        metrics = svc.admin_metrics(state, now + datetime.timedelta(minutes=62))
-        name = "provisioning_machine_waiting_last_seen_timestamp_seconds"
-        assert metrics.splitlines() == [
-            f"# HELP {name} When a machine in discovery of this model last asked for its approval.", f"# TYPE {name} gauge",
-            f'{name}{{model="SYN Vendor SYN Family SYN Box 1"}} {int((now + datetime.timedelta(minutes=61)).timestamp())}',
-            f'{name}{{model="unknown"}} {int((now + datetime.timedelta(minutes=62)).timestamp())}'], metrics
         listed = svc.admin_waiting(state, now + datetime.timedelta(minutes=62))
         assert listed.splitlines()[0] == "SYN Vendor SYN Family SYN Box 1  waiting since 2027-01-01T12:00:00Z, last asked 2027-01-01T13:01:00Z"
         tomorrow = now + datetime.timedelta(days=1, minutes=62)
-        assert svc.admin_metrics(state, tomorrow).count("\n") == 2 and svc.admin_waiting(state, tomorrow + datetime.timedelta(seconds=1)) == "no machine waits"
+        assert svc.admin_waiting(state, tomorrow + datetime.timedelta(seconds=1)) == "no machine waits"
         svc.KEEP_WAITING = 2
         for n in range(4):
             svc.waiting(state, waiting_request(macs=(f"00:00:5e:00:53:2{n}",)), now + datetime.timedelta(minutes=70 + n))
@@ -1229,32 +1223,6 @@ def test_wait_script():
     compile((ROLE / "files/wait.py").read_text(), "wait.py", "exec")
 
 
-def test_waiting_notice():
-    """The one notice for a waiting machine: the metric the service writes, read by the host's agent, one warning per
-    model over the existing alert channel, no repeat for four days; no serial or card in the rule."""
-    tasks = {t["name"]: t for t in yaml.safe_load((ROLE / "tasks/main.yml").read_text())}
-    assert tasks["Create the directory of the waiting machines metric"]["ansible.builtin.file"]["mode"] == "0755"
-    assert "provisioning-waiting-metrics.timer" in tasks["Enable the services"]["ansible.builtin.systemd_service"]["name"] or \
-        "provisioning-waiting-metrics.timer" in tasks["Enable the services"]["loop"]
-    unit = (ROLE / "files/provisioning-waiting-metrics.service").read_text()
-    assert ("/usr/local/sbin/provisioning-authorization metrics > /var/lib/provisioning-metrics/.waiting.prom && "
-            "mv /var/lib/provisioning-metrics/.waiting.prom /var/lib/provisioning-metrics/waiting.prom") in unit
-    assert "OnUnitActiveSec=1min" in (ROLE / "files/provisioning-waiting-metrics.timer").read_text()
-    wrapper = (ROLE / "files/provisioning-authorization").read_text()
-    assert "  open|list|cards|waiting|metrics) [ $# -eq 1 ] || exit 2 ;;" in wrapper
-    play = yaml.safe_load((ROOT / "ansible/playbooks/configure-provisioning.yml").read_text())[0]
-    assert play["vars"]["alloy_agent_textfile_directory"] == "/var/lib/provisioning-metrics"
-    groups = yaml.safe_load((ROOT / "services/observability/alerts.yml").read_text())["groups"]
-    (rule,) = [r for g in groups if g["name"] == "provisioning" for r in g["rules"]]
-    assert rule["alert"] == "ProvisioningMachineWaiting" and rule["labels"] == {"severity": "warning"}
-    assert re.findall(r"\b(provisioning_[a-z_]+)", rule["expr"]) == ["provisioning_machine_waiting_last_seen_timestamp_seconds"]
-    assert "max by (model)" in rule["expr"] and "serial" not in str(rule).lower() and not re.search(r"\bmac\b|card", rule["expr"])
-    assert re.findall(r"\$labels\.(\w+)", rule["annotations"]["summary"]) == ["model"]
-    routes = yaml.safe_load((ROOT / "ansible/roles/observability/templates/alertmanager.yml.j2").read_text())["route"]["routes"]
-    (route,) = [r for r in routes if "ProvisioningMachineWaiting" in str(r["matchers"])]
-    assert route["receiver"] == "discord" and route["repeat_interval"] == "96h"
-
-
 def test_make_targets():
     for target, variable in (("provisioning-plan", "PROVISIONING_ALLOCATION_REVIEWED"), ("provisioning-apply", "PROVISIONING_APPLY_APPROVED"),
                              ("provisioning-configure", "PROVISIONING_CONFIGURE_APPROVED"),
@@ -1278,7 +1246,7 @@ def test_make_targets():
 
 if __name__ == "__main__":
     for test in (test_menu, test_install, test_sandbox, test_server, test_discovery, test_publish, test_answer_service,
-                 test_clear_and_status, test_clear, test_classes, test_waiting, test_wait_script, test_waiting_notice,
+                 test_clear_and_status, test_clear, test_classes, test_waiting, test_wait_script,
                  test_workstation, test_finish, test_disk_first, test_make_targets):
         test()
         print(f"ok {test.__name__}")
