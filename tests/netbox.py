@@ -4,9 +4,11 @@ against an in-memory NetBox.
 
 Needs `helm` and the chart download; no cluster, NetBox or Proxmox access.
 """
+import contextlib
 import copy
 import datetime
 import importlib.util
+import io
 import ipaddress
 import re
 import subprocess
@@ -1169,6 +1171,27 @@ def documentation():
     page = sync.document(Api())
     assert "| printer 00:00:5e:… |" in page and "53:af" not in page
     data["ipam/ip-addresses"][2]["description"] = "free text"
+    # #1299: a device or hardware item named with its own serial number refuses the page, and the refusal names neither.
+    for path, record, name in (("dcim/inventory-items", 0, "disk SYN-SERIAL-0042 (ada3)"), ("dcim/devices", 0, "switch syn-serial-1")):
+        kept = copy.deepcopy(data[path][record])
+        data[path][record].update(id=77, name=name, serial=name.split()[1].upper())
+        refused, err = io.StringIO(), None
+        with contextlib.redirect_stderr(refused):
+            try:
+                sync.document(Api())
+                raise AssertionError(f"{path}: a name holding the serial was printed")
+            except SystemExit as stop:
+                err = stop.code
+        assert err == 2 and f"{path} 77" in refused.getvalue() and "field name" in refused.getvalue(), refused.getvalue()
+        shown = refused.getvalue().upper()
+        assert name.upper() not in shown and name.split()[1].upper() not in shown, "the refusal shows neither the serial nor the name"
+        data[path][record] = kept
+    data["dcim/inventory-items"][0].update(name="disk SYN-SER", serial="SYN-SERIAL-0042")
+    assert "| pve-core | disk SYN-SER |" in sync.document(Api()), "part of a serial is no serial: the page is written"
+    data["dcim/inventory-items"][0].update(name="nvme0n1", serial="DISK-1")
+    data["dcim/inventory-items"][0].update(serial="ABC")
+    assert "| pve-core | nvme0n1 |" in sync.document(Api()), "a serial shorter than four characters judges no name"
+    data["dcim/inventory-items"][0].update(serial="DISK-1")
     assert "| pve-core | Hypervisor | Lenovo ThinkStation P350 Tiny |" in text and text.index("| pve-core |") < text.index("| switch | Switch |"), "sorted by name"
     assert "| switch | Switch | QNAP QSW-M3216R-8S8T | 192.168.0.116/24 | rack-01 U3 | Active (to verify) | Core \\| switch |" in text
     assert "| pve-core nic0 | switch 8 |  | announced by the switch (LLDP) |" in text

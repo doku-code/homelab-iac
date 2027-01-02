@@ -1191,9 +1191,21 @@ def size(megabytes):
     return "" if not megabytes else f"{megabytes / 1024:g} GB"
 
 
+SERIAL_SHORTEST = 4  # a shorter serial is too common a string to judge a name by
+
+
+def serial_in_name(path, records):
+    """The records of one path whose name holds their own serial number, case ignored: their path and NetBox id only,
+    never the name or the serial (#1299: disk items named after their serial put it on the public page)."""
+    return [f"{path} {record.get('id', '?')}" for record in records
+            if len(serial := str(record.get("serial") or "").strip().lower()) >= SERIAL_SHORTEST
+            and serial in str(record.get("name") or "").lower()]
+
+
 def document(api):
     """The inventory as Markdown: what NetBox holds, without serial numbers, hardware addresses or the names of
-    personal machines. The same inventory gives the same text."""
+    personal machines. The same inventory gives the same text. Refused, nothing written, while a device or hardware
+    item is named with its own serial number: a name is printed, a serial never."""
     def end(termination):
         port = termination.get("object") or {}
         return f"{named(port.get('device'))} {port.get('name', '')}".strip()
@@ -1205,6 +1217,11 @@ def document(api):
         return ipaddress.ip_interface(item["address"])
 
     devices = sorted(api.list("dcim/devices"), key=lambda d: d["name"])
+    items = sorted(api.list("dcim/inventory-items"), key=lambda i: (named(i.get("device")), named(i.get("role")), i["name"]))
+    leaking = serial_in_name("dcim/devices", devices) + serial_in_name("dcim/inventory-items", items)
+    if leaking:
+        die(f"{len(leaking)} record(s) are named with their own serial number: {', '.join(leaking)}. Rename each in NetBox "
+            "(its field name; a disk by its position, for example) and run this again: nothing was written")
     out = ["## Devices", "", table(
         ["Device", "Role", "Model", "Address", "Rack", "Status", "Description"],
         [[d["name"], named(d.get("role")), f"{named((d.get('device_type') or {}).get('manufacturer'))} {named(d.get('device_type'), 'model')}".strip(),
@@ -1216,7 +1233,6 @@ def document(api):
                                          [[", ".join(a), ", ".join(b), named(c.get("type"), "label"),
                                            "announced by the switch (LLDP)" if "observed" in tags(c) else "entered"] for a, b, c in cables])
             if cables else "No cable is recorded."]
-    items = sorted(api.list("dcim/inventory-items"), key=lambda i: (named(i.get("device")), named(i.get("role")), i["name"]))
     out += ["", "## Hardware of the hosts", "", table(["Device", "Part", "Kind", "Model", "Details"],
                                                       [[named(i.get("device")), i["name"], named(i.get("role")), i.get("part_id", ""), i.get("description", "")] for i in items])
             if items else "No hardware was read yet (`make netbox-discover-hardware`)."]
