@@ -10,7 +10,7 @@
 #
 # Placement by trust (ADR-025):
 #   ci-runner-01  the trusted runner: the private repositories (Homelab/cem, forgejo-custom-theme and oss-archive,
-#                 doku-code/trame), whose code only their collaborators write, and the publication process. No
+#                 doku-code/trame and doku-code/anvium), whose code only their collaborators write, and the publication process. No
 #                 registration that a fork pull request can reach.
 #   pool          ci-runner-02, …: every validation registration of a public repository or organization (homelab-iac,
 #                 doku-automation, doku-platform), fork pull requests included. No publication material, no host path.
@@ -100,6 +100,15 @@
         hosts: [ci-runner-01]
         labels:
           - "trame:docker://{{ ci_runner_ci_base_image }}"
+          - "validation:docker://{{ ci_runner_ci_base_image }}"
+      # The operator's private project, in the program.
+      anvium:
+        env: ANVIUM
+        scope: repos/doku-code/anvium
+        public: false
+        hosts: [ci-runner-01]
+        labels:
+          - "anvium:docker://{{ ci_runner_ci_base_image }}"
           - "validation:docker://{{ ci_runner_ci_base_image }}"
       # Organization registrations (TASK-049): every repository of the organization, fork pull requests included.
       doku-automation:
