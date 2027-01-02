@@ -34,7 +34,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools/doku_proxmox_bootstrap/src"))
 
 import doku_proxmox_bootstrap.answer as answer  # noqa: E402
-from doku_proxmox_bootstrap import Refused  # noqa: E402
+import doku_proxmox_bootstrap  # noqa: E402
 import doku_proxmox_bootstrap.cli as bootstrap  # noqa: E402
 import doku_proxmox_bootstrap.deployment_input as deployment_input  # noqa: E402
 import doku_proxmox_bootstrap.network as network  # noqa: E402
@@ -403,7 +403,7 @@ def main(argv=None):
             parser.error("finish: --known-hosts <file>, --minutes 1 to 240")
         try:
             print(finish(args.server, args.device, args.authorization, args.known_hosts, args.minutes))
-        except (Stop, SystemExit, Refused, subprocess.TimeoutExpired) as stop:
+        except (Stop, SystemExit, doku_proxmox_bootstrap.Refused, subprocess.TimeoutExpired) as stop:
             print(f"provisioning-finish: failed: {str(stop).removeprefix('provisioning-network: ')}", file=sys.stderr)
             return 1
         return 0
