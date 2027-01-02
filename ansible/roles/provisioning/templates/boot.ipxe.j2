@@ -15,7 +15,11 @@ set network http://{{ provisioning_address }}/catalog/proxmox-ve-http/{{ (provis
 clear authorized
 chain --autofree http://{{ provisioning_address }}/authorized/${netX/mac:hexraw}.ipxe || clear authorized
 menu DokuLab network boot   ${manufacturer} ${product}   ${netX/mac}   ${netX/ip}
+{% if provisioning_sandbox_card %}
+iseq ${netX/mac} {{ provisioning_sandbox_card | lower }} && item --gap Test machine: the selected entry starts after 15 seconds. || item --gap Nothing starts by itself.
+{% else %}
 item --gap Nothing starts by itself.
+{% endif %}
 item discovery Hardware discovery: reads this machine, writes nothing
 item local     Leave: back to the firmware, which may start this machine's own disk
 item graphical Proxmox VE {{ provisioning_proxmox_release }}: official installer, graphical
@@ -26,7 +30,7 @@ isset ${authorized} && item --gap The operator authorized an installation on thi
 isset ${authorized} && item authorized Install Proxmox VE as authorized: ${authorized} (ERASES its planned disk) || echo -n
 {% if provisioning_sandbox_card %}
 # The test machine only (provisioning_sandbox_card): its open authorization starts by itself, otherwise discovery does.
-iseq ${netX/mac} {{ provisioning_sandbox_card }} || goto person
+iseq ${netX/mac} {{ provisioning_sandbox_card | lower }} || goto person
 isset ${authorized} && set first authorized || set first discovery
 choose --timeout 15000 --default ${first} target && goto ${target} || goto menu
 :person

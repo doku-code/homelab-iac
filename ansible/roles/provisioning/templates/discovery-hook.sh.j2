@@ -32,7 +32,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 Environment=DEBIAN_FRONTEND=noninteractive
-ExecStart=/bin/sh -c 'apt-get -q update && apt-get -q -y --no-install-recommends install openssh-server kexec-tools'
+ExecStart=/bin/sh -c 'apt-get -q update && apt-get -q -y --no-install-recommends install openssh-server && systemctl restart ssh'
 UNIT
   systemctl daemon-reload
   systemctl start --no-block doku-sandbox-ssh.service

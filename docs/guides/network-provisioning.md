@@ -106,7 +106,8 @@ scripts/secrets.py run /provisioning -- make provisioning-configure PROVISIONING
 
 For that machine only, an open authorization starts after 15 seconds, otherwise discovery does, and the discovery system
 accepts the workstation's SSH key as root. Everything else holds: an installation needs its authorization, once. It needs
-the network first in the firmware's boot order. Configure again without the file when the tests end.
+the network first in the firmware's boot order, so after an installation it comes back to discovery: start the installed
+system by putting the disk first. Configure again without the file when the tests end.
 
 ## Hardware discovery
 

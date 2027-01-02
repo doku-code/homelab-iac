@@ -84,19 +84,24 @@ def test_menu():
 
 
 def test_sandbox():
-    card = "00:00:5e:00:53:07"
+    card = "00:00:5e:00:53:af"
     assert DEFAULTS["provisioning_sandbox_card"] == "", "no test machine unless a private file names one"
     for name in ("boot.ipxe.j2", "discovery-hook.sh.j2"):
         assert not re.search(r"choose --timeout|openssh|authorized_keys|iseq", code(render(name))), name
     menu = code(render("boot.ipxe.j2", provisioning_sandbox_card=card))
     other, person = menu.split(":person\n")
+    assert other.index("|| goto person") < other.index("choose --timeout") and menu.count("choose --timeout") == 1, "the card first"
+    assert f"iseq ${{netX/mac}} {card} &&" in code(render("boot.ipxe.j2", provisioning_sandbox_card=card.upper())), "iPXE prints lower case"
+    assert "Test machine" in menu and "Test machine" not in code(render("boot.ipxe.j2"))
     assert f"iseq ${{netX/mac}} {card} || goto person\n" in other, "only that card"
     assert "isset ${authorized} && set first authorized || set first discovery\nchoose --timeout 15000 --default ${first}" in other
     assert "choose --timeout" not in person and person.lstrip().startswith("choose --default discovery")
     hook = render("discovery-hook.sh.j2", provisioning_sandbox_card=card)
     subprocess.run(["sh", "-n"], input=hook, text=True, check=True)
     guarded = hook[hook.index(f"if grep -qix '{card}' /sys/class/net/*/address; then"):hook.index("\nfi\n")]
-    assert "ssh-ed25519 AAAAsynthetic lead" in guarded and "PasswordAuthentication no" in guarded and "openssh-server" in guarded
+    for line in ("ssh-ed25519 AAAAsynthetic lead", "PasswordAuthentication no", "KbdInteractiveAuthentication no", "PermitRootLogin prohibit-password",
+                 "AllowUsers root"):
+        assert -1 < guarded.find(line) < guarded.index("install openssh-server"), line
     assert "ssh" not in hook.replace(guarded, "").lower().replace("# the test machine only: root over ssh", "")
 
 
