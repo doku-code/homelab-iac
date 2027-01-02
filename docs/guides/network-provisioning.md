@@ -15,7 +15,7 @@ dateCreated: '2027-01-01T00:00:00.000Z'
 
 # Network boot for Proxmox installations
 
-> **ID:** GUIDE-network-provisioning · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [5f7e05453fb5](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5f7e05453fb5b9a0cdf3028948364401c2fe9b08/docs/guides/network-provisioning.md) · `docs/guides/network-provisioning.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/network-provisioning.md)
+> **ID:** GUIDE-network-provisioning · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [9b5ac899bd9c](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9b5ac899bd9cfe7efb7ebc2ab2288318cabe8b43/docs/guides/network-provisioning.md) · `docs/guides/network-provisioning.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/network-provisioning.md)
 >
 > **Related:** [Install Proxmox VE by hand from the official ISO](/docs/guides/operator-manual-proxmox-install) · [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation) · [`pve-rack`: first physical installation](/docs/guides/operator-procedure-pve-rack) · [ThinkStation P340 Tiny with Intel AMT: operator procedure, phases A to M](/docs/guides/operator-procedure-p340-amt)
 
@@ -89,13 +89,20 @@ Changing pfSense is the operator's decision, each time.
 ## The machine
 
 - UEFI only, **Secure Boot off**, IPv4 network boot on, at least 10 GB of memory: the whole image is held in
-  memory. "Initramfs unpacking failed: write error" means its space there is too small (`initramfs_options` in the menu);
+  memory. "Initramfs unpacking failed: write error" means its space there is too small (`provisioning_installer_parameters`);
   16 GB was not enough on real hardware with Linux's default.
 - After the installation, put the disk before the network in the boot order.
 - **A machine whose old disk must not start on this network:** the firmware starts the next boot entry when network boot
   fails, which can be that disk. Before connecting the cable, turn the disk's entry off in the firmware and restart once
   without the cable: the old system must not start. If it does, disconnect the disk for the first test. In the menu, do
   not choose **Leave**.
+
+## How an authorized installation loads
+
+The firmware only loads the discovery system's kernel. That Linux, in memory, fetches the official installer, checks its
+checksums and starts it (`kexec`); the installer then asks for its answer as usual. It needs Internet access for two Debian
+packages. The firmware does not fetch the image itself: on real hardware its network driver stopped answering within that file,
+each time at another point. A step that fails says so on the screen, and nothing was written to a disk.
 
 ## A test machine
 
@@ -190,8 +197,9 @@ did not start.
 | Down | Effect |
 |---|---|
 | The VM, or TFTP | network boot fails; the firmware goes to its next entry. Installed machines start from their disk |
-| TrueNAS or Garage | the menu still shows; loading the installer fails with a message and returns to the menu |
+| TrueNAS or Garage | the menu still shows; loading fails with a message and returns to the menu |
 | A download stops | the same: nothing starts half-loaded |
+| Any of these once Linux has started, or the Internet | an authorized installation stops with "NOT INSTALLED" and the reason; restart the machine |
 | A restart after an installation | the menu waits; it never installs again by itself |
 
 The VM holds no data and has no backup: it is rebuilt with the commands above. Nothing in production needs it.
