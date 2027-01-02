@@ -3,7 +3,7 @@
 deployment input made from it, its check, the answer and the plan, the iso stage's reading of the plan, the installed
 system's verification and the installation result, each document checked against its contract at each edge.
 
-The links through doku-netbox, pinned in requirements-doku.txt (0.7.0, #1293), run against an in-memory NetBox:
+The links through doku-netbox, pinned in requirements-doku.txt (0.8.0, #1296), run against an in-memory NetBox:
 - doku-netbox reads the collector's observation and reconciles it into the planned device (bound explicitly, then by
   its serial);
 - the device's address is reserved and it is staged;
@@ -174,10 +174,12 @@ def main():
     assert read["plan_digest"] == saved["digest"] and read["device"]["netbox_device_id"] == 9101
     assert read["device"]["system_identity"] == saved["bound"]["system_identity"] == observation.identity(seen)
 
-    # 4b. doku-netbox reconciles the result into the device it was made for: passed plans nothing (activation is the
-    # operator's state move); failed moves it out of staged; a result of another machine is a conflict, nothing planned.
+    # 4b. doku-netbox reconciles the result into the device it was made for: passed fills the empty SSH host key and nothing
+    # else (#1296; activation is the operator's state move); failed moves it out of staged; a result of another machine is a conflict, nothing planned.
     passed = reconcile_installation(netbox, json.loads(json.dumps(result)), netbox_url=netbox.url)
-    assert not passed.operations and not passed.conflicts, ([o.display for o in passed.operations], [c.line() for c in passed.conflicts])
+    assert [o.display for o in passed.operations] == ["create  custom field ssh_host_key",
+                                                      "update  device syn-chain-01: ssh_host_key: filled"], [o.display for o in passed.operations]
+    assert not passed.conflicts, [c.line() for c in passed.conflicts]
     assert any("installation result passed" in line for line in passed.review), passed.review
     failed = copy.deepcopy(result)
     failed["status"] = "failed"

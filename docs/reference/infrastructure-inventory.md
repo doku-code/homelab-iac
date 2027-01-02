@@ -72,6 +72,12 @@ example pve-rack, the former pve-infra), and the lifecycle's repurpose renames t
 Until then the reconciliation plans nothing for the renamed entry and says why. `renamed_from` stays on the entry:
 an entry of the old name, or a device of each name in NetBox, is refused, so the old device is never created again.
 
+What a machine reports about itself goes into its device the same way: `make netbox-machine NETBOX_DEVICE=<name>
+NETBOX_OBSERVATION=<file>` plans its serial number, system UUID, firmware version and date, hardware fingerprint and parts,
+then `make netbox-apply` is given that plan and its digest. Only empty fields are filled; a different value already held,
+or another model than the recorded one, is a conflict and nothing is saved. Without a device, the command declares these
+device fields and moves each system UUID out of the configuration context into its field.
+
 <!-- netbox:generated:start -->
 ## Devices
 
