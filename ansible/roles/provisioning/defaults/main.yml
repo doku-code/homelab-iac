@@ -4,6 +4,9 @@
 # names this host to the designated machines only. Nothing served here is secret.
 provisioning_address: "{{ ansible_host }}"
 provisioning_lan: 192.168.0.0/24
+# Each download is sent evenly at no more than this: the built-in Intel I219 port of the Lenovo Tiny machines loses part of
+# what arrives in bursts (docs/issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte.md): 2 MB/s without, 43 with.
+provisioning_send_rate: 500mbit
 
 # The project's own release (https://github.com/ipxe/ipxe/releases/tag/v2.0.0, 2026-03-06; the digest GitHub lists,
 # checked against the download on 2027-01-01). snponly.efi drives the card through the firmware that started it.

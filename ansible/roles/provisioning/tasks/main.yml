@@ -21,6 +21,34 @@
     enabled: true
     state: started
 
+- name: Write the unit that sends evenly
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/provisioning-pacing.service
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Managed by Ansible (role provisioning).
+      [Unit]
+      Description=Downloads are sent evenly, for network ports that lose bursts
+      After=network-online.target
+      Wants=network-online.target
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/sbin/tc qdisc replace dev {{ ansible_facts.default_ipv4.interface }} root fq maxrate {{ provisioning_send_rate }}
+      ExecStop=/usr/sbin/tc qdisc del dev {{ ansible_facts.default_ipv4.interface }} root
+      [Install]
+      WantedBy=multi-user.target
+  register: provisioning_pacing
+
+- name: Send evenly
+  ansible.builtin.systemd_service:
+    name: provisioning-pacing.service
+    daemon_reload: true
+    enabled: true
+    state: "{{ 'restarted' if provisioning_pacing is changed else 'started' }}"
+
 - name: Create the directories
   ansible.builtin.file:
     path: "{{ item }}"

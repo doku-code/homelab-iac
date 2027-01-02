@@ -65,7 +65,7 @@ done
 [ "$(grep -cE ' (vmlinuz|initrd\.img|pve\.iso)$' SHA256SUMS)" = 3 ] && sha256sum -c --quiet --ignore-missing SHA256SUMS || fail "a file is damaged"
 # The installer looks for proxmox.iso at the root of its first file system: a second archive after the first.
 mv pve.iso proxmox.iso && truncate -s %4 initrd.img && echo proxmox.iso | cpio -o -H newc --quiet >> initrd.img && rm proxmox.iso || fail "the installer could not be assembled"
-kexec -s -l vmlinuz --initrd=initrd.img --command-line="{{ provisioning_installer_parameters }} splash=silent proxmox-start-auto-installer" || fail "the installer could not be loaded"
+kexec -s -l vmlinuz --initrd=initrd.img --command-line="{{ provisioning_installer_parameters }} i915.modeset=0 splash=silent proxmox-start-auto-installer" || fail "the installer could not be loaded"
 say "Starting the official installer."
 sleep 2
 kexec -e
