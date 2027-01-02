@@ -655,6 +655,168 @@ def test_workstation():
         "ansible.builtin.script", "ansible.builtin.reboot", "ansible.builtin.script"] and "when" in playbook["tasks"][3]
 
 
+def test_finish():
+    """make provisioning-finish against a simulated provisioning VM and new host: the steps in order, each refusal
+    before any write to the host or to the known_hosts file, the notice's keys only, no step twice on a second run,
+    at most one restart; the password only as its crypt, on standard input."""
+    spec = importlib.util.spec_from_file_location("provisioning_network", ROOT / "scripts/provisioning-network.py")
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISYNTHETIC"
+    password = "synthetic-root-password-0123"
+    document = {"target": {"name": "syn-pve-01", "identity": {"system_serial": "SYN-SYS-0001",
+                                                                "system_uuid": "00000000-0000-4000-8000-0000000000AB"}},
+                "host": {"hostname": "syn-pve-01", "domain": "example.test"}, "network": {"address": "192.0.2.61/24"},
+                "secrets": {"root_password": {"store": "phase", "path": "/hosts/syn-pve-01", "key": "SYN_ROOT_PASSWORD"}},
+                "disks": [{"role": "target", "udev": {"ID_SERIAL": "SYN_NVMe_512_SYN-DISK-0001"}},
+                          {"role": "excluded", "udev": {"ID_SERIAL": "SYN_SATA_1000_SYN-DISK-0002"}}]}
+
+    def posted(**change):
+        sent = json.loads(notice())
+        sent["dmi"]["system"]["uuid"] = "00000000-0000-4000-8000-0000000000ab"
+        sent["disks"] = [{"size": 512, "is-bootdisk": True, "udev-properties": {"ID_SERIAL": "SYN_NVMe_512_SYN-DISK-0001"}},
+                         {"size": 1000, "is-bootdisk": False, "udev-properties": {"ID_SERIAL": "SYN_SATA_1000_SYN-DISK-0002"}}]
+        sent["ssh-public-host-keys"] = {"ed25519": f"{key} root@syn"}
+        for path, value in change.items():
+            *parents, last = path.split(".")
+            node = sent
+            for part in parents:
+                node = node[part]
+            node[last] = value
+        return sent
+
+    class World:
+        """The provisioning VM's answer and the new host, as ssh would reach them."""
+
+        def __init__(self, status=None, **host):
+            self.status = status or {"state": "closed", "notice": posted()}
+            self.host = {"up": True, "boot_id": "boot-1", "first": False, "kept": True, "serial": "SYN-SYS-0001",
+                         "uuid": "00000000-0000-4000-8000-0000000000ab", "root": ["nvme0n1"], "efi": "nvme0n1",
+                         "cluster": "none", **host}
+            self.writes, self.calls = [], []
+
+        def facts(self):
+            h = self.host
+            return "".join([f"serial={h['serial']}\n", f"uuid={h['uuid']}\n", f"boot_id={h['boot_id']}\n",
+                            f"efi_disk={h['efi']}\n", *[f"root_disk={d}\n" for d in h["root"]],
+                            "disk nvme0n1 ID_SERIAL=SYN_NVMe_512_SYN-DISK-0001\n",
+                            "disk sda ID_SERIAL=SYN_SATA_1000_SYN-DISK-0002\n", f"cluster={h['cluster']}\n"])
+
+        def __call__(self, argv, input=None, **kwargs):
+            self.calls.append(argv)
+            done = lambda code_, out="": subprocess.CompletedProcess(argv, code_, out, "")  # noqa: E731
+            if argv[0] == "ssh-keygen":
+                known = Path(argv[argv.index("-f") + 1]).read_text().splitlines()
+                found = [line for line in known if line.split()[0] == argv[argv.index("-F") + 1]]
+                return done(0 if found else 1, "".join(f"{line}\n" for line in found))
+            assert argv[:len(script.SSH)] == script.SSH, argv
+            target, command = argv[argv.index("--") - 1], argv[argv.index("--") + 1:]
+            if target == "debian@192.0.2.57":
+                assert command == [*script.ADMIN, "status", "1" * 32], command
+                return done(0, json.dumps(self.status))
+            assert target == "root@192.0.2.61" and "GlobalKnownHostsFile=/dev/null" in argv, argv
+            pinned = Path(next(a for a in argv if a.startswith("UserKnownHostsFile=")).split("=", 1)[1])
+            assert pinned.read_text() == f"192.0.2.61 {key}\n", "the notice's host keys only"
+            if not self.host["up"]:
+                return done(255)
+            if command == ["true"]:
+                return done(0)
+            if command == ["sh", "-s", "--"]:
+                assert "installed-host-facts" in input or "lsblk -ndo PKNAME" in input
+                return done(0, self.facts())
+            if command == ["sh", "-s", "--", "set"]:
+                self.writes.append("boot order")
+                changed, self.host["first"] = not self.host["first"], True
+                return done(0, "changed\n" if changed else "already first\n")
+            if command == ["sh", "-s", "--", "check"]:
+                return done(0 if self.host["kept"] else 1)
+            if command == ["chpasswd", "-e"]:
+                assert input.startswith("root:$6$") and password not in input, "the crypt, never the password"
+                self.writes.append("password")
+                return done(0)
+            if command == ["systemctl", "reboot"]:
+                self.writes.append("restart")
+                self.host["boot_id"] += "-restarted"
+                return done(255)
+            raise AssertionError(command)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        script.WORK = base
+        (base / "syn-pve-01").mkdir()
+        (base / "syn-pve-01/deployment-input.json").write_text(json.dumps(document))
+        known = base / "known_hosts"
+
+        def attempt(world, known_text=None, environ=None, fresh=True):
+            if fresh:
+                (base / "syn-pve-01" / f"finish-{'1' * 32}.json").unlink(missing_ok=True)
+            if known_text is not None:
+                known.write_text(known_text)
+            observed, clock = [], [0.0]
+            sleep = lambda seconds: clock.__setitem__(0, clock[0] + seconds)  # noqa: E731
+            try:
+                line = script.finish("debian@192.0.2.57", "syn-pve-01", "1" * 32, known, minutes=5, run=world,
+                                     clock=lambda: clock[0], sleep=sleep, observe=lambda *a: observed.append(a),
+                                     environ={"SYN_ROOT_PASSWORD": password} if environ is None else environ)
+            except script.Stop as stop:
+                return f"failed: {stop}", observed
+            return line, observed
+
+        world = World()
+        line, observed = attempt(world, known_text="198.51.100.9 ssh-ed25519 AAAAother\n")
+        assert line.startswith("provisioning-finish: done: syn-pve-01 (syn-pve-01.example.test, 192.0.2.61)"), line
+        assert "make netbox-machine NETBOX_DEVICE=syn-pve-01" in line and len(observed) == 1
+        assert world.writes == ["password", "boot order", "restart"], world.writes
+        assert known.read_text() == f"198.51.100.9 ssh-ed25519 AAAAother\n192.0.2.61 {key}\n", "added once, others kept"
+        progress = base / "syn-pve-01" / f"finish-{'1' * 32}.json"
+        assert progress.stat().st_mode & 0o777 == 0o600
+        assert all(password not in " ".join(argv) for argv in world.calls), "the password in no argument"
+        # A second run, or one after an interruption: no step twice, no second restart.
+        again = World(first=True, boot_id="boot-1-restarted")
+        line, observed = attempt(again, fresh=False)
+        assert line.startswith("provisioning-finish: done") and again.writes == [] and observed == [], again.writes
+        assert known.read_text().count(key) == 1
+        for before, restarts in (("boot-1", ["restart"]), ("boot-0", [])):
+            progress.write_text(json.dumps({"password": True, "restart": before}))
+            interrupted = World(first=True, boot_id="boot-1")
+            line, _ = attempt(interrupted, fresh=False)
+            assert line.startswith("provisioning-finish: done") and interrupted.writes == restarts, (before, interrupted.writes)
+        # Every refusal stops before anything is written to the host or to the known_hosts file.
+        known.write_text("")
+        for reason, world, extra in (
+                ("is revoked", World({"state": "revoked"}), {}),
+                ("is expired: the machine never asked for its answer", World({"state": "expired"}), {}),
+                ("was refused", World({"state": "closed", "notice": posted(),
+                                       "refused": [{"at": "2027-01-02T10:00:00Z", "reason": "0 open authorizations"}]}), {}),
+                ("no finish notice came within 5 minutes", World({"state": "used"}), {}),
+                ("names another host", World({"state": "closed", "notice": posted(fqdn="other.example.test")}), {}),
+                ("system serial is not the plan's", World({"state": "closed", "notice": posted(**{"dmi.system.serial": "SYN-SYS-0002"})}), {}),
+                ("system UUID is not the plan's", World({"state": "closed", "notice": posted(**{"dmi.system.uuid": "00000000-0000-4000-8000-0000000000ac"})}), {}),
+                ("installed disk is not the plan's", World({"state": "closed", "notice": posted(disks=[
+                    {"is-bootdisk": True, "udev-properties": {"ID_SERIAL": "SYN_SATA_1000_SYN-DISK-0002"}}])}), {}),
+                ("did not answer SSH", World(up=False), {}),
+                ("host's system serial", World(serial="SYN-SYS-0002"), {}),
+                ("host's system UUID", World(uuid="00000000-0000-4000-8000-0000000000ac"), {}),
+                ("does not run from the plan's disk", World(root=["sda"], efi="sda"), {}),
+                ("does not run from the plan's disk", World(efi="sda"), {}),
+                ("in a cluster", World(cluster="member"), {}),
+                ("not in the environment", World(), {"environ": {}}),
+                ("holds another host key", World(), {"known_text": "192.0.2.61 ssh-ed25519 AAAAold\n"})):
+            line, observed = attempt(world, **extra)
+            assert line.startswith("failed: ") and reason in line, (reason, line)
+            assert world.writes == [] and observed == [], (reason, world.writes)
+            assert key not in known.read_text(), reason
+            known.write_text("")
+        # The firmware that drops the order is reported after the restart, the keys not yet added.
+        dropped = World(kept=False)
+        line, _ = attempt(dropped)
+        assert "installed-disk-first.sh check failed" in line and key not in known.read_text(), line
+    facts = (ROOT / "ansible/playbooks/files/installed-host-facts.sh").read_text()
+    subprocess.run(["sh", "-n"], input=facts, text=True, check=True)
+    assert "lsblk -ndo PKNAME" in code(facts) and "lsblk -no PKNAME" not in code(facts), "the disk of a partition with children"
+    assert not re.search(r"\b(wipefs|efibootmgr|chpasswd|reboot|mkfs)\b", code(facts)), "it reads only"
+
+
 def test_disk_first():
     """The installed disk goes first, the others keep their order; a firmware that drops it is reported, never hidden."""
     script = ROOT / "ansible/playbooks/files/installed-disk-first.sh"
@@ -694,11 +856,17 @@ def test_make_targets():
         env = {k: v for k, v in os.environ.items() if not k.startswith("PROVISIONING_")}
         done = reaper.run(["make", "--no-print-directory", "-C", str(ROOT), target], capture_output=True, text=True, env=env, timeout=120)
         assert done.returncode != 0 and variable in done.stderr, (target, done.stderr[-300:])
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PROVISIONING_", "PROXMOX_"))}
+    for given, missing in (({}, "PROXMOX_DEVICE"), ({"PROXMOX_DEVICE": "syn-pve-01"}, "PROVISIONING_AUTHORIZATION"),
+                           ({"PROXMOX_DEVICE": "syn-pve-01", "PROVISIONING_AUTHORIZATION": "1" * 32}, "PROVISIONING_KNOWN_HOSTS")):
+        done = reaper.run(["make", "--no-print-directory", "-C", str(ROOT), "provisioning-finish"], capture_output=True,
+                          text=True, env={**env, **given}, timeout=120)
+        assert done.returncode != 0 and missing in done.stderr, (given, done.stderr[-300:])
 
 
 if __name__ == "__main__":
     for test in (test_menu, test_install, test_sandbox, test_server, test_discovery, test_publish, test_answer_service,
-                 test_clear_and_status, test_clear, test_workstation, test_disk_first, test_make_targets):
+                 test_clear_and_status, test_clear, test_workstation, test_finish, test_disk_first, test_make_targets):
         test()
         print(f"ok {test.__name__}")
     print("provisioning: all checks passed")

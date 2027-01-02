@@ -1284,7 +1284,8 @@ PROVISIONING_HTTP_RELEASE_DIR ?= .local/proxmox-install/pxe/http/release
 PROVISIONING_SERVER = debian@$$($(TOFU) -chdir=$(PROVISIONING_DIR) output -json addresses | jq -r '.[]')
 
 .PHONY: provisioning-check provisioning-plan provisioning-apply provisioning-hostkeys provisioning-configure provisioning-live-release provisioning-publish provisioning-status provisioning-observations \
-	provisioning-http-release provisioning-authorize provisioning-authorizations provisioning-revoke proxmox-install-root-password
+	provisioning-http-release provisioning-authorize provisioning-authorizations provisioning-revoke provisioning-finish \
+	proxmox-install-root-password
 
 provisioning-check:
 	@set -euo pipefail; $(call TOFU_CHECK_CACHE,provisioning); d="$(DEPLOY_RUNNER_CHECK_DATA)/provisioning"; mkdir -p "$$d"; \
@@ -1376,7 +1377,19 @@ provisioning-revoke:
 	@test -n "$(PROVISIONING_AUTHORIZATION)" || { echo "Set PROVISIONING_AUTHORIZATION=<the authorization id>" >&2; exit 1; }
 	$(VENV)/bin/python scripts/provisioning-network.py revoke --server "$(PROVISIONING_SERVER)" --authorization "$(PROVISIONING_AUTHORIZATION)"
 
-# After a network installation, only once the operator saw it finish on that machine's own screen: SSH to the new host,
+# Right after provisioning-authorize, with the same device and authorization (#1237): waits for the installer's notice
+# (PROVISIONING_FINISH_MINUTES, default 60), compares it with the approved input, reaches the new host with the notice's
+# host keys only, checks it, sets its root password from its crypt made here (chpasswd -e), puts its disk first in the
+# boot order (one restart), adds the verified keys to PROVISIONING_KNOWN_HOSTS, observes it and names the netbox-machine
+# command; one result line. Run again after an interruption: no step twice. It needs nobody at the machine:
+#   scripts/secrets.py run <the input's secret path> -- make provisioning-finish PROXMOX_DEVICE=<device> PROVISIONING_AUTHORIZATION=<id> PROVISIONING_KNOWN_HOSTS=<file>
+provisioning-finish:
+	@test -n "$(PROXMOX_DEVICE)" || { echo "Set PROXMOX_DEVICE=<the NetBox device name>" >&2; exit 1; }
+	@test -n "$(PROVISIONING_AUTHORIZATION)" || { echo "Set PROVISIONING_AUTHORIZATION=<the authorization id provisioning-authorize printed>" >&2; exit 1; }
+	@test -n "$(PROVISIONING_KNOWN_HOSTS)" || { echo "Set PROVISIONING_KNOWN_HOSTS=<the known_hosts file the new host's verified keys are added to>" >&2; exit 1; }
+	$(VENV)/bin/python scripts/provisioning-network.py finish --server "$(PROVISIONING_SERVER)" --device "$(PROXMOX_DEVICE)" --authorization "$(PROVISIONING_AUTHORIZATION)" --known-hosts "$(PROVISIONING_KNOWN_HOSTS)" --minutes "$(or $(PROVISIONING_FINISH_MINUTES),60)"
+
+# The manual way, after a network installation, only once the operator saw it finish on that machine's own screen: SSH to the new host,
 # pinned to the host keys of the installer's notice, sets its root password from the input's Phase reference (the answer
 # carried a throw-away one). If the real machine was refused its answer, revoke instead: a notice can come from whoever
 # took the answer on the LAN.

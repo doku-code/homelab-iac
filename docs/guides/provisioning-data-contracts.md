@@ -6,7 +6,7 @@ type: guide
 status: current
 importance: 3
 created: 2026-12-31
-updated: 2027-01-01
+updated: 2027-01-02
 tags: [guide, proxmox, installation, netbox, contracts]
 related: [GUIDE-proxmox-ve-automated-installation]
 ---
@@ -122,6 +122,13 @@ disk is refused by the producer and by the console. The root password's crypt is
 (`answer.onsite_salt`: the asset tag, the NetBox device and the host name), since the serial and UUID are read only on
 site. It names the host's addresses and keys, no hardware identity; it stays private like the envelope. Known machines
 keep their envelope and its exact-match rule.
+
+**Disks to clear** (#1237, comment 5667): `doku.deployment-input/1` gained the optional `disks[].clear` (true on an
+excluded disk the network installation clears) and `doku.deployment-plan/1` the optional `bound.cleared_disks` (pin and
+size of each, written only when there is one, so every plan without one keeps its digest). Both keep major 1 under rule 3
+below: their only consumers are this package's own stages, which move in the same change. The stick's stages refuse a
+plan that lists any (`cli.authorized`); the network authorization carries the list as `clear`
+(`doku.network-authorization/1`, the answer service's own record, not a contract here).
 
 What a consumer of `doku.installation-result/1` checks beyond the schema, which cannot state it (`read` does; the
 schema's `description` lists the same duties, so a copy of the schema carries them): every required check is listed

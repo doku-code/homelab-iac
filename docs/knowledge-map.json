@@ -8408,7 +8408,7 @@
     {
       "id": "GUIDE-network-provisioning",
       "title": "Install a physical host over the network (Proxmox VE)",
-      "summary": "The network boot service (TFTP and HTTP, no DHCP): deployment, publishing a Proxmox VE release, the DHCP entry of one machine, the authorized network installation (one answer released once), what happens when a part is down, and the safe first boot of a machine with an old disk.",
+      "summary": "The network boot service (TFTP and HTTP, no DHCP): deployment, publishing a Proxmox VE release, the DHCP entry of one machine, the authorized network installation (one answer released once, the approved disks to clear, the finish without anyone at the machine), what happens when a part is down, and the safe first boot of a machine with an old disk.",
       "importance": 5,
       "lifecycle": "active",
       "topics": [
@@ -8429,6 +8429,8 @@
         "scripts/provisioning-status.py",
         "scripts/provisioning-publish.sh",
         "scripts/provisioning-network.py",
+        "ansible/roles/provisioning/files/clear.py",
+        "ansible/playbooks/files/installed-host-facts.sh",
         "tools/doku_proxmox_bootstrap/src/doku_proxmox_bootstrap/network.py"
       ],
       "last_verified": null,
@@ -8475,6 +8477,8 @@
           "scripts/provisioning-status.py",
           "scripts/provisioning-publish.sh",
           "scripts/provisioning-network.py",
+          "ansible/roles/provisioning/files/clear.py",
+          "ansible/playbooks/files/installed-host-facts.sh",
           "tools/doku_proxmox_bootstrap/src/doku_proxmox_bootstrap/network.py"
         ]
       },

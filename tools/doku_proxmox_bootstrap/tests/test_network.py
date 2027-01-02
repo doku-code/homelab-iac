@@ -250,7 +250,8 @@ class NetworkAnswer(unittest.TestCase):
                           self.PLAN.replace('root-password-hashed = "$6$a$b"\n', ""),
                           self.PLAN + 'root-password-hashed = "$6$e$f"\n',
                           self.PLAN.replace('reboot-mode = "power-off"\n', ""),
-                          self.PLAN + '\n[first-boot]\nreboot-mode = "power-off"\n'):
+                          self.PLAN + '\n[first-boot]\nreboot-mode = "power-off"\n',
+                          self.PLAN.replace('reboot-mode = "power-off"\n', "") + '\n[first-boot]\nreboot-mode = "power-off"\n'):
             with self.subTest(plan_text), self.assertRaises((Refused, tomllib.TOMLDecodeError)):
                 network.network_answer(plan_text, "$6$c$d", "https://192.0.2.57/installed/" + "0" * 32, PIN)
 

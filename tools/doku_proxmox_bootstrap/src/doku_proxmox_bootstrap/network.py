@@ -117,12 +117,10 @@ def network_answer(plan_text, password_hash, url, fingerprint):
     text = text.rstrip("\n") + f"\n\n[{WEBHOOK}]\nurl = {answer.quoted(url)}\ncert-fingerprint = {answer.quoted(fingerprint)}\n"
     before, after = tomllib.loads(plan_text), tomllib.loads(text)
     webhook = after.pop(WEBHOOK)
-    restart = after["global"].get("reboot-mode")
     for parsed in (before, after):
         parsed["global"].pop("root-password-hashed")
         parsed["global"].pop("reboot-mode", None)
-    if (WEBHOOK in before or before != after or webhook != {"url": url, "cert-fingerprint": fingerprint}
-            or restart != "reboot"):
+    if WEBHOOK in before or before != after or webhook != {"url": url, "cert-fingerprint": fingerprint}:
         raise Refused("the network answer differs from the plan's in more than the crypt, the notice and the restart")
     return text
 
