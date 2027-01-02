@@ -6,7 +6,7 @@ type: decision
 status: accepted
 importance: 4
 created: 2026-12-31
-updated: 2027-01-01
+updated: 2027-01-02
 tags: [netbox, inventory, ipam, provisioning, ownership]
 component: netbox
 related: [ADR-016, ADR-018]
@@ -19,7 +19,7 @@ topics: [asset tag, owner, serial number, physical device, lifecycle]
 
 # Field-level ownership of physical infrastructure data
 
-Accepted by the operator on 2027-01-01 (#1233, #1099 comment 5545); proposed in #1155. It extends
+Accepted by the operator on 2027-01-01 (#1233, #1099 comment 5545), amended on 2027-01-02 (#1296); proposed in #1155. It extends
 [ADR-016](ADR-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f.md) (who owns which table) and
 [ADR-018](ADR-018-netbox-holds-the-physical-inventory-git-says-what-a-device-i.md) (three owners per device) down to
 the field, for the NetBox-first host lifecycle (#1099) and its provisioning contracts (#1152: the guide
@@ -71,21 +71,24 @@ written, and one answer to a difference. The owners:
   `repurpose`), with its evidence.
 - **Never:** not stored in NetBox.
 
-**No plugin and no new custom field.** The system UUID, the installation profile and the installation parameters live in
-the device's configuration context, as doku-netbox already writes them (`hosts.py`, `REPRESENTATION`). The one
-existing custom field, the guests' VMID, is unchanged.
+**Facts are fields; configuration context is for settings.** What a machine is has its own field, so that it can be a
+column, a filter and a link. Configuration context holds only what provisioning applies to a machine: the site's network
+settings, the installation profile and its parameters. No plugin is needed. (Amended by the operator on 2027-01-02: until
+then the system UUID lived in the configuration context and no new custom field was allowed.)
 
 | Field | Owner | Where in NetBox | Written by, when | On a difference | Public or private |
 |---|---|---|---|---|---|
 | Name | Git | device `name` | the declaration, when the device is created. Afterwards only `repurpose` changes it (below) | a discovered host name is a review line. A renamed declaration alone would plan a second device (the planner finds a device by name and site), so a rename is never done that way | public |
 | Role | Git | device `role` | the declaration; `repurpose` sets the new one | the declaration wins | public |
 | Site | Git | device `site` | the declaration | the declaration wins | public |
-| Rack, position, face | NetBox, a person | device fields | the declaration only while empty (`fill`, as today); then a person in NetBox | NetBox wins; no review line | public |
+| Location, rack, position, face | NetBox, a person | device fields | the declaration only while empty (`fill`, as today); then a person in NetBox | NetBox wins; no review line | public |
 | Device type | Git | device `device_type` | the declaration | an observed model that disagrees is a review line (`inventory.yaml` comments record what the firmware reports) | public |
 | Lifecycle status | lifecycle | device `status` | a state move of `LIFECYCLE_MOVES` (below); a lifecycle device is created `planned`. Declared, as today, for a device outside the lifecycle | a move not in the list is refused; the synchronization never writes it for a lifecycle device | public |
 | Serial (system, board) | observed | device `serial`; the parts' serials on their inventory items | discovery, fill-only (`host reconcile`) | a different observed serial is a conflict: reported, never written | private: NetBox only |
 | Asset tag | NetBox, a person | device `asset_tag` | a person in NetBox | not written by any automation (the synchronization leaves it to the lifecycle, which does not set it) | private: NetBox only |
-| System UUID | observed | `local_context_data.system_uuid` of the device | discovery, fill-only (`reconcile` fills it while empty) | a conflict, as the serial | private: NetBox only |
+| System UUID | observed | custom field `system_uuid` | discovery, fill-only (`reconcile` fills it while empty) | a conflict, as the serial | private: NetBox only |
+| Hardware fingerprint | observed | custom field `hardware_fingerprint`: a short digest of the identity evidence | discovery, fill-only | a conflict. It is a hint to compare, never proof of identity and never an authorization | private: NetBox only |
+| SSH host key | observed | custom field `ssh_host_key`: the fingerprint of the installed host's key | the installation result | a new installation writes the new one; any other difference is a conflict | private: NetBox only |
 | Interfaces (names, types) | Git | the device type's ports and the device's own interfaces | the declaration | an observed port the declaration lacks, or the reverse, is a review line (as today) | public |
 | Hardware addresses | observed | an interface's `primary_mac_address` | discovery, fill-only | a different address on a declared port is a conflict, as the serial. An address already recorded on another device is not recorded twice (`holders_guard`). A new port is a review line | private: NetBox only |
 | Cabling | Git | cables | the declaration (`cables`); LLDP only as a review line (as today) | the declaration wins; what LLDP hears is reported | public |
@@ -99,7 +102,8 @@ existing custom field, the guests' VMID, is unchanged.
 | Installation parameters | NetBox, host intent | `install` of the configuration context (`secret_refs` as references) | the host intent | the plan copies them and is refused when they no longer match | public; references, never values |
 | Installed state | lifecycle | no field of its own: the device `status` plus the plan's review lines | the reconciliation of `doku.installation-result/1`, read by its consumer | a result whose bound identity differs from the device's is refused | public |
 | Components (processor, memory, disks) | observed | inventory items (lifecycle-owned whole for a lifecycle device) | discovery, fill-only per component | a different component is a conflict; a removed one is reported, never deleted | public; their serials private: NetBox only |
-| Firmware and management capability | observed | inventory items | discovery, fill-only (`hardware.py` of the library; not written today) | a newer version is a report, not a conflict | public |
+| Firmware | observed | custom fields `firmware_version`, `firmware_date` | discovery, fill-only | a newer version is a report, not a conflict | public |
+| Management capability | observed | inventory items | discovery, fill-only (`hardware.py` of the library; not written today) | a report | public |
 | Credentials | Phase | none | the secrets stage | never in NetBox | private: Phase only |
 | Credential references | NetBox, host intent | `install.secret_refs`: `{store, path, key}` | the host intent; the deployment input carries them (`secrets.root_password`) | a value instead of a reference is refused | a reference, never a value |
 | Power state and health | telemetry | none | monitoring (VictoriaMetrics, alerts); the topology model reads it | never written to NetBox as a field | public as metrics |

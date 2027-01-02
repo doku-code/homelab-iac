@@ -112,6 +112,8 @@ SYNC_MODELS = ["dcim.site", "dcim.manufacturer", "dcim.devicetype", "dcim.interf
                "dcim.inventoryitemrole", "virtualization.clustertype", "virtualization.cluster", "virtualization.virtualmachine",
                "virtualization.vminterface", "virtualization.virtualdisk", "ipam.prefix", "ipam.iprange", "ipam.ipaddress",
                "ipam.role", "ipam.service", "extras.tag", "extras.customfield", "extras.configcontext",
+               # the operator, 2027-01-02 (ADR-034): placement and components; created and changed, never deleted
+               "dcim.location", "dcim.racktype", "dcim.moduletype", "dcim.modulebay", "dcim.module",
                "wireless.wirelesslangroup", "wireless.wirelesslan", "vpn.tunnelgroup", "vpn.tunnel", "vpn.tunneltermination"]
 READ_APPS = ("dcim", "ipam", "virtualization", "tenancy", "extras", "wireless", "vpn")
 # What must not be in a public repository (the names of the Wi-Fi networks): an optional file on the workstation
