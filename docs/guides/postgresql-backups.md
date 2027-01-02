@@ -335,7 +335,7 @@ configuration does, and the repository's stanza only after `stanza-upgrade`; unt
    database …": the expected message, not a fault (pgBackRest 2.60.1 says "backup and archive info files exist but do
    not match the database").
 3. The stanza upgrade, on the primary only:
-   `.venv/bin/ansible pg-0N -i .local/postgresql-inventory.json -b --become-user postgres -m ansible.builtin.command -a "pgbackrest --stanza=doku-pg stanza-upgrade"`.
+   `.venv/bin/ansible pg-0N -i .local/inventory/postgresql-inventory.json -b --become-user postgres -m ansible.builtin.command -a "pgbackrest --stanza=doku-pg stanza-upgrade"`.
 4. `make postgresql-backup-configure` again: the stanza step passes and `check` proves archiving.
 5. A full backup at once: `make postgresql-backup-now POSTGRESQL_BACKUP_NOW_APPROVED=yes POSTGRESQL_BACKUP_TYPE=full`.
    The backups of the old version stay restorable with the old major version only.
@@ -486,7 +486,7 @@ scripts/secrets.py recovery-export
 # (any member that is up; which one does not matter, the order does), then the others.
 first=pg-01   # or pg-02, pg-03: one that make postgresql-status lists
 # 5. First the package, simulated on that member (read only; apt-get -s takes no lock):
-.venv/bin/ansible "$first" -i .local/postgresql-inventory.json -b -m ansible.builtin.command -a "apt-get -s install --no-install-recommends pgbackrest=2.60.1-1.pgdg13+1"
+.venv/bin/ansible "$first" -i .local/inventory/postgresql-inventory.json -b -m ansible.builtin.command -a "apt-get -s install --no-install-recommends pgbackrest=2.60.1-1.pgdg13+1"
 #    "Inst pgbackrest (2.60.1-1.pgdg13+1 …)" and perhaps new libraries; STOP if any line is "Inst <name> [" (an
 #    upgrade: the bracket holds the installed version) or "Remv <name>" for postgresql-*, libpq*, patroni, etcd-server,
 #    etcd-client, vip-manager2, python3-psycopg2 or python3-etcd. The role refuses that case by itself too ("Refuse an
@@ -504,7 +504,7 @@ make postgresql-backup-info
 #    makes Alloy refuse its whole configuration (alloy fmt checks syntax only): one member at a time.
 scripts/secrets.py run /switch /garage /access-point -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit postgresql --check"
 scripts/secrets.py run /switch /garage /access-point -- make observability-agents OBSERVABILITY_AGENTS_APPROVED=yes OBS_ANSIBLE_ARGS="--limit $first"
-.venv/bin/ansible "$first" -i .local/postgresql-inventory.json -b -m ansible.builtin.command -a "systemctl is-active alloy"
+.venv/bin/ansible "$first" -i .local/inventory/postgresql-inventory.json -b -m ansible.builtin.command -a "systemctl is-active alloy"
 #    STOP POINT: "active"; then, within two scrape intervals, in Grafana (Explore, VictoriaMetrics):
 #    pgbackrest_metrics_timestamp_seconds{instance="<that member>"} exists. Only then the other two (the ! in single
 #    quotes: an interactive shell would expand it):
@@ -552,9 +552,9 @@ make postgresql-restart-pending POSTGRESQL_RESTART_APPROVED=yes
 make postgresql-status                       # STOP POINT: after; another leader, the timeline one higher, no pending
 #                                              restart, every replica streaming within 1 MiB of lag, 0 after a minute
 #    STOP POINT right after the switchover, on the new primary: the first real push.
-.venv/bin/ansible <new primary> -i .local/postgresql-inventory.json -b --become-user postgres -m ansible.builtin.command \
+.venv/bin/ansible <new primary> -i .local/inventory/postgresql-inventory.json -b --become-user postgres -m ansible.builtin.command \
   -a "psql -X -At -c 'SELECT last_archived_wal, last_failed_wal, failed_count FROM pg_stat_archiver'"
-.venv/bin/ansible <new primary> -i .local/postgresql-inventory.json -b -m ansible.builtin.command \
+.venv/bin/ansible <new primary> -i .local/inventory/postgresql-inventory.json -b -m ansible.builtin.command \
   -a "tail -n 20 /var/log/pgbackrest/doku-pg-archive-push-async.log"
 #    a segment archived, failed_count 0, "pushed WAL file" lines; if pushes fail and keep failing, go to "retiring"
 #    (Rollback) before the queue fills.
@@ -570,7 +570,7 @@ make postgresql-backup-now POSTGRESQL_BACKUP_NOW_APPROVED=yes
 make postgresql-backup-info
 #    "status: ok", one full backup, its database and repository sizes, a WAL range: record them in TASK-070
 #    STOP POINT: the fields the metrics and the drill parse, in the JSON form, on the primary:
-.venv/bin/ansible <primary> -i .local/postgresql-inventory.json -b --become-user postgres -m ansible.builtin.command \
+.venv/bin/ansible <primary> -i .local/inventory/postgresql-inventory.json -b --become-user postgres -m ansible.builtin.command \
   -a "pgbackrest --stanza=doku-pg --output=json info"
 #    status.code 0; archive[].database.id and min/max (segment names); backup[].label, type, timestamp.start/stop
 #    (epoch seconds), info.size, info.repository.delta, annotation.marker, error absent or false. A field that differs
@@ -596,7 +596,7 @@ scripts/secrets.py run /postgresql -- make postgresql-restore-drill POSTGRESQL_R
 make disposable-vm-down DISPOSABLE_VM_APPROVED=yes DISPOSABLE_NAME=lab-disp-0N
 
 # 14. Alerts reach Discord: a failed run on purpose (an unknown type fails on the primary, after nothing was written).
-.venv/bin/ansible postgresql -i .local/postgresql-inventory.json -b -m ansible.builtin.command -a "systemctl start pgbackrest-backup@induced.service"
+.venv/bin/ansible postgresql -i .local/inventory/postgresql-inventory.json -b -m ansible.builtin.command -a "systemctl start pgbackrest-backup@induced.service"
 #    the primary: non-zero exit and "pgbackrest-run: backup FAILED: unknown backup type 'induced'";
 #    PostgreSQLBackupFailed (instance pg-0N) in Discord within ~15 minutes, resolved after
 ```

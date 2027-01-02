@@ -102,6 +102,7 @@ def test_sandbox():
     for line in ("ssh-ed25519 AAAAsynthetic lead", "PasswordAuthentication no", "KbdInteractiveAuthentication no", "PermitRootLogin prohibit-password",
                  "AllowUsers root"):
         assert -1 < guarded.find(line) < guarded.index("install openssh-server"), line
+    assert -1 < guarded.find("sed -i '/file:/d' /etc/apt/sources.list") < guarded.index("systemctl start --no-block doku-sandbox-ssh")
     assert "ssh" not in hook.replace(guarded, "").lower().replace("# the test machine only: root over ssh", "")
 
 

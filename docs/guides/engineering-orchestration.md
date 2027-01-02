@@ -86,7 +86,7 @@ people and agents, kept by these rules, not by an automatic cleaner.
 |---|---|---|
 | `~/repos/homelab-iac` | the integration checkout (above) | the lead |
 | `~/repos/<org>/<repo>` | the lead's clone of each shared repository (`doku-automation`, `doku-platform`) | the lead |
-| `~/repos/homelab-iac/.local/` | the checkout's untracked state: plans, inventories, reviews, briefs, integration worktrees (`.local/integrate/`), exports | the lead |
+| `~/repos/homelab-iac/.local/` | the checkout's untracked state, in a [fixed layout](local-folder.md) | the lead |
 | `/srv/agent-work/<slug>` | one clone per worker assignment | the worker (`claude-worker`) |
 | `/srv/merge-gate` | the gate's candidates and runs | the gate (`claude-gate`) |
 | the session's scratchpad (under `/tmp/claude-<uid>/`) | temporary files of one session: screenshots, browser profiles, downloaded pages, throwaway worktrees | the session; cleared at reboot |

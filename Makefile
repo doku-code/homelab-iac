@@ -181,7 +181,11 @@ install-hooks:
 # never run as shell text: a branch name may hold $, ;, | or a backquote. A name that came from a worker: call the
 # script directly, quoted.
 LEAD_CLEANUP_QUOTED = '$(subst ','\'',$(LEAD_CLEANUP_ARGS))'
-.PHONY: lead-cleanup lead-cleanup-apply
+.PHONY: lead-cleanup lead-cleanup-apply local-layout
+# Read-only: what is out of place in .local/ (docs/guides/local-folder.md).
+local-layout:
+	@$(VENV)/bin/python scripts/local-layout.py
+
 LEAD_CLEANUP_VERBOSE_FLAG = $(if $(filter yes,$(LEAD_CLEANUP_VERBOSE)), --verbose)
 lead-cleanup:
 	@set -f; args=$(LEAD_CLEANUP_QUOTED); scripts/lead-cleanup.sh $$args$(LEAD_CLEANUP_VERBOSE_FLAG)
@@ -727,7 +731,7 @@ deploy-runner-configure:
 	@for v in FORGEJO_RUNNER_UUID FORGEJO_RUNNER_TOKEN DEPLOY_PROXMOX_VE_API_TOKEN; do test -n "$${!v:-}" || { echo "Set $$v in the environment (store path /deploy-runner)" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
-	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/deploy-runner-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/inventory/deploy-runner-inventory.json"; mkdir -p "$(CURDIR)/.local/inventory"; \
 	$(TOFU) -chdir=$(DEPLOY_RUNNER_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-deploy-runner.yml --diff
 
@@ -797,7 +801,7 @@ ci-runner-configure:
 	@for v in $(CI_RUNNER_SECRETS) $(if $(filter enabled,$(CI_RUNNER_PUBLISH)),$(CI_RUNNER_PUBLISH_SECRETS)); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /forgejo-runner/connections, /forgejo-runner/registry$(if $(filter enabled,$(CI_RUNNER_PUBLISH)), and /forgejo-runner/publish))" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
-	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/ci-runner-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/inventory/ci-runner-inventory.json"; mkdir -p "$(CURDIR)/.local/inventory"; \
 	$(TOFU) -chdir=$(CI_RUNNER_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-ci-runner.yml --diff \
 	  $(if $(filter yes,$(CI_RUNNER_INTERIM)),-e @ansible/vars/ci-runner-01-interim.yml) \
@@ -936,7 +940,7 @@ ci-runner-pool-configure:
 	@for v in $(CI_RUNNER_POOL_SECRETS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /forgejo-runner/registry and /forgejo-runner/ci-runner-02)" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
-	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/ci-runner-pool-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/inventory/ci-runner-pool-inventory.json"; mkdir -p "$(CURDIR)/.local/inventory"; \
 	$(TOFU) -chdir=$(CI_RUNNER_POOL_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-ci-runner.yml --diff $(CI_RUNNER_POOL_ANSIBLE_ARGS)
 
@@ -1014,7 +1018,7 @@ validation-guest-configure:
 	@test -f "$(VALIDATION_GUEST_DRIVER_KEY)" || (echo "Set VALIDATION_GUEST_DRIVER_KEY to the driving account's public key file (ssh-ed25519 .pub)" >&2; exit 1)
 	@case "$(VALIDATION_GUEST_DRIVER_KEY)" in *.pub) ;; *) echo "VALIDATION_GUEST_DRIVER_KEY must name the .pub file, never the private key" >&2; exit 1;; esac
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
-	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/validation-guest-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/inventory/validation-guest-inventory.json"; mkdir -p "$(CURDIR)/.local/inventory"; \
 	$(TOFU) -chdir=$(VALIDATION_GUEST_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-validation-guest.yml --diff \
 	  -e validation_guest_driver_key_file="$(abspath $(VALIDATION_GUEST_DRIVER_KEY))" $(VALIDATION_GUEST_ANSIBLE_ARGS)
@@ -1093,7 +1097,7 @@ agent-compute-configure:
 	@test "$(AGENT_COMPUTE_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of agent-compute-01 with AGENT_COMPUTE_CONFIGURE_APPROVED=yes" >&2; exit 1)
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
-	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/agent-compute-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/inventory/agent-compute-inventory.json"; mkdir -p "$(CURDIR)/.local/inventory"; \
 	$(TOFU) -chdir=$(AGENT_COMPUTE_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-agent-compute.yml --diff $(AGENT_COMPUTE_ANSIBLE_ARGS)
 
@@ -1124,7 +1128,7 @@ penpot-sessions-check:
 penpot-sessions-configure:
 	@test "$(PENPOT_SESSIONS_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the Penpot design sessions on agent-compute-01 with PENPOT_SESSIONS_CONFIGURE_APPROVED=yes" >&2; exit 1)
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
-	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/agent-compute-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/inventory/agent-compute-inventory.json"; mkdir -p "$(CURDIR)/.local/inventory"; \
 	$(TOFU) -chdir=$(AGENT_COMPUTE_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-penpot-sessions.yml --diff $(PENPOT_SESSIONS_ANSIBLE_ARGS)
 
@@ -1321,7 +1325,7 @@ provisioning-configure:
 	@test -n "$${BOOT_IMAGES_READ_SECRET_ACCESS_KEY:-}" || { echo "Run through scripts/secrets.py run /provisioning -- make provisioning-configure ... (the bucket's read-only key)" >&2; exit 1; }
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
-	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/provisioning-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/inventory/provisioning-inventory.json"; mkdir -p "$(CURDIR)/.local/inventory"; \
 	$(TOFU) -chdir=$(PROVISIONING_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-provisioning.yml --diff $(PROVISIONING_ANSIBLE_ARGS)
 
@@ -1512,7 +1516,7 @@ k3s-cluster-configure:
 	@test -n "$${K3S_TOKEN:-}" || { echo "Set K3S_TOKEN in the environment (store path /k3s)" >&2; exit 1; }
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
-	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/k3s-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/inventory/k3s-inventory.json"; mkdir -p "$(CURDIR)/.local/inventory"; \
 	$(TOFU) -chdir=$(K3S_CLUSTER_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-k3s.yml --diff $(if $(filter yes,$(K3S_CLUSTER_FILES_ONLY)),-e k3s_files_only=true) $(if $(filter yes,$(K3S_ETCD_S3_SWITCH_APPROVED)),-e k3s_etcd_s3_switch_approved=true)
 
@@ -1526,7 +1530,7 @@ k3s-etcd-snapshot-s3-check:
 	@[[ "$(K3S_ETCD_S3_SERVER)" =~ ^k3s-server-[0-9]{2}$$ ]] || { echo "Set K3S_ETCD_S3_SERVER to one k3s server, e.g. k3s-server-01" >&2; exit 1; }
 	@test -n "$${K3S_ETCD_SNAPSHOTS_ACCESS_KEY_ID:-}" && test -n "$${K3S_ETCD_SNAPSHOTS_SECRET_ACCESS_KEY:-}" || { echo "Set K3S_ETCD_SNAPSHOTS_ACCESS_KEY_ID and K3S_ETCD_SNAPSHOTS_SECRET_ACCESS_KEY in the environment (store path /k3s, written by make garage-buckets-apply once the bucket and key are declared at the rollout)" >&2; exit 1; }
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
-	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/k3s-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/inventory/k3s-inventory.json"; mkdir -p "$(CURDIR)/.local/inventory"; \
 	$(TOFU) -chdir=$(K3S_CLUSTER_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" --limit "$(K3S_ETCD_S3_SERVER)" ansible/playbooks/k3s-etcd-snapshot-s3-check.yml
 
@@ -1637,7 +1641,7 @@ phase-configure:
 	@for v in $(PHASE_SECRET_INPUTS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /phase and /postgresql, or the recovery bundle)" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
-	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/phase-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/inventory/phase-inventory.json"; mkdir -p "$(CURDIR)/.local/inventory"; \
 	$(TOFU) -chdir=$(PHASE_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-phase.yml --diff $(PHASE_ANSIBLE_ARGS)
 
@@ -1732,7 +1736,7 @@ storage-configure:
 	@test "$(STORAGE_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of storage-01 with STORAGE_CONFIGURE_APPROVED=yes" >&2; exit 1)
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
-	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/storage-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/inventory/storage-inventory.json"; mkdir -p "$(CURDIR)/.local/inventory"; \
 	$(TOFU) -chdir=$(STORAGE_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-storage.yml --diff
 
@@ -1807,7 +1811,7 @@ postgresql-configure:
 	@test -n "$${PG_SUPERUSER_PASSWORD:-}" || { echo "Set PG_SUPERUSER_PASSWORD and the other PG_* credentials in the environment (secret store path /postgresql)" >&2; exit 1; }
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
-	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/postgresql-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/inventory/postgresql-inventory.json"; mkdir -p "$(CURDIR)/.local/inventory"; \
 	$(TOFU) -chdir=$(POSTGRESQL_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-postgresql.yml --diff $(POSTGRESQL_CONFIGURE_ARGS)
 
@@ -1821,7 +1825,7 @@ postgresql-upgrade:
 	@test "$(POSTGRESQL_UPGRADE_APPROVED)" = yes || (echo "A major upgrade stops the database of every application for some minutes: approve with POSTGRESQL_UPGRADE_APPROVED=yes" >&2; exit 1)
 	@case "$(POSTGRESQL_UPGRADE_FROM)" in ''|*[!0-9]*) echo "Give the major version the cluster runs now: POSTGRESQL_UPGRADE_FROM=17" >&2; exit 1;; esac
 	@test -n "$${PG_SUPERUSER_PASSWORD:-}" || { echo "Set PG_SUPERUSER_PASSWORD and the other PG_* credentials in the environment (secret store path /postgresql)" >&2; exit 1; }
-	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/postgresql-inventory.json"; mkdir -p "$(CURDIR)/.local" "$(CURDIR)/$(POSTGRESQL_BACKUP_DIR)"; \
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/inventory/postgresql-inventory.json"; mkdir -p "$(CURDIR)/.local/inventory" "$(CURDIR)/$(POSTGRESQL_BACKUP_DIR)"; \
 	$(TOFU) -chdir=$(POSTGRESQL_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/upgrade-postgresql.yml \
 	  -e postgresql_upgrade_from=$(POSTGRESQL_UPGRADE_FROM) -e postgresql_upgrade_backup_dir="$(CURDIR)/$(POSTGRESQL_BACKUP_DIR)" $(POSTGRESQL_UPGRADE_ARGS)
@@ -1839,7 +1843,7 @@ POSTGRESQL_DRILL_KEEP_ENV := PATH HOME USER LOGNAME SHELL LANG LC_ALL LC_CTYPE T
 POSTGRESQL_DRILL_ENV_FILTER = keep=" $(POSTGRESQL_DRILL_KEEP_ENV) $(POSTGRESQL_DRILL_SECRETS) "; \
 	for v in $$(compgen -e); do case "$$keep" in *" $$v "*) continue;; esac; case "$$v" in ANSIBLE_*) continue;; esac; \
 	unset "$$v" 2>/dev/null || true; done
-POSTGRESQL_INVENTORY = set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/postgresql-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+POSTGRESQL_INVENTORY = set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/inventory/postgresql-inventory.json"; mkdir -p "$(CURDIR)/.local/inventory"; \
 	$(TOFU) -chdir=$(POSTGRESQL_DIR) output -json ansible_inventory > "$$inventory"
 
 # Offline only: the role's templates and script, the alerts, the drill's guards, the playbooks' syntax. The
@@ -2033,7 +2037,7 @@ observability-configure:
 	@for v in $(OBSERVABILITY_VM_SECRETS); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /, /monitoring, /postgresql and /authentik)" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
-	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/observability-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/inventory/observability-inventory.json"; mkdir -p "$(CURDIR)/.local/inventory"; \
 	$(TOFU) -chdir=$(OBSERVABILITY_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-observability.yml --diff $(RACK_DISPLAY_IDENTITY_ARGS) $(OBSERVABILITY_ANSIBLE_ARGS)
 
@@ -2062,7 +2066,7 @@ observability-agents:
 observability-agent-compute:
 	@test "$(OBSERVABILITY_AGENT_COMPUTE_APPROVED)" = yes || (echo "Approve the agent on agent-compute-01 with OBSERVABILITY_AGENT_COMPUTE_APPROVED=yes" >&2; exit 1)
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
-	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/agent-compute-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/inventory/agent-compute-inventory.json"; mkdir -p "$(CURDIR)/.local/inventory"; \
 	$(TOFU) -chdir=$(AGENT_COMPUTE_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-observability-agents.yml --limit agent_compute --diff $(OBS_ANSIBLE_ARGS)
 
@@ -2158,7 +2162,7 @@ dns-configure:
 	@test -n "$${ADGUARD_ADMIN_HASH:-}" || { echo "Set ADGUARD_ADMIN_HASH in the environment (store path /dns)" >&2; exit 1; }
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
-	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/dns-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/inventory/dns-inventory.json"; mkdir -p "$(CURDIR)/.local/inventory"; \
 	$(TOFU) -chdir=$(DNS_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-dns.yml --diff $(if $(DNS_SERVICE_ADDRESS),-e adguard_service_address=$(DNS_SERVICE_ADDRESS)) $(DNS_ANSIBLE_ARGS)
 
@@ -2273,7 +2277,7 @@ edge-configure:
 	@test "$(EDGE_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the edge containers with EDGE_CONFIGURE_APPROVED=yes" >&2; exit 1)
 	@for v in CLOUDFLARE_API_TOKEN CLOUDFLARE_TUNNEL_TOKEN; do test -n "$${!v:-}" || { echo "Set $$v in the environment (store path /ingress)" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
-	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/edge-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/inventory/edge-inventory.json"; mkdir -p "$(CURDIR)/.local/inventory"; \
 	$(TOFU) -chdir=$(EDGE_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-edge.yml --diff $(EDGE_ANSIBLE_ARGS)
 
@@ -3200,7 +3204,7 @@ media-configure:
 	@test "$(MEDIA_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the media containers with MEDIA_CONFIGURE_APPROVED=yes" >&2; exit 1)
 	@for v in $(MEDIA_SECRET_INPUTS) $(foreach d,$(MEDIA_DATABASES),PG_APP_$(d)_PASSWORD); do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /media and /postgresql; make media-secrets creates what is missing)" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
-	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/media-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/inventory/media-inventory.json"; mkdir -p "$(CURDIR)/.local/inventory"; \
 	$(TOFU) -chdir=$(MEDIA_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-media.yml --diff $(MEDIA_ANSIBLE_ARGS)
 
@@ -3509,7 +3513,7 @@ vaultwarden-configure:
 	@test "$(VAULTWARDEN_CONFIGURE_APPROVED)" = yes || (echo "Approve configuration of the password manager's container with VAULTWARDEN_CONFIGURE_APPROVED=yes" >&2; exit 1)
 	@test -n "$${PG_APP_VAULTWARDEN_PASSWORD:-}" || { echo "Set PG_APP_VAULTWARDEN_PASSWORD in the environment (store path /postgresql; make vaultwarden-secrets creates it)" >&2; exit 1; }
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
-	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/vaultwarden-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/inventory/vaultwarden-inventory.json"; mkdir -p "$(CURDIR)/.local/inventory"; \
 	$(TOFU) -chdir=$(VAULTWARDEN_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-vaultwarden.yml --diff $(VAULTWARDEN_ANSIBLE_ARGS)
 
@@ -4675,7 +4679,7 @@ authentik-deploy:
 	@for v in $(AUTHENTIK_SECRET_INPUTS) PG_APP_AUTHENTIK_PASSWORD; do test -n "$${!v:-}" || { echo "Set $$v in the environment (store paths /authentik and /postgresql; make authentik-secrets creates what is missing)" >&2; exit 1; }; done
 	@if [ ! -x "$(ANSIBLE)" ]; then $(MAKE) setup-controller; fi
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
-	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/authentik-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	@set -euo pipefail; umask 077; inventory="$(CURDIR)/.local/inventory/authentik-inventory.json"; mkdir -p "$(CURDIR)/.local/inventory"; \
 	$(TOFU) -chdir=$(AUTHENTIK_DIR) output -json ansible_inventory > "$$inventory"; \
 	ANSIBLE_HOST_KEY_CHECKING=True $(ANSIBLE) -i "$$inventory" ansible/playbooks/configure-authentik.yml --diff -e 'authentik_clients="$(AUTHENTIK_CLIENTS)"' $(AUTHENTIK_ANSIBLE_ARGS)
 	AUTHENTIK_EXPECTED_BLUEPRINTS=$(words $(wildcard services/authentik/blueprints/*.yaml)) $(AUTHENTIK_ADMIN) status --apply
@@ -4913,7 +4917,7 @@ kiosk-configure:
 	@$(COLLECTIONS_STEP) # the verified doku.infra release, reinstalled from its checked file
 	@set -euo pipefail; umask 077; inventory="$(KIOSK_INVENTORY)"; \
 	if [ -z "$$inventory" ]; then \
-	  inventory="$(CURDIR)/.local/kiosk-inventory.json"; mkdir -p "$(CURDIR)/.local"; \
+	  inventory="$(CURDIR)/.local/inventory/kiosk-inventory.json"; mkdir -p "$(CURDIR)/.local/inventory"; \
 	  test -d "$(KIOSK_DIR)" || { echo "No $(KIOSK_DIR): give KIOSK_INVENTORY=<inventory with the group kiosk>" >&2; exit 1; }; \
 	  $(TOFU) -chdir=$(KIOSK_DIR) output -json ansible_inventory > "$$inventory"; \
 	fi; \

@@ -6922,6 +6922,10 @@
           "field": "related"
         },
         {
+          "from": "GUIDE-local-folder",
+          "field": "related"
+        },
+        {
           "from": "GUIDE-openproject-cutover-runbook",
           "field": "related"
         },
@@ -7667,6 +7671,54 @@
           "field": "related"
         }
       ]
+    },
+    {
+      "id": "GUIDE-local-folder",
+      "title": "The private working folder (.local/): what goes where",
+      "summary": "The fixed layout of .local/ on the workstation: a place for each kind of file, naming, how long logs stay, what is never deleted, and the check that lists what is out of place.",
+      "importance": 3,
+      "lifecycle": "active",
+      "topics": [
+        "local folder",
+        "workstation",
+        "logs",
+        "inventories",
+        "cleanup"
+      ],
+      "applies_to": [],
+      "source_paths": [
+        "scripts/local-layout.py"
+      ],
+      "last_verified": null,
+      "review_after": null,
+      "type": "guide",
+      "status": "current",
+      "path": "docs/guides/local-folder.md",
+      "tags": [
+        "guide",
+        "workstation",
+        "files"
+      ],
+      "component": null,
+      "technology": null,
+      "priority": null,
+      "milestone": null,
+      "source": null,
+      "version": null,
+      "headings": [
+        "The private working folder (.local/)",
+        "Rules",
+        "Layout"
+      ],
+      "relations": {
+        "related": [
+          "GUIDE-engineering-orchestration"
+        ],
+        "source_paths": [
+          "scripts/local-layout.py"
+        ]
+      },
+      "backrefs": []
     },
     {
       "id": "GUIDE-map-architecture",
@@ -28267,6 +28319,7 @@
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
       "GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node",
       "GUIDE-kiosk-vm",
+      "GUIDE-local-folder",
       "GUIDE-map-architecture",
       "GUIDE-map-ci-cd",
       "GUIDE-map-decisions",
@@ -28993,6 +29046,9 @@
       "REF-windmill-1-864-schedule-failure-handling-and-the-victoriamet",
       "REF-zed-remote-development-and-claude-code-remote-control"
     ],
+    "files": [
+      "GUIDE-local-folder"
+    ],
     "flaresolverr": [
       "REF-prowlarr-indexer-proxy-and-tag-api"
     ],
@@ -29089,6 +29145,7 @@
       "GUIDE-home-assistant-the-vm-first-sign-in-devices-backups-and-rest",
       "GUIDE-k3s-node-preferences-and-the-return-to-the-preferred-node",
       "GUIDE-kiosk-vm",
+      "GUIDE-local-folder",
       "GUIDE-media-stack",
       "GUIDE-name-resolution-on-guests",
       "GUIDE-network-provisioning",
@@ -30280,6 +30337,7 @@
       "ADR-009",
       "GUIDE-agent-compute",
       "GUIDE-handoff",
+      "GUIDE-local-folder",
       "TASK-028",
       "TASK-048",
       "TASK-118",
