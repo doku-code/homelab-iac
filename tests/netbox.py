@@ -4,9 +4,11 @@ against an in-memory NetBox.
 
 Needs `helm` and the chart download; no cluster, NetBox or Proxmox access.
 """
+import contextlib
 import copy
 import datetime
 import importlib.util
+import io
 import ipaddress
 import re
 import subprocess
@@ -18,6 +20,8 @@ from chart_render import ChartUnavailable, template
 
 ROOT = Path(__file__).resolve().parents[1]
 DIR = ROOT / "services/netbox"
+# The `retired` list before #1299 emptied it (every entry executed): the mechanism's fixture.
+FORMER_RETIRED = yaml.safe_load((Path(__file__).resolve().parent / "fixtures/netbox-retired.yaml").read_text())["retired"]
 HOST = "netbox.doku-lab.net"
 SECRET = "netbox-secrets"
 
@@ -374,6 +378,8 @@ def facts():
 
 def reconciliation():
     seed = second_environment(yaml.safe_load((DIR / "inventory.yaml").read_text()))
+    assert seed["retired"] == [], "every entry was executed (#1299): the mechanism is tested on the former list"
+    seed["retired"] = FORMER_RETIRED
     seed["cables"] = []  # the cables this file states are checked in seed_and_inventory; here only the heard one counts
     api = FakeNetBox()
 
@@ -940,7 +946,7 @@ def wireless_and_tunnels():
     # A guest that moved keeps its name: the retired record is the one of the old cluster only.
     old = api.create("virtualization/virtual-machines", {"name": "ts-router-01", "cluster": api.get("virtualization/clusters", name="homelab")["id"]})
     removed = []
-    lines, refused = sync.prune(seed, api, lambda path, object_id: removed.append((path, object_id)))
+    lines, refused = sync.prune({**seed, "retired": FORMER_RETIRED}, api, lambda path, object_id: removed.append((path, object_id)))
     assert ("virtualization/virtual-machines", old["id"]) in removed and ("virtualization/virtual-machines", router["id"]) not in removed
     assert refused == 0 and any(line.startswith("removed  virtualization/virtual-machines {'name': 'ts-router-01', 'cluster': 'homelab'}") for line in lines)
 
@@ -1169,6 +1175,27 @@ def documentation():
     page = sync.document(Api())
     assert "| printer 00:00:5e:… |" in page and "53:af" not in page
     data["ipam/ip-addresses"][2]["description"] = "free text"
+    # #1299: a device or hardware item named with its own serial number refuses the page, and the refusal names neither.
+    for path, record, name in (("dcim/inventory-items", 0, "disk SYN-SERIAL-0042 (ada3)"), ("dcim/devices", 0, "switch syn-serial-1")):
+        kept = copy.deepcopy(data[path][record])
+        data[path][record].update(id=77, name=name, serial=name.split()[1].upper())
+        refused, err = io.StringIO(), None
+        with contextlib.redirect_stderr(refused):
+            try:
+                sync.document(Api())
+                raise AssertionError(f"{path}: a name holding the serial was printed")
+            except SystemExit as stop:
+                err = stop.code
+        assert err == 2 and f"{path} 77" in refused.getvalue() and "field name" in refused.getvalue(), refused.getvalue()
+        shown = refused.getvalue().upper()
+        assert name.upper() not in shown and name.split()[1].upper() not in shown, "the refusal shows neither the serial nor the name"
+        data[path][record] = kept
+    data["dcim/inventory-items"][0].update(name="disk SYN-SER", serial="SYN-SERIAL-0042")
+    assert "| pve-core | disk SYN-SER |" in sync.document(Api()), "part of a serial is no serial: the page is written"
+    data["dcim/inventory-items"][0].update(name="nvme0n1", serial="DISK-1")
+    data["dcim/inventory-items"][0].update(serial="ABC")
+    assert "| pve-core | nvme0n1 |" in sync.document(Api()), "a serial shorter than four characters judges no name"
+    data["dcim/inventory-items"][0].update(serial="DISK-1")
     assert "| pve-core | Hypervisor | Lenovo ThinkStation P350 Tiny |" in text and text.index("| pve-core |") < text.index("| switch | Switch |"), "sorted by name"
     assert "| switch | Switch | QNAP QSW-M3216R-8S8T | 192.168.0.116/24 | rack-01 U3 | Active (to verify) | Core \\| switch |" in text
     assert "| pve-core nic0 | switch 8 |  | announced by the switch (LLDP) |" in text
@@ -1426,11 +1453,12 @@ def seed_and_inventory():
         assert cluster in {s["cluster"] for s in seed["sources"].values()}
         assert all(n["role"] in roles and n.get("platform", "debian") in platforms and ("vmid" in n) != ("vmids" in n) for n in notes)
     assert set(seed["ostypes"].values()) <= platforms and all(m["role"] in roles for m in seed["virtual_machines"])
-    assert all(set(e) - {"cluster"} == {"path", "reason", "name"} or set(e) in ({"path", "reason", "slug"}, {"path", "reason", "address"}, {"path", "reason", "cluster", "every"}, {"path", "reason", "between"})
-               for e in seed["retired"])
-    # A retired guest names the cluster it was in: the one that exists, or the old environment's, itself retired.
-    assert all(e["cluster"] in {s["cluster"] for s in seed["sources"].values()} | {"homelab"} for e in seed["retired"] if "cluster" in e)
-    assert any(e["path"] == "virtualization/clusters" and e.get("name") == "homelab" for e in seed["retired"])
+    for entries in (seed["retired"], FORMER_RETIRED):  # the present list (empty since #1299) and the fixture's shapes
+        assert all(set(e) - {"cluster"} == {"path", "reason", "name"} or set(e) in ({"path", "reason", "slug"}, {"path", "reason", "address"}, {"path", "reason", "cluster", "every"}, {"path", "reason", "between"})
+                   for e in entries)
+        # A retired guest names the cluster it was in: the one that exists, or the old environment's, itself retired.
+        assert all(e["cluster"] in {s["cluster"] for s in seed["sources"].values()} | {"homelab"} for e in entries if "cluster" in e)
+    assert any(e["path"] == "virtualization/clusters" and e.get("name") == "homelab" for e in FORMER_RETIRED)
     groups = {g["slug"] for g in seed["tunnel_groups"]}
     assert all(t["group"] in groups and t["members"]["role"] in roles and t["encapsulation"] == "wireguard" for t in seed["tunnels"])
     assert {"wireless.wirelesslan", "vpn.tunnel", "vpn.tunneltermination"} <= set(sync.SYNC_MODELS) and {"wireless", "vpn"} <= set(sync.READ_APPS)
@@ -2010,6 +2038,55 @@ def fill_only():
                 setattr(sync, name, value)
 
 
+def retired_entries():
+    """#1299 change 2: no retired entry may name another device's object (the executed `nic2` did: every device's port
+    nic2). netbox-sync.py refuses one before it reads or writes anything (load_seed, doku-config): the former list's
+    two `nic2` entries, a part or template by name, a cable not named by both its ends; a device, a cable by both ends,
+    a guest in its cluster, a type pass. The mechanism works with the present empty list."""
+    seed = yaml.safe_load((DIR / "inventory.yaml").read_text())
+    assert seed["retired"] == [] and sync.unsafe_retired(seed["retired"]) == []
+    assert sync.unsafe_retired(FORMER_RETIRED) == [], "the fixture holds no unsafe entry"
+    former_with_nic2 = FORMER_RETIRED + [{"path": "dcim/interfaces", "name": "nic2", "reason": "synthetic, as before #1299"},
+                                         {"path": "dcim/interface-templates", "name": "nic2", "reason": "synthetic, as before #1299"}]
+    assert [line.split()[0] for line in sync.unsafe_retired(former_with_nic2)] == ["dcim/interfaces", "dcim/interface-templates"]
+    parts = [{"path": "dcim/inventory-items", "name": "disk 3", "reason": "synthetic"},
+             {"path": "dcim/module-bays", "name": "slot 1", "reason": "synthetic"},
+             {"path": "dcim/front-port-templates", "name": "1", "reason": "synthetic"},
+             {"path": "dcim/cables", "name": "cable 7", "reason": "synthetic: no ends"},
+             {"path": "dcim/cables", "between": [["syn-host", "nic0"], ["", "3"]], "reason": "synthetic: one end names no device"}]
+    assert len(sync.unsafe_retired(parts)) == len(parts)
+    own = [{"path": "dcim/devices", "name": "syn-old-host", "reason": "synthetic"},
+           {"path": "dcim/cables", "between": [["syn-host", "nic0"], ["switch", "3"]], "reason": "synthetic"},
+           {"path": "virtualization/virtual-machines", "name": "syn-vm", "cluster": "doku-lab", "reason": "synthetic"},
+           {"path": "dcim/device-types", "slug": "syn-type", "reason": "synthetic"}]
+    assert sync.unsafe_retired(own) == []
+    for seed_ in ({"retired": parts[:1]}, {"retired": former_with_nic2}):
+        refused = io.StringIO()
+        with contextlib.redirect_stderr(refused):
+            try:
+                sync.checked_retired(seed_)
+                raise AssertionError("an unsafe retired entry was accepted")
+            except SystemExit as stop:
+                assert stop.code == 2 and "by hand" in refused.getvalue(), refused.getvalue()
+    assert sync.checked_retired({"retired": []}) == {"retired": []} and sync.checked_retired({}) == {}
+    # What the commands read: refused before anything else, the generated configuration as well.
+    saved = sync.SEED
+    with tempfile.TemporaryDirectory() as tmp:
+        bad = Path(tmp) / "inventory.yaml"
+        bad.write_text((DIR / "inventory.yaml").read_text().replace("retired: []", "retired:\n  - {path: dcim/interfaces, name: nic2, reason: synthetic}"))
+        sync.SEED = bad
+        try:
+            for call in (sync.load_seed, sync.doku_config_text):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    try:
+                        call()
+                        raise AssertionError(f"{call.__name__} read an unsafe retired entry")
+                    except SystemExit:
+                        pass
+        finally:
+            sync.SEED = saved
+
+
 def main():
     try:
         chart()
@@ -2032,6 +2109,7 @@ def main():
     discovery()
     package()
     doku_config()
+    retired_entries()
     child_environments()
     unapplied_roots()
     apply_journal()

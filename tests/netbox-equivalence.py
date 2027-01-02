@@ -564,6 +564,31 @@ def check_plan(sync, api):
     return results
 
 
+def accepted_inventory(sync):
+    """The vendored inventory as the script reads it since #1299: without the retired entries that name a device's part
+    on every device (its two `nic2` entries, which matched nothing in the golden run). The script refuses the file as
+    it is, before anything is read or written; every other line is the vendored one, read in memory at the vendored
+    file's own place (the results quote its name and path): nothing is written."""
+    unsafe = [entry for entry in SEED["retired"] if sync.unsafe_retired([entry])]
+    assert [(e["path"], e.get("name")) for e in unsafe] == [("dcim/interfaces", "nic2"), ("dcim/interface-templates", "nic2")], unsafe
+    with patched(sync, SEED=INVENTORY), contextlib.redirect_stderr(io.StringIO()) as refused:
+        try:
+            sync.load_seed()
+            raise AssertionError("the script read the vendored inventory's unsafe retired entries")
+        except SystemExit:
+            assert "nic2" in refused.getvalue(), refused.getvalue()
+    lines = INVENTORY.read_text().splitlines(keepends=True)
+    kept = [line for line in lines if not any(line.strip() == f"- {{path: {e['path']}, name: {e['name']}, reason: \"{e['reason']}\"}}"
+                                              for e in unsafe)]
+    assert len(lines) - len(kept) == len(unsafe), "each unsafe entry is one line of the vendored file"
+    text = "".join(kept)
+
+    class Accepted(type(INVENTORY)):  # the vendored file's own place (the results quote it), its text without them
+        def read_text(self, *args, **kwargs):
+            return text
+    return Accepted(INVENTORY)
+
+
 def commands(sync):
     """`plan` and `apply` through main(): what the operator and the timer see. Since #1104 `apply` writes the plan
     `plan` saved, given the digest it printed (the script before wrote what it computed again); the saved file's
@@ -580,6 +605,8 @@ def commands(sync):
                      load_facts=lambda seed: facts(), NetBox=lambda url, token: api, OVERLAY=missing, PRIVATE=missing)
         if reviewed:
             stubs["PLAN_FILE"] = plan_file
+        if hasattr(sync, "unsafe_retired"):
+            stubs["SEED"] = accepted_inventory(sync)
         with patched(sync, **stubs):
             digest = None
             for key, argv, token in (("command/plan", ["plan"], "synthetic-sync-token"), ("command/apply", ["apply"], "synthetic-sync-token"),
