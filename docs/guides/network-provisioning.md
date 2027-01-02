@@ -17,7 +17,7 @@ dateCreated: '2027-01-01T00:00:00.000Z'
 
 > **ID:** GUIDE-network-provisioning · **Type:** guide · **Status:** current · **Updated:** 2027-01-02 · **Source:** Homelab/homelab-iac · commit [9fbf5d841faf](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9fbf5d841faf5c2144a579ba7597997c2768ef52/docs/guides/network-provisioning.md) · `docs/guides/network-provisioning.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/network-provisioning.md)
 >
-> **Related:** [Install Proxmox VE by hand from the official ISO](/docs/guides/operator-manual-proxmox-install) · [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation) · [`pve-rack`: first physical installation](/docs/guides/operator-procedure-pve-rack) · [ThinkStation P340 Tiny with Intel AMT: operator procedure, phases A to M](/docs/guides/operator-procedure-p340-amt)
+> **Related:** [Install Proxmox VE by hand from the official ISO](/docs/guides/operator-manual-proxmox-install) · [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation) · [`pve-rack`: first physical installation](/docs/guides/operator-procedure-pve-rack) · [ThinkStation P340 Tiny: BIOS, Intel AMT and remote power](/docs/guides/operator-procedure-p340-amt)
 
 A machine's UEFI firmware asks DHCP for an address, loads iPXE over TFTP, and iPXE shows a menu with the official
 Proxmox VE installer. What starts after the menu's 15-second countdown is what the VM's answer service says of the card

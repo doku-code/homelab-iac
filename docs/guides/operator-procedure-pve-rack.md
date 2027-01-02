@@ -17,7 +17,7 @@ dateCreated: '2026-12-31T00:00:00.000Z'
 
 > **ID:** GUIDE-operator-procedure-pve-rack · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [f8fac9863db1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f8fac9863db1d85688ca9bee58454b9605b96961/docs/guides/operator-procedure-pve-rack.md) · `docs/guides/operator-procedure-pve-rack.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/operator-procedure-pve-rack.md)
 >
-> **Related:** [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation) · [ThinkStation P340 Tiny with Intel AMT: operator procedure, phases A to M](/docs/guides/operator-procedure-p340-amt) · [Discovery and installation USB sticks: preparation on the Mac](/docs/guides/operator-media-preparation-mac)
+> **Related:** [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation) · [ThinkStation P340 Tiny: BIOS, Intel AMT and remote power](/docs/guides/operator-procedure-p340-amt) · [Discovery and installation USB sticks: preparation on the Mac](/docs/guides/operator-media-preparation-mac)
 
 `pve-rack` is the former `pve-infra`: same machine, same NetBox device, standalone for good. It is installed over the
 network ([ADR-036](/docs/decisions/adr-036-bare-metal-provisioning-uses-the-official-proxmox-network-in)); the commands

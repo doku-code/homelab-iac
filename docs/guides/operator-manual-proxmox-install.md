@@ -15,9 +15,9 @@ dateCreated: '2027-01-01T00:00:00.000Z'
 
 # Install Proxmox VE by hand from the official ISO
 
-> **ID:** GUIDE-operator-manual-proxmox-install · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [f8fac9863db1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f8fac9863db1d85688ca9bee58454b9605b96961/docs/guides/operator-manual-proxmox-install.md) · `docs/guides/operator-manual-proxmox-install.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/operator-manual-proxmox-install.md)
+> **ID:** GUIDE-operator-manual-proxmox-install · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [16b3bfdaa803](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/16b3bfdaa8035e4293b7de0e095c22eaca8359bf/docs/guides/operator-manual-proxmox-install.md) · `docs/guides/operator-manual-proxmox-install.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/operator-manual-proxmox-install.md)
 >
-> **Related:** [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation) · [`pve-rack`: first physical installation](/docs/guides/operator-procedure-pve-rack) · [ThinkStation P340 Tiny with Intel AMT: operator procedure, phases A to M](/docs/guides/operator-procedure-p340-amt) · [Discovery and installation USB sticks: preparation on the Mac](/docs/guides/operator-media-preparation-mac)
+> **Related:** [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation) · [`pve-rack`: first physical installation](/docs/guides/operator-procedure-pve-rack) · [ThinkStation P340 Tiny: BIOS, Intel AMT and remote power](/docs/guides/operator-procedure-p340-amt) · [Discovery and installation USB sticks: preparation on the Mac](/docs/guides/operator-media-preparation-mac)
 
 **Fallback.** The normal path is [network provisioning](/docs/guides/network-provisioning).
 
@@ -155,7 +155,7 @@ is `https://<ADDRESS>:8006`, user `root`, realm PAM.
 
 - [ ] The machine's name, and its fingerprint (the `SHA256:...` text).
 - [ ] P340: ME firmware version and the exact **Manageability Type** text, if you read them
-      ([phase B](/docs/guides/operator-procedure-p340-amt)).
+      ([the P340's page](/docs/guides/operator-procedure-p340-amt#good-to-know)).
 
 The lead then compares the fingerprint, limits root's SSH login to keys, reads the hardware over SSH and prepares the
 NetBox update for review. Nothing joins the cluster. AMT comes later and is not needed.
