@@ -93,6 +93,13 @@ Changing pfSense is the operator's decision, each time.
   without the cable: the old system must not start. If it does, disconnect the disk for the first test. In the menu, do
   not choose **Leave**.
 
+## How an authorized installation loads
+
+The firmware only loads the discovery system's kernel. That Linux, in memory, fetches the official installer, checks its
+checksums and starts it (`kexec`); the installer then asks for its answer as usual. It needs Internet access for two Debian
+packages. The firmware does not fetch the image itself: on real hardware its network driver stopped answering within that file,
+each time at another point. A step that fails says so on the screen, and nothing was written to a disk.
+
 ## A test machine
 
 While a machine is only for tests, it can run without a person at each step. Put its network card's address in a private file

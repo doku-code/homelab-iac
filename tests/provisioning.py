@@ -61,11 +61,11 @@ def test_menu():
     assert "--default discovery" in choose and "--timeout" not in choose, choose
     # The automated installation: only in its own section, its item only while the service named this card.
     sections = dict(re.findall(r"^:(\w+)\n(.*?)(?=^:|\Z)", menu, re.M | re.S))
-    assert [s for s, body in sections.items() if "proxmox-start-auto-installer" in body] == ["authorized"]
-    assert menu.count("proxmox-start-auto-installer") == 1 and "answer" not in menu.lower()
+    assert [s for s, body in sections.items() if "doku.install=1" in body] == ["authorized"]
+    assert menu.count("doku.install") == 1 and "answer" not in menu.lower() and "proxmox-start-auto-installer" not in menu
+    assert sections["authorized"].rstrip().endswith("goto live") and "clear install" in sections["discovery"], "discovery never installs"
     assert "initramfs_options=size=" in re.search(r"^set params (.*)$", menu, re.M)[1], "the image fits in memory"
-    assert "${network}/pve.iso proxmox.iso" in sections["authorized"] and "${catalog}" not in sections["authorized"]
-    assert f"/catalog/proxmox-ve-http/{'ab' * 8}/9.3-1" in menu, "the release pinned to this VM's certificate"
+    assert "${catalog}" not in sections["authorized"] and "pve.iso" not in sections["authorized"], "Linux fetches it, not the firmware"
     assert "clear authorized\nchain --autofree http://192.0.2.57/authorized/${netX/mac:hexraw}.ipxe || clear authorized" in menu
     (entry,) = [line for line in menu.splitlines() if re.search(r"item authorized\b", line)]
     assert entry.startswith("isset ${authorized} && item authorized Install Proxmox VE as authorized"), entry
@@ -81,6 +81,23 @@ def test_menu():
     first = code(render("autoexec.ipxe.j2"))
     assert first.startswith("#!ipxe\ndhcp || goto failed\nchain") and first.rstrip().endswith("exit 1")
     assert "chain --replace --autofree http://192.0.2.57/boot.ipxe || goto failed" in first, "Leave returns to the firmware, not to the error"
+
+
+def test_install():
+    """The live system's installation mode: only with the menu's parameter, whole and checked files, no disk named, no loop."""
+    hook = render("discovery-hook.sh.j2")
+    start = hook.index("if grep -qw doku.install=1 /proc/cmdline; then")
+    block, rest = hook[start:hook.index("\nfi\n", start)], hook[:start]
+    assert "kexec" not in rest and "unit=doku-discovery\n" in rest and "unit=doku-install" in block, "discovery stays the default"
+    assert hook.rstrip().endswith('systemctl start --no-block "$unit.service"')
+    script = block.split("<<'INSTALL'\n")[1].split("\nINSTALL\n")[0]
+    subprocess.run(["sh", "-n"], input=script, text=True, check=True)
+    assert f"/catalog/proxmox-ve-http/{'ab' * 8}/9.3-1\n" in script, "the release pinned to this VM's certificate"
+    order = [script.index(step) for step in ("wget", "sha256sum -c", "cpio -o", "kexec -s -l", "kexec -e")]
+    assert order == sorted(order), "fetched, checked, assembled, loaded, started"
+    assert all("|| fail" in line for line in script.splitlines() if re.search(r"wget|sha256sum|cpio -o|kexec -s|mount", line)), "a failed step stops"
+    assert "proxmox-start-auto-installer" in script and DEFAULTS["provisioning_installer_parameters"] in script
+    assert not re.search(r"/dev/(?!null|shm/installer)|mkfs|wipefs|\bdd\b|sgdisk|reboot", script), "no disk, no restart"
 
 
 def test_sandbox():
@@ -431,7 +448,7 @@ def test_make_targets():
 
 
 if __name__ == "__main__":
-    for test in (test_menu, test_sandbox, test_server, test_discovery, test_publish, test_answer_service, test_workstation, test_make_targets):
+    for test in (test_menu, test_install, test_sandbox, test_server, test_discovery, test_publish, test_answer_service, test_workstation, test_make_targets):
         test()
         print(f"ok {test.__name__}")
     print("provisioning: all checks passed")
