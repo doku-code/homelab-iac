@@ -15,7 +15,7 @@ dateCreated: '2027-01-01T00:00:00.000Z'
 
 # Network boot for Proxmox installations
 
-> **ID:** GUIDE-network-provisioning · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [f8fac9863db1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f8fac9863db1d85688ca9bee58454b9605b96961/docs/guides/network-provisioning.md) · `docs/guides/network-provisioning.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/network-provisioning.md)
+> **ID:** GUIDE-network-provisioning · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [5f7e05453fb5](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/5f7e05453fb5b9a0cdf3028948364401c2fe9b08/docs/guides/network-provisioning.md) · `docs/guides/network-provisioning.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/network-provisioning.md)
 >
 > **Related:** [Install Proxmox VE by hand from the official ISO](/docs/guides/operator-manual-proxmox-install) · [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation) · [`pve-rack`: first physical installation](/docs/guides/operator-procedure-pve-rack) · [ThinkStation P340 Tiny with Intel AMT: operator procedure, phases A to M](/docs/guides/operator-procedure-p340-amt)
 
@@ -89,12 +89,29 @@ Changing pfSense is the operator's decision, each time.
 ## The machine
 
 - UEFI only, **Secure Boot off**, IPv4 network boot on, at least 10 GB of memory: the whole image is held in
-  memory, and the installer stopped at 6 and 7 GB in the test, and started at 9 ("Initramfs unpacking failed: write error").
+  memory. "Initramfs unpacking failed: write error" means its space there is too small (`initramfs_options` in the menu);
+  16 GB was not enough on real hardware with Linux's default.
 - After the installation, put the disk before the network in the boot order.
 - **A machine whose old disk must not start on this network:** the firmware starts the next boot entry when network boot
   fails, which can be that disk. Before connecting the cable, turn the disk's entry off in the firmware and restart once
   without the cable: the old system must not start. If it does, disconnect the disk for the first test. In the menu, do
   not choose **Leave**.
+
+## A test machine
+
+While a machine is only for tests, it can run without a person at each step. Put its network card's address in a private file
+and configure the VM with it:
+
+```sh
+# .local/provisioning-sandbox.yml:  provisioning_sandbox_card: "<address>"
+scripts/secrets.py run /provisioning -- make provisioning-configure PROVISIONING_CONFIGURE_APPROVED=yes \
+  PROVISIONING_ANSIBLE_ARGS='-e @.local/provisioning-sandbox.yml'
+```
+
+For that machine only, an open authorization starts after 15 seconds, otherwise discovery does, and the discovery system
+accepts the workstation's SSH key as root. Everything else holds: an installation needs its authorization, once. It needs
+the network first in the firmware's boot order, so after an installation it comes back to discovery: start the installed
+system by putting the disk first. Configure again without the file when the tests end.
 
 ## Hardware discovery
 

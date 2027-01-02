@@ -10,7 +10,7 @@ editor: markdown
 
 # DokuLab documentation
 
-> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [05e22c1589d4](https://git.doku-lab.net/Homelab/homelab-iac/commit/05e22c1589d4d86f25f2777c46635be2195f737d). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
+> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [51d217f5bfe4](https://git.doku-lab.net/Homelab/homelab-iac/commit/51d217f5bfe4e1caa1c1591ead6df971155164c8). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
 
 ## Using the platform
 
@@ -44,7 +44,7 @@ The DokuLab repositories, their published releases and how the program builds th
 
 | Repository | Published revision | Status | Documents |
 |------------|--------------------|--------|-----------|
-| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [05e22c1589d4](https://git.doku-lab.net/Homelab/homelab-iac/commit/05e22c1589d4d86f25f2777c46635be2195f737d) | live, public | 189 |
+| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [51d217f5bfe4](https://git.doku-lab.net/Homelab/homelab-iac/commit/51d217f5bfe4e1caa1c1591ead6df971155164c8) | live, public | 189 |
 | [doku-automation/doku-secrets-sdk](/repositories/doku-secrets-sdk) | v0.1.0 at [d161b01327a8](https://git.doku-lab.net/doku-automation/doku-secrets-sdk/commit/d161b01327a80a267cd848b18793260d1e4b0250) | public | 3 |
 | [doku-automation/doku-netbox-sdk](/repositories/doku-netbox-sdk) | v0.7.0 at [c699ccf88d63](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/commit/c699ccf88d63d4d77f73c932818eb28099939ed6) | public | 4 |
 | [doku-platform/renovate-config](/repositories/renovate-config) | v1.1.0 at [ced0678ff0ea](https://git.doku-lab.net/doku-platform/renovate-config/commit/ced0678ff0eaae510b3a960abbc9efce2b23d554) | public | 1 |
