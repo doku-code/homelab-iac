@@ -15,7 +15,7 @@ dateCreated: '2027-01-01T00:00:00.000Z'
 
 # Network boot for Proxmox installations
 
-> **ID:** GUIDE-network-provisioning · **Type:** guide · **Status:** current · **Updated:** 2027-01-02 · **Source:** Homelab/homelab-iac · commit [eca325c0e72b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/eca325c0e72b25d24d5d0130b20f77a09846b191/docs/guides/network-provisioning.md) · `docs/guides/network-provisioning.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/network-provisioning.md)
+> **ID:** GUIDE-network-provisioning · **Type:** guide · **Status:** current · **Updated:** 2027-01-02 · **Source:** Homelab/homelab-iac · commit [9fbf5d841faf](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/9fbf5d841faf5c2144a579ba7597997c2768ef52/docs/guides/network-provisioning.md) · `docs/guides/network-provisioning.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/network-provisioning.md)
 >
 > **Related:** [Install Proxmox VE by hand from the official ISO](/docs/guides/operator-manual-proxmox-install) · [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation) · [`pve-rack`: first physical installation](/docs/guides/operator-procedure-pve-rack) · [ThinkStation P340 Tiny with Intel AMT: operator procedure, phases A to M](/docs/guides/operator-procedure-p340-amt)
 
@@ -162,10 +162,6 @@ again. The service keeps each waiting machine's model and times only, by a diges
 ```sh
 make provisioning-waiting                # model, waiting since, last asked; no serial, no card
 ```
-
-One notice per waiting model goes to the alert channel (`ProvisioningMachineWaiting`, a warning: the model only, from the
-metric `provisioning_machine_waiting_last_seen_timestamp_seconds`, written each minute by `provisioning-waiting-metrics.timer`
-and read by the VM's Alloy agent); it resolves when the machine stops asking, and repeats after four days at most.
 
 ## A test machine
 
