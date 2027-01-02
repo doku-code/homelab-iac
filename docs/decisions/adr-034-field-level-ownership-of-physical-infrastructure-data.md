@@ -17,7 +17,7 @@ dateCreated: '2026-12-31T00:00:00.000Z'
 
 # ADR-034 — Field-level ownership of physical infrastructure data
 
-> **ID:** ADR-034 · **Type:** decision · **Status:** accepted · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [8dfc9bd3b4cb](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8dfc9bd3b4cbfae35a942f76a7523a6733f242a5/docs/decisions/ADR-034-field-level-ownership-of-physical-infrastructure-data.md) · `docs/decisions/ADR-034-field-level-ownership-of-physical-infrastructure-data.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-034-field-level-ownership-of-physical-infrastructure-data.md)
+> **ID:** ADR-034 · **Type:** decision · **Status:** accepted · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [f8fac9863db1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f8fac9863db1d85688ca9bee58454b9605b96961/docs/decisions/ADR-034-field-level-ownership-of-physical-infrastructure-data.md) · `docs/decisions/ADR-034-field-level-ownership-of-physical-infrastructure-data.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-034-field-level-ownership-of-physical-infrastructure-data.md)
 >
 > **Related:** [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-018 — NetBox holds the physical inventory: Git says what a device is, machines report their hardware, people place it](/docs/decisions/adr-018-netbox-holds-the-physical-inventory-git-says-what-a-device-i)
 

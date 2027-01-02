@@ -15,9 +15,9 @@ dateCreated: '2026-11-14T00:00:00.000Z'
 
 # Current handoff and next steps
 
-> **ID:** GUIDE-handoff · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [b0b6f5879363](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b0b6f58793638264b8ab8eb1af6a09b4920bb721/docs/handoff.md) · `docs/handoff.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/handoff.md)
+> **ID:** GUIDE-handoff · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [f8fac9863db1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f8fac9863db1d85688ca9bee58454b9605b96961/docs/handoff.md) · `docs/handoff.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/handoff.md)
 >
-> **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Target homelab platform architecture](/docs/architecture/platform) · [agent-compute-01: the headless orchestration VM](/docs/guides/agent-compute) · [CI runners: the pool, the publication process, rebuild and capacity expansion](/docs/guides/ci-runners) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [OpenProject cutover runbook](/docs/guides/openproject-cutover-runbook) · [ADR-009: Management VM as a GNOME admin workstation](/docs/decisions/adr-009-management-vm-gnome-admin-workstation) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [Legacy homelab inventory](/docs/investigations/legacy-inventory) · [pve-management bootstrap — readiness and implementation plan](/docs/investigations/pve-management-bootstrap) · [M001 — Management workstation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M001-bootstrap-pve-management.md) · [M003 — Dedicated Forgejo deployment runner](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M003-deployment-runner.md)
+> **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Platform architecture](/docs/architecture/platform) · [agent-compute-01: the headless orchestration VM](/docs/guides/agent-compute) · [CI runners: the pool, the publication process, rebuild and capacity expansion](/docs/guides/ci-runners) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [OpenProject cutover runbook](/docs/guides/openproject-cutover-runbook) · [ADR-009: Management VM as a GNOME admin workstation](/docs/decisions/adr-009-management-vm-gnome-admin-workstation) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [Legacy homelab inventory](/docs/investigations/legacy-inventory) · [pve-management bootstrap — readiness and implementation plan](/docs/investigations/pve-management-bootstrap) · [M001 — Management workstation](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M001-bootstrap-pve-management.md) · [M003 — Dedicated Forgejo deployment runner](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M003-deployment-runner.md)
 
 Short, current state for a new session. Vision and decisions: [project overview](/docs/project-overview).
 Update this page when the current work changes; Git keeps the history.
@@ -33,11 +33,9 @@ Plane is decommissioned ([TASK-126](/docs/guides/plane-decommissioning)).
 
 Build the new homelab incrementally with the infrastructure we have: deploy, migrate, reclaim the
 hardware, repeat. Deliver working infrastructure in small, tested, reviewable steps; reuse existing
-modules, roles and Compose files; no abstraction before it is needed. **Deliberately postponed** until
-the rebuild has matured: remote OpenTofu state and locking, automated or off-site backups, a disaster
-recovery design, PKI, advanced secret lifecycle. Use what exists (local state, Phase today, TrueNAS
-and PBS when a migration needs a copy). Target stack and roadmap: [project overview](/docs/project-overview)
-(k3s first, external NVMe-backed storage, TrueNAS for backups only). Basic safety stays: plan before apply, operator approval for mutations, no
+modules, roles and Compose files; no abstraction before it is needed. **Deliberately postponed**: a shared OpenTofu
+state and locking, an off-site copy of the backups, PKI. The system on one page, hosts and outage effects included:
+[platform architecture](/docs/architecture/platform). Basic safety stays: plan before apply, operator approval for mutations, no
 secrets or state in Git, never destroy a workload before its replacement works.
 
 ## Current work: installing physical hosts
@@ -58,7 +56,7 @@ procedure: [network provisioning](/docs/guides/network-provisioning). The state 
 | New cluster `doku-lab` | Proxmox VE 9.3.1 on all four nodes (the lead read it on 2026-12-31), quorate, 4 nodes since 2026-12-30: `pve-management` .10, `pve-core` .11, `pve-lab` .16, `pve-compute` .14 ([inventory](/docs/investigations/new-proxmox-cluster-inventory)); four votes, quorum 3, so one node may fail until `pve-k3s-01` joins. `pve-infra` .12 left the cluster on 2026-12-30 21:34Z (#1100, #1115): renamed `pve-rack` in NetBox on 2027-01-01 (same machine, same record, status planned; #1104), standalone permanently, a non-critical rack utility host (#1189), waiting for its network installation; parked for the host alerts (`services/parked-hosts.yaml`). Below, as read before that. Read from the cluster on 2026-12-04 (`pvesh get /cluster/resources`): memory used/total `pve-compute` 24/30 GiB, `pve-core` 14/31, `pve-infra` 3/8, `pve-lab` 17/28, `pve-management` 23/31; guests per node: `pve-compute` deploy-runner-01 (302), ci-runner-01 (303), mgmt-secrets-01 (308), mgmt-vault-01 (309), k3s-server-01 (310), storage-01 (350), pg-03 (363), the operator's stopped Windows VMs 501, 502, 503, 700, 701 (on `pve-compute` as of 2026-12-06); `pve-core` ts-router-01 (306), k3s-server-02 (311), pg-01 (361), dns-01 (370), infra-edge-02 (373); `pve-lab` k3s-server-03 (312), infra-identity-01 (354), pg-02 (362), dns-02 (371); `pve-infra` infra-edge-01 (372), media containers 381–385; `pve-management` mgmt-control-01 (100), ts-router-02 (307), infra-observability-01 (355), home-assistant-01 (390). **Moved since (Proxmox migrations, WP #594):** on 2026-12-14 ts-router-02 (307), infra-observability-01 (355) and home-assistant-01 (390) from `pve-management` to `pve-infra` (`local-lvm`), mgmt-vault-01 (309) from `pve-compute` to `pve-management` (`mgmt-vms`, the thin pool on `vg_mgmt_vms`, on that node only); on 2026-12-15 mgmt-secrets-01 (308) and k3s-server-01 (310) from `pve-compute` to `pve-management` (`mgmt-vms`, through `pve-infra`). On 2026-12-30 `pve-infra` was emptied before it leaves the cluster (#1100, #1101): infra-observability-01 (355) to `pve-management` (`mgmt-vms`), home-assistant-01 (390) and the media containers 381–386 (parked, stopped) to `pve-core` (`core-vms`), infra-edge-01 (372) and ts-router-02 (307) to `pve-compute` (`lab-vms`). The two VM roots follow by their plans; the edge and media states still name `pve-infra` for the seven moved containers, and since it left the cluster their plans fail (HTTP 595) until those entries are dropped (`make edge-state-drop`, `make media-state-drop`) and the containers adopted at their nodes, a step the operator decides (#1118; [a container moved by hand](/docs/guides/proxmox-hosts#a-container-moved-by-hand)). k3s: three servers v1.35.8+k3s1, 12.6 of 22 GiB memory in use, storage classes `local-path` and `nvme-shared` (NFS CSI) |
 | `agent-compute-01` VM 300, 192.168.0.30 on `pve-compute` | **The operator workstation and the only OpenTofu executor** since 2026-12-20: the lead session, the worker sessions (`/srv/agents/workers/`) and the timers (ci-collector, netbox-autosync, os-patching-report; runbook row 11, 2026-12-22) run here. Headless: reached from the Mac over SSH, Zed and Claude Code's Remote Control ([guide](/docs/guides/agent-compute)) |
 | `mgmt-control-01`, VM 100, 192.168.0.39 | The former workstation: **deleted on 2026-12-29** (operator's decision, #764), with its disks. Its last backup (2026-12-28) stays on the backup server under the ordinary retention. The address is free; VMID 100 stays unused while that copy is kept (the backup rules leave 100 out) |
-| Forgejo | Forgejo 17.0.1 as a TrueNAS application (data on `fast-pool/apps/forgejo`, repositories on `tank/forgejo_repos`); `git.doku-lab.net` through the edge pair. Its migration off TrueNAS is a separate, later plan; its backup to backup-pool: #761, under review |
+| Forgejo | Forgejo 17.0.1 as a TrueNAS application (data on `fast-pool/apps/forgejo`, repositories on `tank/forgejo_repos`); `git.doku-lab.net` through the edge pair. Its migration off TrueNAS is a separate, later plan; copied to `backup-pool` since 2026-12-23 ([guide](/docs/guides/forgejo-backup)) |
 | `pve-compute` **192.168.0.14** | Ryzen 9 9950X3D. The old environment until 2026-11-24: emptied, separated from its one-node cluster `homelab`, renamed from `pve-lab`, upgraded and joined to `doku-lab` as its fifth node (in place, no reinstall; `.local/legacy-reset-2026-11-24.log`). Disks since 2026-12-06: boot disk Samsung PM981a 256 GB (VG `pve`: root 64 GiB, swap 8 GiB, thin pool `data` 144 GiB = `local-lvm`, empty); guests on the Samsung 990 PRO 2 TB (VG `vg_lab_vms`, storage `lab-vms`), every volume including the cloud-init drives. Its former boot disk, the 970 EVO 1 TB, is now `pve-core`'s service disk. Since 2026-11-24 it hosts both runners (VM 302 with 4 GiB, VM 303), `k3s-server-01` (until 2026-12-15, now on `pve-management`) and `pg-03`, moved there live (`qm migrate --online --with-local-disks`, `.local/rebalance-2026-11-24.log`); `dns-01` moved from `pve-infra` to `pve-core`, so `pve-infra` hosts nothing. `storage-01` followed the same day, its disks on `lab-vms`. The token of OpenTofu has its role on `/storage/lab-vms` too (operator's word, 2026-11-25) and the root `terraform/stacks/storage` is applied: no drift. Its limit is memory: 26 of 30 GiB assigned. The token of OpenTofu has its role on `/nodes/pve-compute` (operator's word); it may not delete files, so the image copies the moved VMs came from stay on their old nodes |
 | `pve-core` **192.168.0.11** disks (since 2026-12-06) | Lenovo ThinkStation P350 Tiny. Boot disk Samsung PM981a 256 GB (VG `pve`: root 40 GiB, swap 8 GiB, thin pool `data` 168 GiB = `local-lvm`, no guest volume). Service disk Samsung 970 EVO 1 TB (whole-disk PV, VG `vg_core_vms`, thin pool `data` 907 GiB) = storage `core-vms` (lvmthin, images and rootdir, `nodes pve-core`): every volume of VM 311, 361, 370 and CT 306, 373, cloud-init drives included. The Kingston NV1 (SNVS1000G) 1 TB that was its only disk is out of the machine, not reused yet. GRUB waits for a key without a keyboard on this firmware: `/etc/default/grub.d/headless.cfg` (countdown style, 5 s), placed by hand ([Proxmox host guide](/docs/guides/proxmox-hosts#headless-boot-on-pve-core)). Which storage a new guest uses: [same guide](/docs/guides/proxmox-hosts#which-storage-a-new-guest-uses-on-each-node) |
 | NetBox follows the cluster | A user timer on the workstation (`netbox-autosync.timer`, every 15 minutes, `make netbox-autosync-install`) reads the cluster and the hosts' own hardware and switch port and writes what changed (also whether a guest starts with its host), with the rules of `netbox-apply` (never deletes). A guest that is gone is flagged `Not on Proxmox`; removing a record stays `make netbox-prune`. Log: `journalctl --user -u netbox-autosync`. A successful run pushes its time to VictoriaMetrics (`AutomationJobStale`, job `netbox-autosync`, after 30 minutes without one). A root that was never applied is marked `unapplied: true` under `iac_roots` ([checklist](/docs/guides/adding-a-service)) |
@@ -101,7 +99,7 @@ IPs**: what `pve-lab.doku-lab.net` and the other node names answer on the LAN re
   `/storage/local`, `/storage/local-lvm`, `/nodes/pve-management`, `/nodes/pve-core` and vmbr0, plus `/storage/lab-vms`
   (2026-11-25); a role on `/storage/core-vms` is not recorded. Read-only cluster audit outputs: `.local/audit/2026-11-16/`.
   SSH: the lead's key `~/.ssh/id_ed25519` (public part `keys/mgmt-control-01.pub`, named after the former
-  workstation) logs in as `root` on the four new nodes; not on `.14`. Forgejo push access: the lead's personal access
+  workstation) logs in as `root` on the four cluster nodes. Forgejo push access: the lead's personal access
   token in Git's credential store (0600, moved with the home), reused by Make and the lead for pushes and Forgejo API
   calls (runner registration, dispatches); workers hold no Forgejo credential.
 - The lead session runs in Claude Code's Auto Mode with an operator-approved configuration in the account's user
@@ -163,7 +161,7 @@ when it is acted on:
   `storage-01` (VM 350, 192.168.0.50; on `pve-compute` since 2026-11-24, both disks on its storage `lab-vms`, the 2 TB
   NVMe; moved live, operator's order) exports NFS to the k3s nodes; **user data uses
   `storageClassName: nvme-shared`** (Retain), app data may use the default `local-path`. One host, one disk,
-  no backup yet. After a k3s rebuild: `make storage-csi-deploy` and `make headlamp-deploy`.
+  a daily image on the backup server. After a k3s rebuild: `make storage-csi-deploy` and `make headlamp-deploy`.
 - **M007 completed** 2026-11-17 ([TASK-018](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-018-postgresql-platform-three-patroni-vms-outside-k3s-with-a-vir.md),
   [ADR-015](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s)): shared PostgreSQL 18 (17 until 2026-11-27, [upgrade guide](/docs/guides/postgresql-major-version-upgrade-how-the-shared-cluster-move)) on
   `pg-01` (VM 361, .61, pve-core), `pg-02` (VM 362, .62, pve-compute since 2026-12-12), `pg-03` (VM 363, .63, pve-lab since 2026-12-12, the lowest failover priority: pve-lab is a buffer; on pve-compute from 2026-11-24;
@@ -176,7 +174,7 @@ when it is acted on:
   [guide](/docs/guides/postgresql-backups)): pgBackRest with WAL archiving into the Garage bucket `doku-pg-backup`, a daily
   timer, the first full backup and a restore drill on a fresh disposable VM passed. Still open: a restore to a chosen
   point in time, the key-recovery run from the recovery bundle, and the bundle's copy outside the homelab.
-- **M008 in progress** ([TASK-019](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-019-phase-on-k3s-with-the-shared-postgresql-and-migration-from-i.md)):
+- **Phase is the secret store since 2026-11-18** ([TASK-019](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-019-phase-on-k3s-with-the-shared-postgresql-and-migration-from-i.md)):
   Phase Console v2.79.0 runs at `https://phase.doku-lab.net/` (LAN only), **since 2026-12-02 on its own VM**
   `mgmt-secrets-01` (VM 308, `192.168.0.38`, `pve-management` since 2026-12-15, storage `mgmt-vms`; `pve-compute` before;
   [TASK-043](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-043-phase-on-its-own-vm-mgmt-secrets-01-under-docker-compose-beh.md)): Docker Compose
@@ -201,7 +199,7 @@ when it is acted on:
   `ansible/vars/dns.yml` on both; keepalived gives `192.168.0.20` to the one that answers DNS (the primary when both do)
   and moves it in about five seconds: change a name there, then
   `scripts/secrets.py run /dns -- make dns-configure DNS_CONFIGURE_APPROVED=yes`. The legacy AdGuard (CT200),
-  Caddy (CT204) and monitoring VM (208) no longer exist. Operator rule: one replica per k3s service for now.
+  Caddy (CT204) and monitoring VM (208) no longer exist.
 - **Edge proxy pair** since 2026-12-01 ([ADR-020](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k),
   [TASK-042](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-042-edge-proxy-pair-outside-k3s-infra-edge-01-and-infra-edge-02.md),
   [M015](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M015-recovery-critical-services-outside-k3s.md)): **every name has one front door**. A name
@@ -257,8 +255,8 @@ when it is acted on:
 - **Argo CD deployed** 2026-11-18 ([TASK-024](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-024-argo-cd-on-k3s-and-netbox-as-its-first-application.md)):
   `https://argocd.doku-lab.net` (LAN only; user `admin`, password at `/argocd` in the secret store). It keeps
   the applications of `services/argocd/apps/` in sync with `main` on Forgejo (about three minutes after
-  a push; it never deletes on its own): `netbox`, `headlamp`, `monitoring`, `phase`, `ingress` (cert-manager,
-  certificates, routes), `storage` (NFS CSI driver), `windmill`. **A service is changed by a commit, not by `helm` or
+  a push; it never deletes on its own): the list is in the
+  [service catalog](/docs/hubs/service-catalog). **A service is changed by a commit, not by `helm` or
   `kubectl apply`**: manual changes are reverted. The `<name>-deploy` Make targets now only write the Secrets
   that are not in Git and register the Application; they are needed on a rebuilt cluster or when a secret
   changes. Argo CD itself: `make argocd-deploy`. Traefik stays managed by k3s.
@@ -308,7 +306,7 @@ when it is acted on:
   (`profile.gpu_mapping`), 12 cores and Proxmox protection; its desktop's pitfalls are in TASK-028.
 - **Media services (test), parked since 2026-12-30** (#1101: stopped on `pve-core`, `onboot` 0, until the operator
   chooses their node, #1099; [un-parking](/docs/guides/media-stack#parked-since-2026-12-30)) 2026-11-27 ([TASK-036](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-036-media-stack-on-pve-infra-jellyfin-seerr-radarr-sonarr-prowla.md),
-  [guide](/docs/guides/media-stack)): one unprivileged container per service on `pve-infra` (operator's choice of
+  [guide](/docs/guides/media-stack)): one unprivileged container per service, now on `pve-core` (operator's choice of
   2026-11-26, instead of the first Compose VM): `jellyfin` 381 `.81`, `seerr` 382 `.82`, `radarr` 383 `.83`, `sonarr` 384
   `.84`, `prowlarr` 385 `.85` (root `terraform/stacks/media`, role `media_service`, native installs pinned by
   checksum). qBittorrent is the NAS's own app (`qbit-vpn`). Seerr and the three Arr tools use the shared PostgreSQL.
@@ -340,14 +338,14 @@ when it is acted on:
 [TASK-039](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-039-charcoal-titanium-one-design-system-for-the-services-interfa.md),
 [guide](/docs/guides/charcoal-titanium-the-shared-design-system-and-each-service): shared design tokens
 (`services/_shared/theme/tokens.json`, `make theme`, `make theme-check`), a static preview, and adapters for Homepage,
-Authentik, Argo CD, Forgejo (file only) and AdGuard Home. **Committed, not pushed and not deployed**: the push itself
-deploys Homepage and Authentik.
+Authentik, Argo CD, Forgejo (file only) and AdGuard Home.
 
 ## pfSense (read, and one change by hand)
 
 Since 2026-11-27 the operator lets the workstation read pfSense: its `node_exporter` package is scraped (job
 `pfsense`), and the key `~/.ssh/pfsense_ed25519` opens SSH as `admin`. **Nothing on pfSense is changed without the
-operator's go for that change.** One change so far, on the operator's go: an upload limiter of 46 Mbit/s with
+operator's go for that change.** Changes so far, each on the operator's go: the network boot entry of `pve-rack`
+(2027-01-01, removed after its installation) and an upload limiter of 46 Mbit/s with
 FQ-CoDel (the line is 400/50) and a floating match rule on WAN out, so that a saturated upload (qBittorrent on
 the NAS) queues in pfSense, which lets small flows pass first, instead of in the modem. Record and way to put it
 back: `services/pfsense/upload-limiter.php`. Backup of the configuration before it: `/root/config-before-upload-limiter.xml`

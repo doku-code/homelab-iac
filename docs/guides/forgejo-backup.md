@@ -15,7 +15,7 @@ dateCreated: '2026-12-22T00:00:00.000Z'
 
 # Forgejo backup
 
-> **ID:** GUIDE-forgejo-backup · **Type:** guide · **Status:** current · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [3e3c2ece5366](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/3e3c2ece536677202c61836a398b30a414b881b9/docs/guides/forgejo-backup.md) · `docs/guides/forgejo-backup.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/forgejo-backup.md)
+> **ID:** GUIDE-forgejo-backup · **Type:** guide · **Status:** current · **Updated:** 2026-12-24 · **Source:** Homelab/homelab-iac · commit [f8fac9863db1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f8fac9863db1d85688ca9bee58454b9605b96961/docs/guides/forgejo-backup.md) · `docs/guides/forgejo-backup.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/forgejo-backup.md)
 >
 > **Related:** [Backup and recovery](/docs/architecture/backup-and-recovery) · [Garage](/docs/guides/garage) · [TrueNAS: metrics, alerts, apps and storage as files](/docs/guides/truenas-metrics-alerts-and-apps-as-files) · [TrueNAS 25.10 periodic snapshot and replication tasks](/docs/reference/external/truenas-25-10-periodic-snapshot-and-replication-tasks) · [TASK-073 — Forgejo's database moves from the TrueNAS app's bundled PostgreSQL to the shared cluster](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-073-forgejo-s-database-moves-from-the-truenas-app-s-bundled-post.md) · [TASK-070 — Backup and recovery integration: PostgreSQL, Plane, Forgejo, Phase, Authentik, Vaultwarden, NetBox, state](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-070-backup-and-recovery-integration-postgresql-plane-forgejo-pha.md)
 
@@ -24,8 +24,7 @@ Forgejo itself serves. This guide covers what #761 declares, following the opera
 backup, `oss-archive` included, no live migration) and #743 (80 GiB on `backup-pool`; 95 since #792).
 [Backup and recovery](/docs/architecture/backup-and-recovery) places it among the other services.
 
-**State (2026-12-22): declared, not applied.** Nothing below exists on TrueNAS until the lead has read
-`make truenas-storage-plan` and applied the file. The restore exercise has not run.
+**State: applied; the copy runs since 2026-12-23.** The restore exercise has not run.
 
 ## What is copied
 

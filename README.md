@@ -10,7 +10,7 @@ editor: markdown
 
 # DokuLab documentation
 
-> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [21b69b7c7e9b](https://git.doku-lab.net/Homelab/homelab-iac/commit/21b69b7c7e9b7ec9c7d0bd575641d48029f7c506). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
+> Generated from Git by `scripts/wiki-export.py`: export of Homelab/homelab-iac at [05e22c1589d4](https://git.doku-lab.net/Homelab/homelab-iac/commit/05e22c1589d4d86f25f2777c46635be2195f737d). Each repository owns its documentation: change it there, never here. Every page names its repository, commit and path.
 
 ## Using the platform
 
@@ -19,7 +19,7 @@ What runs, where it answers and how to sign in.
 - [Service catalog](/docs/hubs/service-catalog): Every service of the platform: its site, where it runs, what signs people in and where its data lives.
 - [Network and names](/docs/hubs/network-map): Which name answers where: the LAN's DNS answers, the shared addresses and the route behind each name.
 - [Identity and secrets map](/docs/hubs/identity-and-secrets-map): Who signs in where and through what, and which secret-store path feeds which deployment.
-- By topic: [Platform services](/domains/services) (61)
+- By topic: [Platform services](/domains/services) (58)
 
 ## Operating the platform
 
@@ -29,9 +29,9 @@ The current state, the procedures, backup and recovery, what to do when somethin
 - [Operations](/docs/hubs/operations): Day-to-day procedures: where the commands are, how to take a host down, what is known to be broken.
 - [Infrastructure map](/docs/hubs/infrastructure-map): Hosts, guests and how they are wired: which machine runs what, with its size and address.
 - [Deployment map](/docs/hubs/deployment-map): What deploys what: the OpenTofu root of each guest, the playbook that configures it and the Argo CD application of each service.
-- [Backup and recovery](/docs/architecture/backup-and-recovery): Per service: data, backup mechanism, consistency, restore and its order, state, and whether a copy outside backup-pool is needed; the one-disk failure domain;…
+- [Backup and recovery](/docs/architecture/backup-and-recovery): Where backups go (TrueNAS backup-pool), what covers each service, and the recovery order after a disaster; unencrypted for now; one disk, no off-site copy.
 - [Tracing a failed request](/docs/guides/tracing-a-failed-request): How every name is checked as a person meets it (TASK-104); from a time and a name to the access line, the Authentik event and the application's log; what is re…
-- By topic: [Proxmox hosts and cluster](/domains/proxmox) (49) · [Networking and DNS](/domains/network) (17) · [TrueNAS and storage](/domains/storage) (20) · [Kubernetes and GitOps](/domains/kubernetes) (27) · [Databases and data services](/domains/data-services) (20) · [Garage object storage](/domains/garage) (17) · [Backup and recovery](/domains/recovery) (26) · [Forgejo and CI/CD](/domains/forgejo) (30) · [Procedures](/domains/procedures) (52) · [Troubleshooting](/domains/troubleshooting) (23) · [Security and access](/domains/security) (45)
+- By topic: [Proxmox hosts and cluster](/domains/proxmox) (48) · [Networking and DNS](/domains/network) (18) · [TrueNAS and storage](/domains/storage) (19) · [Kubernetes and GitOps](/domains/kubernetes) (26) · [Databases and data services](/domains/data-services) (20) · [Garage object storage](/domains/garage) (17) · [Backup and recovery](/domains/recovery) (28) · [Forgejo and CI/CD](/domains/forgejo) (29) · [Procedures](/domains/procedures) (52) · [Troubleshooting](/domains/troubleshooting) (23) · [Security and access](/domains/security) (43)
 
 ## Developing the SDKs
 
@@ -40,11 +40,11 @@ The DokuLab repositories, their published releases and how the program builds th
 - [DokuLab engineering program](/docs/architecture/dokulab-program): Roadmap, repositories, package contracts, milestones, acceptance scenarios and the registry of actual repositories, packages, versions and consumers of the Dok…
 - [CI/CD map](/docs/hubs/ci-cd-map): The Forgejo workflows, what starts them, which runner executes them and the checks they run.
 - [Engineering orchestration](/docs/guides/engineering-orchestration): How the lead Claude Code session delegates, isolates and tracks work across repositories, how many agents run at once, what a worker may touch, and how a resum…
-- By topic: [Work tracking and orchestration](/domains/plane) (29) · [SDK catalog and interfaces](/domains/sdk) (65)
+- By topic: [Work tracking and orchestration](/domains/plane) (28) · [SDK catalog and interfaces](/domains/sdk) (65)
 
 | Repository | Published revision | Status | Documents |
 |------------|--------------------|--------|-----------|
-| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [21b69b7c7e9b](https://git.doku-lab.net/Homelab/homelab-iac/commit/21b69b7c7e9b7ec9c7d0bd575641d48029f7c506) | live, public | 189 |
+| [Homelab/homelab-iac](/repositories/homelab-iac) | main at [05e22c1589d4](https://git.doku-lab.net/Homelab/homelab-iac/commit/05e22c1589d4d86f25f2777c46635be2195f737d) | live, public | 189 |
 | [doku-automation/doku-secrets-sdk](/repositories/doku-secrets-sdk) | v0.1.0 at [d161b01327a8](https://git.doku-lab.net/doku-automation/doku-secrets-sdk/commit/d161b01327a80a267cd848b18793260d1e4b0250) | public | 3 |
 | [doku-automation/doku-netbox-sdk](/repositories/doku-netbox-sdk) | v0.7.0 at [c699ccf88d63](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/commit/c699ccf88d63d4d77f73c932818eb28099939ed6) | public | 4 |
 | [doku-platform/renovate-config](/repositories/renovate-config) | v1.1.0 at [ced0678ff0ea](https://git.doku-lab.net/doku-platform/renovate-config/commit/ced0678ff0eaae510b3a960abbc9efce2b23d554) | public | 1 |
@@ -56,7 +56,7 @@ The DokuLab repositories, their published releases and how the program builds th
 Why the platform is built the way it is: the decision records and the vision they serve.
 
 - [Architecture decisions](/docs/hubs/architecture-decisions): Every decision record, its status and what it replaced.
-- [homelab-iac — project vision and overview](/docs/project-overview): Authoritative vision, rolling-rebuild strategy, target stack and roadmap M000-M012, current status, confirmed decisions vs pending technical choices; read firs…
+- [homelab-iac — project vision and overview](/docs/project-overview): Vision, principles and ways of working of the homelab, and where the rest is written; read first.
 - By topic: [Decisions and contracts](/domains/decisions) (38)
 - [Every decision record](/docs/decisions)
 
@@ -64,7 +64,7 @@ Why the platform is built the way it is: the decision records and the vision the
 
 Architecture, inventory, the maps and the external interfaces the platform uses.
 
-- [Target homelab platform architecture](/docs/architecture/platform): Layers and owners of the rebuilt homelab: Proxmox cluster, k3s, Headlamp, external NVMe storage via CSI, PostgreSQL/Patroni, Phase, Argo CD, Windmill, runner;…
+- [Platform architecture](/docs/architecture/platform): The whole system on one page: hosts today and target (pve-rack, pve-k3s-01 to 03), layers and owners, outage effects, recovery order.
 - [Infrastructure inventory](/docs/reference/infrastructure-inventory): Devices, cabling, networks, addresses and virtual machines of the homelab, generated from NetBox: change NetBox or services/netbox/inventory.yaml, not this pag…
 - [homelab-iac](/docs/home): Entry page of the documentation: what the platform is, the cluster at a glance and the maps that answer one question each.
 - [Architecture map](/docs/hubs/architecture-map): How the pieces fit: the layers from the hardware to the applications, and which tool owns which concern.

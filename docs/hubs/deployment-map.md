@@ -19,7 +19,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 > **ID:** GUIDE-map-deployment · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [129e93d7f012](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/129e93d7f012a62af73b9bb2c5615cf53b271b6c/docs/hubs/deployment-map.md) · `docs/hubs/deployment-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/deployment-map.md)
 >
-> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [Current handoff and next steps](/docs/handoff) · [ADR-003: OpenTofu for new infrastructure](/docs/decisions/adr-003-opentofu-for-new-infrastructure) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner)
+> **Related:** [Platform architecture](/docs/architecture/platform) · [Current handoff and next steps](/docs/handoff) · [ADR-003: OpenTofu for new infrastructure](/docs/decisions/adr-003-opentofu-for-new-infrastructure) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner)
 
 Three steps, each with its own tool, all started from the operator workstation through Make targets that ask for an
 explicit approval variable. Plan before apply; nothing is applied by CI except the gated deployments of the

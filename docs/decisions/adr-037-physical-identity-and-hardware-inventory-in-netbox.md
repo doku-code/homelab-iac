@@ -17,7 +17,7 @@ dateCreated: '2027-01-01T00:00:00.000Z'
 
 # ADR-037 — Physical identity and hardware inventory in NetBox
 
-> **ID:** ADR-037 · **Type:** decision · **Status:** proposed · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [b0b6f5879363](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b0b6f58793638264b8ab8eb1af6a09b4920bb721/docs/decisions/ADR-037-physical-identity-and-hardware-inventory-in-netbox.md) · `docs/decisions/ADR-037-physical-identity-and-hardware-inventory-in-netbox.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-037-physical-identity-and-hardware-inventory-in-netbox.md)
+> **ID:** ADR-037 · **Type:** decision · **Status:** proposed · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [f8fac9863db1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f8fac9863db1d85688ca9bee58454b9605b96961/docs/decisions/ADR-037-physical-identity-and-hardware-inventory-in-netbox.md) · `docs/decisions/ADR-037-physical-identity-and-hardware-inventory-in-netbox.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-037-physical-identity-and-hardware-inventory-in-netbox.md)
 >
 > **Related:** [ADR-034 — Field-level ownership of physical infrastructure data](/docs/decisions/adr-034-field-level-ownership-of-physical-infrastructure-data) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-018 — NetBox holds the physical inventory: Git says what a device is, machines report their hardware, people place it](/docs/decisions/adr-018-netbox-holds-the-physical-inventory-git-says-what-a-device-i) · [ADR-036 — Bare-metal provisioning uses the official Proxmox network installer](/docs/decisions/adr-036-bare-metal-provisioning-uses-the-official-proxmox-network-in) · [Hardware inventory: which collector, and how NetBox holds components](/docs/investigations/hardware-inventory-collectors-and-netbox-components) · [Provisioning data contracts](/docs/guides/provisioning-data-contracts)
 
@@ -54,7 +54,8 @@ being retired.
    approval.
 3. **One collector, built on maintained tools.** Ours stays for what matters here: rejecting factory placeholders and
    giving one format. Detection itself comes from standard utilities. Appliances are read through the access they
-   offer, into the same format. It only reads, and it never opens files, keys or personal data.
+   offer, into the same format. It only reads: it never updates firmware, changes a setting, or opens files,
+   keys or personal data.
 4. **NetBox is where a person looks.** Current identity, components, firmware, date and source of the last reading, and
    the changes that matter are reached from the device's page, with NetBox's own features first.
 5. **Components are Modules** in their physical bays, replacing the retired Inventory Items. A component is installed in

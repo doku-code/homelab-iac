@@ -17,7 +17,7 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 > **ID:** GUIDE-map-ci-cd · **Type:** guide · **Status:** current · **Updated:** 2026-12-07 · **Source:** Homelab/homelab-iac · commit [8274cf57e45e](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/8274cf57e45e933b2b2c3ebf6604650d25550dd4/docs/hubs/ci-cd-map.md) · `docs/hubs/ci-cd-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/ci-cd-map.md)
 >
-> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner)
+> **Related:** [Platform architecture](/docs/architecture/platform) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner)
 
 Runners, separated by trust ([ADR-025](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general),
 [guide](/docs/guides/ci-runners)): the pool runner `ci-runner-02` takes every registration a fork pull request can

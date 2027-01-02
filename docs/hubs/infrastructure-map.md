@@ -15,9 +15,9 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Infrastructure map
 
-> **ID:** GUIDE-map-infrastructure · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [cee44dc5fa9a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/cee44dc5fa9a8873c5c423decd4432a824745baf/docs/hubs/infrastructure-map.md) · `docs/hubs/infrastructure-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/infrastructure-map.md)
+> **ID:** GUIDE-map-infrastructure · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [f8fac9863db1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f8fac9863db1d85688ca9bee58454b9605b96961/docs/hubs/infrastructure-map.md) · `docs/hubs/infrastructure-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/infrastructure-map.md)
 >
-> **Related:** [Infrastructure inventory](/docs/reference/infrastructure-inventory) · [Target homelab platform architecture](/docs/architecture/platform) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)
+> **Related:** [Infrastructure inventory](/docs/reference/infrastructure-inventory) · [Platform architecture](/docs/architecture/platform) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)
 
 The picture and the tables below come from the [infrastructure inventory](/docs/reference/infrastructure-inventory),
 which `make netbox-docs` writes from NetBox; NetBox itself follows the cluster every 15 minutes. A guest that was
@@ -100,8 +100,8 @@ flowchart TB
 <!-- map:hosts:end -->
 
 `pve-lab` is the holding node: guests of a host under maintenance are parked there, experiments run there, and the
-other hosts are kept as stable as possible. `pve-management` hosts the operator workstation and stays apart
-([ADR-002](/docs/decisions/adr-002-pve-management-standalone-host)).
+other hosts are kept as stable as possible. `pve-compute` hosts the operator workstation. Where the hosts are
+going: [platform architecture](/docs/architecture/platform#hosts).
 
 ## Guests of the platform
 
@@ -144,9 +144,10 @@ NetBox only.
 
 | Address | Held by | For |
 |---|---|---|
-| 192.168.0.45 | one of the three k3s servers at a time (kube-vip) | the Kubernetes API and the ingress: every `*.doku-lab.net` name of the platform |
+| 192.168.0.45 | one of the three k3s servers at a time (kube-vip) | the Kubernetes API and the names of the applications on k3s |
+| 192.168.0.21 | `infra-edge-01` or `infra-edge-02` (keepalived) | every name served outside k3s |
 | 192.168.0.60 | the PostgreSQL leader (Patroni, keepalived) | every database client |
-| 192.168.0.20 | `dns-01` | the LAN's DNS |
+| 192.168.0.20 | `dns-01` or `dns-02` (keepalived) | the LAN's DNS |
 
 More: [network and names](/docs/hubs/network-map). Where each guest is defined and how it is applied:
 [deployment map](/docs/hubs/deployment-map).

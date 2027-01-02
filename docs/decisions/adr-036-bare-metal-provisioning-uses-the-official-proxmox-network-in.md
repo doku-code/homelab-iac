@@ -19,7 +19,7 @@ dateCreated: '2027-01-01T00:00:00.000Z'
 
 # ADR-036 — Bare-metal provisioning uses the official Proxmox network installer
 
-> **ID:** ADR-036 · **Type:** decision · **Status:** proposed · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [b0b6f5879363](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b0b6f58793638264b8ab8eb1af6a09b4920bb721/docs/decisions/ADR-036-bare-metal-provisioning-uses-the-official-proxmox-network-in.md) · `docs/decisions/ADR-036-bare-metal-provisioning-uses-the-official-proxmox-network-in.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-036-bare-metal-provisioning-uses-the-official-proxmox-network-in.md)
+> **ID:** ADR-036 · **Type:** decision · **Status:** proposed · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [f8fac9863db1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f8fac9863db1d85688ca9bee58454b9605b96961/docs/decisions/ADR-036-bare-metal-provisioning-uses-the-official-proxmox-network-in.md) · `docs/decisions/ADR-036-bare-metal-provisioning-uses-the-official-proxmox-network-in.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-036-bare-metal-provisioning-uses-the-official-proxmox-network-in.md)
 >
 > **Related:** [ADR-035 — Connected provisioning: the official installer fetches its answer once from a single-use authorization on the controller](/docs/decisions/adr-035-connected-provisioning-the-official-installer-fetches-its-an) · [ADR-037 — Physical identity and hardware inventory in NetBox](/docs/decisions/adr-037-physical-identity-and-hardware-inventory-in-netbox) · [ADR-034 — Field-level ownership of physical infrastructure data](/docs/decisions/adr-034-field-level-ownership-of-physical-infrastructure-data) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [Network boot for Proxmox installations](/docs/guides/network-provisioning) · [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation)
 
@@ -54,10 +54,12 @@ step towards erasing it.
    recognize the machine, tie an approval to one plan, protect the disks, prepare credentials, verify the result.
 2. **An approval covers one machine, one disk, one plan, once.** It expires. Older plans, changed hardware or an
    ambiguous disk are refused. A finished installation is never offered again.
-3. **Discovery is the default.** An unknown machine can be read; it can never approve itself.
+3. **Discovery is the default.** An unknown machine can be read; it can never approve itself. The goal is
+   that an unregistered machine reaches discovery by itself; today each one first needs its entry in pfSense.
 4. **One system disk, ext4.** Disks are chosen by their permanent identity. Every other disk is left alone. No mirror.
 5. **Secrets stay in Phase.** Boot files, menus and answers hold none; the root password is set over SSH after the
-   installation. Serial numbers and addresses select a machine, they do not authenticate it.
+   installation. Serial numbers and addresses select a machine, they do not authenticate it. The host accepts named SSH
+   keys only, never a copy of another machine's list.
 6. **Joining a cluster is another operation.** A standalone host stays standalone.
 7. **A host is operational after its verification**, not when the installer ends.
 
@@ -81,8 +83,10 @@ before the real password is set.
 
 ## Consequences
 
-- The older paths are removed only after a network installation is proven, first on a disposable VM, then on `pve-rack`.
-- `pve-rack` is the first host, then `pve-k3s-01` to `03`. Each physical installation needs its own approval.
+- The older paths are removed only after a network installation is proven on `pve-rack`, the first host and test machine.
+- Network, USB and remote media are ways to start the same path, not separate installers. Remote management such as Intel
+  AMT is optional, and has nothing to do with joining a cluster.
+- `pve-k3s-01` to `03` follow. Each physical installation needs its own approval.
 - Other boot media and result import stay deferred (#1291) and would reuse this path, not add a second one.
 - Procedure: [network provisioning](/docs/guides/network-provisioning). Data formats:
   [contracts](/docs/guides/provisioning-data-contracts).

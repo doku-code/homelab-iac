@@ -1,6 +1,6 @@
 ---
-title: Target homelab platform architecture
-description: 'Layers and owners of the rebuilt homelab: Proxmox cluster, k3s, Headlamp, external NVMe storage via CSI, PostgreSQL/Patroni, Phase, Argo CD, Windmill, runner; TrueNAS for backups.'
+title: Platform architecture
+description: 'The whole system on one page: hosts today and target (pve-rack, pve-k3s-01 to 03), layers and owners, outage effects, recovery order.'
 published: true
 tags:
 - architecture
@@ -8,119 +8,114 @@ tags:
 - platform
 - rebuild
 editor: markdown
-date: '2026-12-31T00:00:00.000Z'
+date: '2027-01-01T00:00:00.000Z'
 dateCreated: '2026-11-12T00:00:00.000Z'
 ---
 
-# Target homelab platform architecture
+# Platform architecture
 
-> **ID:** ARCH-platform · **Type:** architecture · **Status:** current · **Updated:** 2026-12-31 · **Source:** Homelab/homelab-iac · commit [b0b6f5879363](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/b0b6f58793638264b8ab8eb1af6a09b4920bb721/docs/architecture/platform.md) · `docs/architecture/platform.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/platform.md)
+> **ID:** ARCH-platform · **Type:** architecture · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [f8fac9863db1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f8fac9863db1d85688ca9bee58454b9605b96961/docs/architecture/platform.md) · `docs/architecture/platform.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/architecture/platform.md)
 >
-> **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Legacy homelab inventory](/docs/investigations/legacy-inventory) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [Current handoff and next steps](/docs/handoff) · [ADR-001: Rolling infrastructure rebuild](/docs/decisions/adr-001-rolling-infrastructure-rebuild) · [ADR-003: OpenTofu for new infrastructure](/docs/decisions/adr-003-opentofu-for-new-infrastructure) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [ADR-007: Archive the legacy workflow, keep live roots](/docs/decisions/adr-007-archive-legacy-workflow-keep-live-roots) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-009: Management VM as a GNOME admin workstation](/docs/decisions/adr-009-management-vm-gnome-admin-workstation) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-013: Central PostgreSQL with Patroni](/docs/decisions/adr-013-central-postgresql-patroni) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner)
+> **Related:** [homelab-iac — project vision and overview](/docs/project-overview) · [Legacy homelab inventory](/docs/investigations/legacy-inventory) · [New Proxmox cluster inventory](/docs/investigations/new-proxmox-cluster-inventory) · [Current handoff and next steps](/docs/handoff) · [ADR-001: Rolling infrastructure rebuild](/docs/decisions/adr-001-rolling-infrastructure-rebuild) · [ADR-003: OpenTofu for new infrastructure](/docs/decisions/adr-003-opentofu-for-new-infrastructure) · [ADR-004: Secrets — Phase at runtime, SOPS + age for bootstrap](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) · [ADR-005: Windmill over a versioned service catalog](/docs/decisions/adr-005-windmill-service-catalog) · [ADR-007: Archive the legacy workflow, keep live roots](/docs/decisions/adr-007-archive-legacy-workflow-keep-live-roots) · [ADR-008: Workstation bootstrap, validation-only CI](/docs/decisions/adr-008-workstation-bootstrap-ct301-validation-only) · [ADR-010: New Proxmox cluster founded on pve-management](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-012: External NVMe-backed Kubernetes storage, TrueNAS for backups, Ceph later](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) · [ADR-014: Dedicated Forgejo deployment runner](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) · [ADR-020: recovery-critical services on their own guests outside k3s, behind an edge proxy pair](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) · [ADR-023: data services — PostgreSQL first, Garage for S3, central caches and brokers, explicit exceptions](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) · [ADR-024: Proxmox Backup Server on TrueNAS, client-side encryption, the cluster side as a controlled operation](/docs/decisions/adr-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien) · [ADR-025: CI execution architecture](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general) · [ADR-030 — OpenProject owns the operational backlog after the cutover; Git keeps desired state, decisions and evidence](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g) · [ADR-034 — Field-level ownership of physical infrastructure data](/docs/decisions/adr-034-field-level-ownership-of-physical-infrastructure-data) · [ADR-036 — Bare-metal provisioning uses the official Proxmox network installer](/docs/decisions/adr-036-bare-metal-provisioning-uses-the-official-proxmox-network-in) · [ADR-037 — Physical identity and hardware inventory in NetBox](/docs/decisions/adr-037-physical-identity-and-hardware-inventory-in-netbox)
 
 ## Overview
 
-The homelab is rebuilt as a reproducible platform declared in this repository. The rebuild is
-**rolling** ([ADR-001](/docs/decisions/adr-001-rolling-infrastructure-rebuild)): the existing
-infrastructure builds its replacement, services move one at a time, and reclaimed hardware is
-reinstalled and joins the new cluster.
+DokuLab is one house network with a small Proxmox cluster, a NAS and a router, described in this repository and
+rebuilt one piece at a time ([ADR-001](/docs/decisions/adr-001-rolling-infrastructure-rebuild)). Git says what should
+exist. OpenTofu creates the guests, Ansible configures them, Argo CD runs the applications on k3s.
 
-**Proxmox → k3s → Headlamp → external NVMe-backed storage / CSI → PostgreSQL + Patroni → Phase →
-Argo CD + Windmill → applications.**
+One rule shapes the layout: **what is needed to repair a layer does not run on that layer.** The secret store, sign-on,
+monitoring, DNS, the database and the edge proxies therefore run outside k3s.
 
-This document is the target. Deployed state is in milestone and task evidence; the legacy estate is
-in [INV-legacy-inventory](/docs/investigations/legacy-inventory); the current step is in the
-[handoff](/docs/handoff).
+This page describes the system. What is being worked on now is in the [handoff](/docs/handoff).
 
 ## Structure
 
-::block-diagram
-```mermaid
-flowchart TB
-  subgraph phys["New Proxmox cluster doku-lab (ADR-010)"]
-    pm["pve-management .10<br/>workstation"]
-    pc["pve-core .11<br/>1 TB NVMe, bootstrap runner, k3s-server-02"]
-    pi["pve-infra .12<br/>left 2026-12-30, off (#1115)"]
-    pl["pve-lab .16<br/>512 GB NVMe, k3s-server-01 and -03"]
-    px["pve-compute (future)<br/>old .14 reinstalled"]
-  end
-  old["Old environment<br/>pve-lab .14 (legacy services)"]
-  subgraph store["External storage layer (ADR-012)"]
-    s1["initial NVMe-backed service<br/>outside k3s"]
-    ceph["future Ceph RBD / CephFS"]
-  end
-  subgraph k8s["k3s compute (ADR-011)"]
-    csi["CSI drivers → StorageClasses → PVCs"]
-    pg["PostgreSQL + Patroni, 3 VMs outside k3s (ADR-015)"]
-    apps["Phase, Windmill, Authentik, applications"]
-    argo["Argo CD"]
-    hl["Headlamp"]
-  end
-  ws["agent-compute-01<br/>headless workstation (since 2026-12-20)"]
-  fj["Forgejo + dedicated runner (ADR-014)"]
-  nas["TrueNAS SCALE<br/>backup destination only"]
-  pc --- s1
-  pl --- s1
-  old -. rolling migration M010 .-> phys
-  px -.-> ceph
-  s1 --> csi
-  ceph -.-> csi
-  csi --> pg
-  csi --> apps
-  pg --> apps
-  fj --> argo
-  argo --> apps
-  ws --> fj
-  ws --> hl
-  s1 -. backups .-> nas
-  pg -. database backups .-> nas
-  apps -. application backups .-> nas
+```text
+people and agents -> OpenProject (what to do)
+                  -> Forgejo (what should exist: code, decisions, CI)
+                       |
+                       +-> Argo CD ------------------------------------> applications on k3s
+                       +-> workstation: OpenTofu -> guests -> Ansible -> services outside k3s
+
+  applications      on k3s: NetBox, OpenProject, Windmill, Wiki.js, Penpot, Homepage ...
+  outside k3s       DNS pair, edge pair, Phase, Authentik, Vaultwarden, monitoring, network boot
+  data              PostgreSQL (3 members), storage-01 (k3s volumes), Garage on the NAS (objects)
+  guests            virtual machines and containers on Proxmox VE
+  hosts             Proxmox cluster doku-lab, standalone Proxmox hosts, TrueNAS, pfSense, switch
 ```
-::
 
 ### Layers and owners
 
-Each layer has one owner; a tool never writes objects another layer owns.
+Each layer has one owner; a tool never writes what another layer owns.
 
-| # | Layer | Technology | Owns | Never does |
-|---|-------|------------|------|------------|
-| 1 | Physical infrastructure | Proxmox VE cluster on `pve-management`, `pve-core`, reclaimed hosts ([ADR-010](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management)) | Compute, local NVMe, bridges | Application stacks or ad-hoc NFS exports on hypervisors |
-| — | Provisioning / OS config | OpenTofu `bpg/proxmox` ([ADR-003](/docs/decisions/adr-003-opentofu-for-new-infrastructure)) / Ansible | VMs, disks, NICs / packages, users, k3s install | App topology |
-| 2 | Kubernetes compute | k3s, embedded etcd ([ADR-011](/docs/decisions/adr-011-k3s-first-argocd-headlamp)) | Workload scheduling | Hold persistent data on its VM disks |
-| 3 | Persistent storage | NVMe-backed service external to k3s; Ceph later ([ADR-012](/docs/decisions/adr-012-external-nvme-storage-truenas-backups)) | Volumes, their failure domain | Depend on the k3s cluster it serves |
-| 4 | CSI integration | CSI driver of the chosen backend; StorageClasses (`nvme-block`, `nvme-shared`, later `ceph-rbd`, `cephfs`) | Dynamic PVC provisioning | Exist for a backend that does not support it |
-| 5 | Central database | PostgreSQL 18 + Patroni on three VMs outside k3s, virtual IP 192.168.0.60 ([ADR-015](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s), [ADR-013](/docs/decisions/adr-013-central-postgresql-patroni)) | Per-application databases, roles, replication; the default for every application's database ([ADR-023](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage), [data services](/docs/architecture/data-services)) | Bootstrap k3s, store data on TrueNAS |
-| 6 | Applications | Phase ([ADR-004](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap)), Windmill, Authentik, migrated services; Compose only for bootstrap exceptions | Their configuration | — |
-| 7 | Management tools | Headlamp (UI), Argo CD (GitOps), Windmill (workflows, [ADR-005](/docs/decisions/adr-005-windmill-service-catalog)), Forgejo + dedicated runner ([ADR-014](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner)), workstation `agent-compute-01` (before it `mgmt-control-01`, [ADR-009](/docs/decisions/adr-009-management-vm-gnome-admin-workstation)) | Inspect / reconcile / automate / execute | Duplicate each other or OpenTofu/Ansible |
-| — | Inventory and IPAM | NetBox on k3s ([ADR-016](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)); `scripts/netbox-sync.py` | The list of machines, hosts, addresses and ranges; what a person validated | Sit in the bootstrap path, hold credentials, write to Git or Proxmox |
-| 8 | Backup storage | TrueNAS SCALE (and PBS for guests: a VM on TrueNAS, [guide](/docs/guides/proxmox-backup-server-on-truenas-install-configure-register), [ADR-024](/docs/decisions/adr-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien)) | Storage, VM, database and application backups | Provide live PVCs (no TrueNAS CSI/NFS/iSCSI for applications) |
-| — | Edge, identity, observability | Caddy and/or ingress, AdGuard Home, pfSense; Authentik on k3s ([ADR-017](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)); VictoriaMetrics, Loki, Grafana | HTTPS, DNS, routing; single sign-on (applications and groups from Git, people in Authentik); metrics, logs, alerts | Sit in the bootstrap path; replace a service's local administrator |
+| Layer | What it is | Owner | Decision |
+|---|---|---|---|
+| Network | one LAN, no VLAN for now; pfSense is router, firewall and the only DHCP server | the operator | |
+| Physical installation | network boot, then the official Proxmox VE installer | `doku_proxmox_bootstrap`, one approval per machine | [ADR-036](/docs/decisions/adr-036-bare-metal-provisioning-uses-the-official-proxmox-network-in) |
+| Hypervisors | cluster `doku-lab` and standalone hosts | Proxmox VE | [ADR-010](/docs/decisions/adr-010-new-proxmox-cluster-on-pve-management) |
+| Guests | virtual machines and containers | OpenTofu creates, Ansible configures | [ADR-003](/docs/decisions/adr-003-opentofu-for-new-infrastructure) |
+| Services outside k3s | what repairs the cluster or must survive its outage, one guest each | OpenTofu and Ansible | [ADR-020](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) |
+| Applications | everything else, on k3s, one replica each for now | Argo CD, from `services/` | [ADR-011](/docs/decisions/adr-011-k3s-first-argocd-headlamp) |
+| Databases | PostgreSQL with Patroni, three members, one address | Ansible | [ADR-015](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) |
+| k3s volumes | NFS from `storage-01`, on NVMe; never from TrueNAS | OpenTofu, Ansible, CSI | [ADR-012](/docs/decisions/adr-012-external-nvme-storage-truenas-backups) |
+| Objects | S3 buckets in Garage, on TrueNAS | `services/garage/buckets.yaml` | [ADR-023](/docs/decisions/adr-023-data-services-postgresql-first-on-the-shared-cluster-garage) |
+| Secrets | Phase; an encrypted recovery bundle for the bootstrap paths | `scripts/secrets.py` | [ADR-004](/docs/decisions/adr-004-secrets-phase-runtime-sops-bootstrap) |
+| Sign-on | Authentik; every service keeps a local administrator | applications in Git, people in Authentik | [ADR-017](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in) |
+| Names and entry | AdGuard Home pair; Traefik in k3s for its applications, the edge pair for everything else | Ansible, Argo CD | [ADR-020](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) |
+| Inventory and addresses | NetBox: physical devices, addresses, hardware | Git, people and discovery, field by field | [ADR-016](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f), [ADR-034](/docs/decisions/adr-034-field-level-ownership-of-physical-infrastructure-data), [ADR-037](/docs/decisions/adr-037-physical-identity-and-hardware-inventory-in-netbox) |
+| Source and CI | Forgejo, on TrueNAS; validation runners hold no infrastructure credential | Git | [ADR-014](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner), [ADR-025](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general) |
+| Monitoring | VictoriaMetrics, Loki, Grafana, alerts | Ansible; agents on every guest | [ADR-020](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k) |
+| Backups | Proxmox Backup Server and `backup-pool`, on TrueNAS | [backup and recovery](/docs/architecture/backup-and-recovery) | [ADR-024](/docs/decisions/adr-024-backups-go-to-proxmox-backup-server-on-truenas-without-clien) |
+| Work and forms | OpenProject holds the backlog; Windmill runs forms and schedules and is never required | the operator and the lead | [ADR-030](/docs/decisions/adr-030-openproject-owns-the-operational-backlog-after-the-cutover-g), [ADR-005](/docs/decisions/adr-005-windmill-service-catalog) |
 
-Secrets: Phase since 2026-11-18 (M008), with an age-encrypted recovery bundle for the bootstrap paths.
+**TrueNAS has three jobs:** it receives every durable backup, it serves Garage's objects, and it still runs Forgejo,
+Nextcloud and Plex. It never serves k3s volumes or the shared PostgreSQL.
 
-Inventory data has one authority per kind (ADR-016): Git for what the OpenTofu roots define, NetBox for
-physical devices and for everything a person validated, the Proxmox API for what is merely observed.
+**The workstation** is `agent-compute-01`, a VM on `pve-compute`. It holds the OpenTofu states and applies
+infrastructure. Heavy validation runs on `pve-compute`, not on the other hosts.
 
 ### Hosts
 
-Verified facts: [INV-new-proxmox-cluster-inventory](/docs/investigations/new-proxmox-cluster-inventory) (a snapshot of
-2026-11-16 with four nodes; since 2026-11-24 the cluster has five: `pve-compute` .14 joined, as the table shows).
+| Host | Address | Today | Target |
+|---|---|---|---|
+| `pve-core` | .11 | cluster; main infrastructure guests | stays |
+| `pve-compute` | .14 | cluster; heavy work, workstation, runners, `storage-01` | stays; later replaced by a server platform, which will be another device |
+| `pve-k3s-01`, `-02`, `-03` | not installed | | join the cluster; each carries one k3s server and one PostgreSQL member |
+| `pve-management` | .10 | cluster; Phase, Vaultwarden, one k3s server, monitoring for now | leaves; the machine becomes the dedicated pfSense router |
+| `pve-lab` | .16 | cluster; a buffer, nothing the platform cannot lose | leaves |
+| `pve-rack` | .12 | out of the cluster, to be installed (the former `pve-infra`, same machine) | standalone for good; rack display and rack tools |
+| `pve-test` | not installed | | standalone; today's pfSense machine, for experiments |
+| TrueNAS | .13 | NAS | stays |
 
-| Host | Now | Target |
-|------|-----|--------|
-| `pve-management` 192.168.0.10 | New cluster; i5-10500T, 32 GB; guests on `mgmt-vms` (thin pool on `vg_mgmt_vms`) | Management node: since 2026-12-30 `infra-observability-01` (VM 355) for a while (#1101; [handoff](/docs/handoff)); since 2026-12-14/15 the secret store `mgmt-secrets-01` (VM 308), the password manager `mgmt-vault-01` (CT 309) and k3s server `k3s-server-01` (VM 310, .40; the ingress and API answer on the shared address .45, whichever server holds it), moved from `pve-compute` (WP #594). Its network port loses inbound frames ([known issue](/docs/issues/bursts-of-full-size-frames-are-lost-on-the-way-into-the-inte)): no application workload prefers `k3s-server-01` meanwhile |
-| `pve-core` 192.168.0.11 | New cluster; i7-11700, 32 GB, 256 GB NVMe for Proxmox and 1 TB NVMe for the guests (`core-vms`, since 2026-12-06), a 25 Gb SFP28 card | PostgreSQL member `pg-01` (VM 361, M007), k3s server `k3s-server-02` (VM 311, .41), Authentik `infra-identity-01` (VM 354, since 2026-12-12), LAN DNS `dns-01` (VM 370, AdGuard Home, primary of the LAN's DNS address), a Tailscale router; since 2026-12-30 (#1101) `home-assistant-01` (VM 390) and the six media containers, parked: stopped, `onboot` 0, not started before the operator chooses their node (#1099; [guide](/docs/guides/media-stack)) |
-| `pve-rack` 192.168.0.12 (the former `pve-infra`) | Out of the cluster since 2026-12-30; same machine and NetBox record, renamed on 2027-01-01, status planned; N5095A, 16 GB, one 256 GB SATA SSD | To be installed over the network, standalone permanently (#1189, [ADR-036](/docs/decisions/adr-036-bare-metal-provisioning-uses-the-official-proxmox-network-in)). No guest since 2026-12-30: its ten guests moved before it leaves the cluster (#1100, #1101): `infra-observability-01` to `pve-management`, `home-assistant-01` and the six media containers (parked) to `pve-core`, `infra-edge-01` and `ts-router-02` to `pve-compute`. It held the media services from 2026-11-27, with the node's graphics device and the NAS mounted read-only ([guide](/docs/guides/media-stack)) |
-| `pve-lab` 192.168.0.16 | New cluster; Ryzen 7 6800H, 32 GB DDR5, 512 GB NVMe, 2.5 GbE. **A buffer** (the operator, 2026-12-12): experiments and extra redundancy, no service the platform cannot lose; SSH is its only remote access | k3s server `k3s-server-03` (VM 312, .42, until a new machine replaces it); PostgreSQL member `pg-03` (VM 363, lowest failover priority, since 2026-12-12); `dns-02` (VM 371, .71), the standby of the LAN's DNS address; the disposable slots. The pool runner `ci-runner-02` (VM 304, .34, ADR-025) goes to the node the memory preflight accepts; by the repository's figures pve-lab has no room for it beside the slots |
-| `pve-compute` 192.168.0.14 | New cluster since 2026-11-24 (the old environment's host, renamed); Ryzen 9 9950X3D, 32 GB, 256 GB NVMe for Proxmox (since 2026-12-06) and 2 TB NVMe for the guests (`lab-vms`), 10 Gb | The heavy work: since 2026-12-30 `infra-edge-01` (CT 372) and `ts-router-02` (CT 307) (#1101); both runners (`deploy-runner-01` VM 302, `ci-runner-01` VM 303, the trusted CI runner of ADR-025), PostgreSQL member `pg-02` (VM 362, since 2026-12-12), shared storage `storage-01` (VM 350, NFS for k3s user data, disks on the 2 TB NVMe, storage `lab-vms`); the merge gate's validation guest `validation-01` (VM 305, .35, 12 vCPUs, 3500 MiB by default, at least 2560; root `terraform/stacks/validation-guest`, not applied yet): the lead runs the gate's steps units there over SSH, no credential on it, no Forgejo runner ([guide](/docs/guides/validation-guest), TASK-118); the operator workstation `agent-compute-01` (VM 300, .30, headless, since 2026-12-20; [guide](/docs/guides/agent-compute)); the operator's stopped desktop VMs (501–503, 700, 701) |
-| `pve-k8s-01/02` | Legacy | Reclaimed after migration |
-| TrueNAS SCALE | Serves Forgejo and datasets | Backup destination; current apps stay until replaced |
+The cluster has four members and needs three to keep its quorum. The target is five: `pve-core`, `pve-compute` and the
+three `pve-k3s` hosts.
 
-One host is named `pve-lab` (.16) since the old one was renamed `pve-compute` on 2026-11-24; always use the IP, the
-node names' DNS answers are not recorded (the [handoff](/docs/handoff) says what to read). Four nodes since
-`pve-infra` left on 2026-12-30 (#1115), four votes, quorum 3, so one node may fail until `pve-k3s-01` joins (five
-votes before, 5 of 5 read by the lead with `pvecm status` on 2026-12-07); one
-corosync link and one SSD per node mean no physical HA is claimed (M011).
+**Order.** (1) `pve-rack`. (2) `pve-k3s-01`, then `pve-lab` is emptied. (3) `pve-k3s-02`, then `pve-management` is
+emptied. (4) `pve-k3s-03`. (5) The router moves, `pve-test` is installed, `pve-compute` is replaced.
+
+**Rules for the move.**
+
+- A host is emptied only after its replacement is verified. Each physical step has its own approval.
+- Powering off `pve-rack` interrupts nothing essential: no DNS, proxy, k3s, database, sign-on or main monitoring there.
+- An installed host is standalone. Joining the cluster is a separate operation.
+- On a `pve-k3s` host the installation writes the system disk only. A second NVMe is separate storage for the guests.
+- No network segmentation and no external quorum device until a need is shown.
+- One disk and one cluster link per host: no physical high availability is claimed.
+
+### When something is down
+
+| Down | Stops | Keeps working |
+|---|---|---|
+| k3s | its applications (NetBox, OpenProject, wiki, Homepage, Windmill) | DNS, edge names, Phase, Authentik, Vaultwarden, monitoring, Forgejo, PostgreSQL |
+| TrueNAS | Forgejo, Garage's objects, backups, network installation, Nextcloud, Plex | guests, k3s and what it already runs, PostgreSQL |
+| PostgreSQL | Phase, Authentik, Vaultwarden, Grafana and most applications | DNS, edge, k3s itself; the recovery bundle replaces Phase |
+| Phase | deployments that need a secret | everything that runs; the recovery bundle holds the bootstrap secrets |
+| NetBox, OpenProject or Windmill | their own functions | every deployment: no OpenTofu root needs them |
+| The workstation | deployments | everything that runs |
+
+**Recovery order:** Git and the recovery bundle, then the backup server and Garage, the edge pair, PostgreSQL, Phase,
+DNS and k3s, then the applications ([details](/docs/architecture/backup-and-recovery#key-flows)).
 
 ### Physical hosts: from the network to the inventory
 
@@ -152,7 +147,7 @@ Infrastructure code keeps the `terraform/` tree: new roots are OpenTofu roots un
 ([shared building blocks](/docs/guides/shared-building-blocks)); legacy roots stay on Terraform
 until migrated ([ADR-007](/docs/decisions/adr-007-archive-legacy-workflow-keep-live-roots)).
 Ansible roles under `ansible/roles/`, workflows under `.forgejo/workflows/`, Kubernetes manifests and
-Helm values reconciled by Argo CD in a directory chosen in M004/M009.
+Helm values in `services/`, reconciled by Argo CD.
 
 ### State
 
@@ -163,7 +158,7 @@ in Git. A shared backend is decided only when the dedicated runner must apply (T
 
 - **New service:** define the deployment (manifests or Helm values) → Argo CD reconciles it on k3s →
   PVCs from the external NVMe-backed StorageClass → database and role on the central PostgreSQL →
-  secrets from Phase (Infisical until then) → ingress/DNS → health check. Windmill may trigger the
+  secrets from Phase → ingress/DNS → health check. Windmill may trigger the
   workflow; every step stays runnable from the workstation.
 - **Migrate a service (M010):** deploy the replacement, copy its data, configure database and secrets,
   validate, cut over, retire the old workload only after validation.
@@ -174,8 +169,9 @@ in Git. A shared backend is decided only when the dedicated runner must apply (T
   read-only → `make netbox-plan` shows the difference and what needs a decision → `make netbox-apply`
   writes it. Ansible runs across roots read `ansible/inventories/netbox.yml`; each root's own
   configuration run keeps the inventory from its OpenTofu output, so nothing needs NetBox to be rebuilt.
-- **Reclaim a host:** confirm it is empty → guard legacy roots → reinstall Proxmox → join the cluster
-  → add k3s and storage capacity.
+- **Reclaim a host:** its replacement is verified → its guests have moved → it leaves the cluster → network installation
+  ([procedure](/docs/guides/network-provisioning)) → verified as a standalone host. Joining the cluster, if it is meant to, is a
+  separate approved operation.
 
 ## Constraints
 
@@ -183,5 +179,5 @@ in Git. A shared backend is decided only when the dedicated runner must apply (T
   explicit operator approval of that operation.
 - Never destroy an original workload or its data before the replacement works.
 - Single-host storage is never labelled HA; no Ceph on too few nodes.
-- Validation CI receives no infrastructure credentials; CT301 stays validation-only.
+- Validation runners receive no infrastructure credentials.
 - Verify licences and self-hosting support (Phase, operators, charts) when their milestone starts.

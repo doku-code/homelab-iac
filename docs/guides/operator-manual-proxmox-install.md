@@ -15,11 +15,13 @@ dateCreated: '2027-01-01T00:00:00.000Z'
 
 # Install Proxmox VE by hand from the official ISO
 
-> **ID:** GUIDE-operator-manual-proxmox-install · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [67de3f7e743b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/67de3f7e743be06171779c541c014a270453f694/docs/guides/operator-manual-proxmox-install.md) · `docs/guides/operator-manual-proxmox-install.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/operator-manual-proxmox-install.md)
+> **ID:** GUIDE-operator-manual-proxmox-install · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [f8fac9863db1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f8fac9863db1d85688ca9bee58454b9605b96961/docs/guides/operator-manual-proxmox-install.md) · `docs/guides/operator-manual-proxmox-install.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/operator-manual-proxmox-install.md)
 >
-> **Related:** [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation) · [Beelink mini PC (`pve-rack`, former `pve-infra`): operator procedure, phases A to M](/docs/guides/operator-procedure-pve-rack) · [ThinkStation P340 Tiny with Intel AMT: operator procedure, phases A to M](/docs/guides/operator-procedure-p340-amt) · [Discovery and installation USB sticks: preparation on the Mac](/docs/guides/operator-media-preparation-mac)
+> **Related:** [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation) · [`pve-rack`: first physical installation](/docs/guides/operator-procedure-pve-rack) · [ThinkStation P340 Tiny with Intel AMT: operator procedure, phases A to M](/docs/guides/operator-procedure-p340-amt) · [Discovery and installation USB sticks: preparation on the Mac](/docs/guides/operator-media-preparation-mac)
 
-**Ready to use.** One ordinary stick for every machine. It holds no password and no key. Nothing is erased until you
+**Fallback.** The normal path is [network provisioning](/docs/guides/network-provisioning).
+
+One ordinary stick for every machine. It holds no password and no key. Nothing is erased until you
 press **Install** on the last screen. The installer's screens come from Proxmox's own guide; they have not been seen on
 our machines yet, and no Mac command here was run on a Mac.
 

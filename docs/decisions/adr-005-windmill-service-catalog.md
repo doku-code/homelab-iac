@@ -17,7 +17,7 @@ dateCreated: '2026-11-12T00:00:00.000Z'
 
 > **ID:** ADR-005 · **Type:** decision · **Status:** accepted · **Updated:** 2026-12-22 · **Source:** Homelab/homelab-iac · commit [f71dc71a3c8b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f71dc71a3c8b0ed1fe410ba5a76eb4443e97bf38/docs/decisions/ADR-005-windmill-service-catalog.md) · `docs/decisions/ADR-005-windmill-service-catalog.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/decisions/ADR-005-windmill-service-catalog.md)
 >
-> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [TASK-006 — Target repository layout, OpenTofu toolchain and management Make targets](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-006-target-layout-and-service-contract.md) · [M003 — Dedicated Forgejo deployment runner](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M003-deployment-runner.md)
+> **Related:** [Platform architecture](/docs/architecture/platform) · [TASK-006 — Target repository layout, OpenTofu toolchain and management Make targets](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-006-target-layout-and-service-contract.md) · [M003 — Dedicated Forgejo deployment runner](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M003-deployment-runner.md)
 
 > Note of 2026-12-22 (#781): no `services/<service>/service.yaml` exists. The catalog is realised as per-service files (`services/<service>/access.yaml`, thirteen of them, `services/data-services.yaml`, `services/os-patching/inventory.yaml`, …).
 

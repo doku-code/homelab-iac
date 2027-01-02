@@ -8,7 +8,7 @@ editor: markdown
 
 # homelab-iac
 
-> **Source:** Homelab/homelab-iac · commit [3bb5987d377a](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/3bb5987d377a4c2b19d02b46418c514ded2c40f0/README.md) · `README.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/README.md)
+> **Source:** Homelab/homelab-iac · commit [f8fac9863db1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f8fac9863db1d85688ca9bee58454b9605b96961/README.md) · `README.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/README.md)
 
 Infrastructure as Code for DokuLab, a self-hosted homelab rebuilt in place into a reproducible platform: the
 running infrastructure provisions its replacement, one service at a time, with validation and a rollback path.
@@ -18,6 +18,8 @@ What it manages today, each concern with one owner ([platform architecture](/doc
 - **Proxmox cluster `doku-lab`** (four nodes): guests are OpenTofu roots under [`terraform/stacks/`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/terraform/stacks/)
   (`bpg/proxmox`); a few older roots still run Terraform until they are migrated
   ([ADR-003](/docs/decisions/adr-003-opentofu-for-new-infrastructure)).
+- **Physical hosts** are installed over the network with the official Proxmox VE installer, after a read-only discovery
+  and one approval per machine ([procedure](/docs/guides/network-provisioning)).
 - **Ansible** ([`ansible/`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/ansible/)) configures the guests: operating system, users, SSH, runners, prerequisites.
 - **k3s and Argo CD** run the applications ([`services/argocd/apps/`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/services/argocd/apps/)); what must survive
   the cluster's outage runs on its own guest outside it
@@ -30,8 +32,9 @@ What it manages today, each concern with one owner ([platform architecture](/doc
   ([ADR-016](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f),
   [ADR-017](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)).
 
-Infrastructure is applied only from the operator's workstation, through Make targets that each need their own
-approval variable; CI never holds infrastructure credentials.
+Infrastructure is applied from the operator's workstation, through Make targets that each need their own approval
+variable. Validation CI holds no infrastructure credential; the separate deployment runner can apply one disposable
+test root, after an approval.
 
 ## Start here
 

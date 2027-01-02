@@ -15,9 +15,9 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Service catalog
 
-> **ID:** GUIDE-map-services · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [f65a191d4c08](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f65a191d4c082c18e694ff03982ddbad2b918161/docs/hubs/service-catalog.md) · `docs/hubs/service-catalog.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/service-catalog.md)
+> **ID:** GUIDE-map-services · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [f8fac9863db1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f8fac9863db1d85688ca9bee58454b9605b96961/docs/hubs/service-catalog.md) · `docs/hubs/service-catalog.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/service-catalog.md)
 >
-> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
+> **Related:** [Platform architecture](/docs/architecture/platform) · [ADR-011: k3s first, Argo CD for GitOps, Headlamp for administration](/docs/decisions/adr-011-k3s-first-argocd-headlamp) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
 ## On k3s, under Argo CD
 
@@ -50,9 +50,18 @@ on <https://argocd.doku-lab.net>.
 |---|---|---|
 | PostgreSQL 18 with Patroni | `pg-01`, `pg-02`, `pg-03`; clients use 192.168.0.60 | The applications' data must not depend on the cluster that runs them ([ADR-015](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s)) |
 | NFS volumes | `storage-01` | Same reason ([ADR-012](/docs/decisions/adr-012-external-nvme-storage-truenas-backups)) |
-| DNS for the LAN, AdGuard Home | `dns-01`, 192.168.0.20 | The cluster needs names to start |
+| DNS for the LAN, AdGuard Home | `dns-01`, `dns-02`; 192.168.0.20 | The cluster needs names to start |
 | Forgejo runners | pool `ci-runner-02` (public repositories, fork pull requests; no credentials, no host path), trusted `ci-runner-01` (private repositories; the publication label, off by default), `deploy-runner-01` (gated deployments); [guide](/docs/guides/ci-runners) | Separated by trust ([ADR-014](/docs/decisions/adr-014-dedicated-forgejo-deployment-runner), [ADR-025](/docs/decisions/adr-025-ci-execution-architecture-one-validation-label-on-a-general)) |
 | Tailscale subnet routers | `ts-router-01`, `ts-router-02` | Remote access must outlive the cluster |
+| Phase, the secret store | `mgmt-secrets-01` | Needed to repair the cluster ([ADR-020](/docs/decisions/adr-020-recovery-critical-services-run-on-their-own-guests-outside-k)) |
+| Authentik, sign-on | `infra-identity-01` | Same; only its sign-in routes are on k3s |
+| Vaultwarden, passwords | `mgmt-vault-01` | Same |
+| VictoriaMetrics, Loki, Grafana | `infra-observability-01` | Must see the cluster's outage |
+| Edge proxies | `infra-edge-01`, `infra-edge-02`; 192.168.0.21 | Front door of every name outside k3s |
+| Network boot | `infra-provisioning-01` | Installs hosts ([ADR-036](/docs/decisions/adr-036-bare-metal-provisioning-uses-the-official-proxmox-network-in)) |
+| Garage (S3), Proxmox Backup Server | TrueNAS | Objects and backups |
+| Home Assistant | `home-assistant-01` | Its own operating system |
+| Jellyfin, Seerr, Radarr, Sonarr, Prowlarr | containers on `pve-core`, stopped | Parked ([guide](/docs/guides/media-stack)) |
 | Forgejo, Nextcloud, Plex, qBittorrent | TrueNAS applications | Not part of the migration; reached through the edge proxy pair ([`edge.yml`](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/ansible/vars/edge.yml)) |
 
 Which name leads where: [network and names](/docs/hubs/network-map). How a service is deployed:

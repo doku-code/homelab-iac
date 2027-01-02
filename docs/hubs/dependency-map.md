@@ -15,9 +15,9 @@ dateCreated: '2026-11-25T00:00:00.000Z'
 
 # Dependency map
 
-> **ID:** GUIDE-map-dependencies · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [e4417b87df33](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/e4417b87df3355704bc2fe084cf297ffe7a32c85/docs/hubs/dependency-map.md) · `docs/hubs/dependency-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/dependency-map.md)
+> **ID:** GUIDE-map-dependencies · **Type:** guide · **Status:** current · **Updated:** 2026-11-25 · **Source:** Homelab/homelab-iac · commit [f8fac9863db1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f8fac9863db1d85688ca9bee58454b9605b96961/docs/hubs/dependency-map.md) · `docs/hubs/dependency-map.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/hubs/dependency-map.md)
 >
-> **Related:** [Target homelab platform architecture](/docs/architecture/platform) · [ADR-001: Rolling infrastructure rebuild](/docs/decisions/adr-001-rolling-infrastructure-rebuild) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
+> **Related:** [Platform architecture](/docs/architecture/platform) · [ADR-001: Rolling infrastructure rebuild](/docs/decisions/adr-001-rolling-infrastructure-rebuild) · [ADR-015: PostgreSQL runs on three Patroni VMs outside k3s](/docs/decisions/adr-015-postgresql-runs-on-three-patroni-vms-outside-k3s) · [ADR-017: Authentik is the single sign-on of the platform, declared in Git, never a bootstrap dependency](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)
 
 ## At run time
 
@@ -28,38 +28,38 @@ cluster is down.
 ```mermaid
 flowchart BT
   proxmox["Proxmox hosts"]
-  dns["dns-01"] --> proxmox
+  nas["TrueNAS<br/>Forgejo, Garage, backups"]
+  dns["DNS pair"] --> proxmox
+  edge["Edge proxy pair"] --> proxmox
   storage["storage-01, NFS"] --> proxmox
   pg["PostgreSQL, Patroni"] --> proxmox
-  k3s["k3s servers"] --> proxmox
-  k3s --> dns
-  ingress["Traefik, cert-manager"] --> k3s
+  core["Phase, Authentik, Vaultwarden, Grafana"] --> pg
+  core -. names .-> edge
+  forgejo["Forgejo"] --> nas
+  forgejo -. name .-> edge
+  k3s["k3s servers"] --> dns
+  k3s --> proxmox
   argo["Argo CD"] --> k3s
-  argo --> forgejo["Forgejo on TrueNAS"]
-  authentik["Authentik"] --> pg
-  authentik --> ingress
-  apps["NetBox, Phase, Wiki.js,<br/>Windmill, Vaultwarden"] --> pg
+  argo --> forgejo
+  apps["Applications on k3s"] --> k3s
+  apps --> pg
   apps --> storage
-  apps --> ingress
-  apps -. sign-in .-> authentik
-  monitoring["VictoriaMetrics, Loki, Grafana"] --> k3s
-  monitoring -. sign-in .-> authentik
-  forgejo --> ingress
+  apps -. sign-in .-> core
 ```
 ::
 
 - Every service keeps a local administrator: Authentik being down locks nobody out of the tools that repair it
   ([ADR-017](/docs/decisions/adr-017-authentik-is-the-single-sign-on-of-the-platform-declared-in)).
 - No OpenTofu root needs NetBox to plan or apply ([ADR-016](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)).
-- Forgejo is reached through the ingress of the cluster it feeds: Argo CD keeps running what it already applied
+- Forgejo is reached through the edge pair, outside the cluster it feeds. Argo CD keeps running what it already applied
   when Forgejo is away, and the workstation holds a full clone.
 
 ## Start order after a full stop
 
-1. pfSense, the switch, the Proxmox hosts.
-2. `dns-01`, then `storage-01` and the three PostgreSQL members.
-3. The k3s servers; the shared address moves to whichever answers first.
-4. Argo CD and the services follow by themselves.
+1. pfSense, the switch, TrueNAS, the Proxmox hosts.
+2. The DNS pair and the edge pair, then `storage-01` and the three PostgreSQL members.
+3. Phase and Authentik, then the k3s servers.
+4. Argo CD and the applications follow by themselves.
 
 Taking one host down for maintenance: see [operations](/docs/hubs/operations).
 

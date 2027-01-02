@@ -16,14 +16,14 @@ dateCreated: '2026-12-31T00:00:00.000Z'
 
 # Discovery and installation USB sticks: preparation on the Mac
 
-> **ID:** GUIDE-operator-media-preparation-mac · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [67de3f7e743b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/67de3f7e743be06171779c541c014a270453f694/docs/guides/operator-media-preparation-mac.md) · `docs/guides/operator-media-preparation-mac.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/operator-media-preparation-mac.md)
+> **ID:** GUIDE-operator-media-preparation-mac · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [f8fac9863db1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f8fac9863db1d85688ca9bee58454b9605b96961/docs/guides/operator-media-preparation-mac.md) · `docs/guides/operator-media-preparation-mac.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/operator-media-preparation-mac.md)
 >
-> **Related:** [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation) · [ThinkStation P340 Tiny with Intel AMT: operator procedure, phases A to M](/docs/guides/operator-procedure-p340-amt) · [Beelink mini PC (`pve-rack`, former `pve-infra`): operator procedure, phases A to M](/docs/guides/operator-procedure-pve-rack)
+> **Related:** [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation) · [ThinkStation P340 Tiny with Intel AMT: operator procedure, phases A to M](/docs/guides/operator-procedure-p340-amt) · [`pve-rack`: first physical installation](/docs/guides/operator-procedure-pve-rack)
 
 Date: 2026-12-31. For the Beelink and the three P340 Tiny machines.
 
-**To install now, use [Install Proxmox VE by hand from the official ISO](/docs/guides/operator-manual-proxmox-install)** (2027-01-01): one ordinary stick, ready. This document is the
-automated route, for later.
+**Fallback only** ([ADR-036](/docs/decisions/adr-036-bare-metal-provisioning-uses-the-official-proxmox-network-in)): use it when a
+machine cannot start from the network. The normal path is [network provisioning](/docs/guides/network-provisioning).
 
 State of this document:
 

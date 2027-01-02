@@ -16,9 +16,9 @@ dateCreated: '2026-12-31T00:00:00.000Z'
 
 # ThinkStation P340 Tiny with Intel AMT: operator procedure, phases A to M
 
-> **ID:** GUIDE-operator-procedure-p340-amt · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [67de3f7e743b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/67de3f7e743be06171779c541c014a270453f694/docs/guides/operator-procedure-p340-amt.md) · `docs/guides/operator-procedure-p340-amt.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/operator-procedure-p340-amt.md)
+> **ID:** GUIDE-operator-procedure-p340-amt · **Type:** guide · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [f8fac9863db1](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/f8fac9863db1d85688ca9bee58454b9605b96961/docs/guides/operator-procedure-p340-amt.md) · `docs/guides/operator-procedure-p340-amt.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/operator-procedure-p340-amt.md)
 >
-> **Related:** [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation) · [Beelink mini PC (`pve-rack`, former `pve-infra`): operator procedure, phases A to M](/docs/guides/operator-procedure-pve-rack) · [Discovery and installation USB sticks: preparation on the Mac](/docs/guides/operator-media-preparation-mac)
+> **Related:** [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation) · [`pve-rack`: first physical installation](/docs/guides/operator-procedure-pve-rack) · [Discovery and installation USB sticks: preparation on the Mac](/docs/guides/operator-media-preparation-mac)
 
 Date: 2026-12-31. For `pve-k3s-01`, then `pve-k3s-02` and `pve-k3s-03`.
 
@@ -32,7 +32,8 @@ How to read it:
 - **AMT**: remote management firmware that answers on the network even when the operating system is down. **ME**: the small processor that runs it. **MEBx**: the ME setup screen, reached with a keyboard at the machine.
 - "The lead" is the coordinating agent session on `agent-compute-01`.
 
-**To install now, use [Install Proxmox VE by hand from the official ISO](/docs/guides/operator-manual-proxmox-install)** (2027-01-01). Phases A and B below are still the checks to do
+**To install: [network provisioning](/docs/guides/network-provisioning)**; USB is the fallback. This document is the reference for
+inspecting the machine and for AMT. Phases A and B below are still the checks to do
 first. Storage (operator, 2027-01-01): one NVMe for Proxmox, ext4, never a mirror; a second NVMe is optional and is fitted
 after the installation. Intel AMT (phases G to J) is not needed to install Proxmox and comes later.
 
