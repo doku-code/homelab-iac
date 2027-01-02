@@ -85,12 +85,28 @@ Changing pfSense is the operator's decision, each time.
 ## The machine
 
 - UEFI only, **Secure Boot off**, IPv4 network boot on, at least 10 GB of memory: the whole image is held in
-  memory, and the installer stopped at 6 and 7 GB in the test, and started at 9 ("Initramfs unpacking failed: write error").
+  memory. "Initramfs unpacking failed: write error" means its space there is too small (`initramfs_options` in the menu);
+  16 GB was not enough on real hardware with Linux's default.
 - After the installation, put the disk before the network in the boot order.
 - **A machine whose old disk must not start on this network:** the firmware starts the next boot entry when network boot
   fails, which can be that disk. Before connecting the cable, turn the disk's entry off in the firmware and restart once
   without the cable: the old system must not start. If it does, disconnect the disk for the first test. In the menu, do
   not choose **Leave**.
+
+## A test machine
+
+While a machine is only for tests, it can run without a person at each step. Put its network card's address in a private file
+and configure the VM with it:
+
+```sh
+# .local/provisioning-sandbox.yml:  provisioning_sandbox_card: "<address>"
+scripts/secrets.py run /provisioning -- make provisioning-configure PROVISIONING_CONFIGURE_APPROVED=yes \
+  PROVISIONING_ANSIBLE_ARGS='-e @.local/provisioning-sandbox.yml'
+```
+
+For that machine only, an open authorization starts after 15 seconds, otherwise discovery does, and the discovery system
+accepts the workstation's SSH key as root. Everything else holds: an installation needs its authorization, once. It needs
+the network first in the firmware's boot order. Configure again without the file when the tests end.
 
 ## Hardware discovery
 

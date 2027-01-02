@@ -7,7 +7,8 @@
 # before.
 set catalog http://{{ provisioning_address }}/catalog/proxmox-ve/{{ provisioning_proxmox_release }}
 set live http://{{ provisioning_address }}/catalog/debian-live/{{ provisioning_live_release }}
-set params ro ramdisk_size=16777216 rw quiet
+# The image unpacks into memory: Linux's default limit, half of what it counts that early, was too small on real hardware.
+set params ro ramdisk_size=16777216 rw quiet initramfs_options=size=6G
 set network http://{{ provisioning_address }}/catalog/proxmox-ve-http/{{ (provisioning_answer_fingerprint | replace(':', '') | lower)[:16] }}/{{ provisioning_proxmox_release }}
 
 :menu
@@ -23,6 +24,13 @@ item restart   Restart
 item off       Power off
 isset ${authorized} && item --gap The operator authorized an installation on this machine: || echo -n
 isset ${authorized} && item authorized Install Proxmox VE as authorized: ${authorized} (ERASES its planned disk) || echo -n
+{% if provisioning_sandbox_card %}
+# The test machine only (provisioning_sandbox_card): its open authorization starts by itself, otherwise discovery does.
+iseq ${netX/mac} {{ provisioning_sandbox_card }} || goto person
+isset ${authorized} && set first authorized || set first discovery
+choose --timeout 15000 --default ${first} target && goto ${target} || goto menu
+:person
+{% endif %}
 choose --default discovery target && goto ${target} || goto menu
 
 # The official installer with the network release: it fetches its answer over HTTPS pinned to this VM's certificate.
@@ -31,7 +39,7 @@ echo Loading Proxmox VE {{ provisioning_proxmox_release }} for the authorized in
 imgfree
 kernel ${network}/vmlinuz ${params} splash=silent proxmox-start-auto-installer initrd=initrd.img || goto failed
 initrd ${network}/initrd.img || goto failed
-initrd ${network}/pve.iso proxmox.iso || goto failed
+initrd ${network}/pve.iso proxmox.iso || initrd ${network}/pve.iso proxmox.iso || initrd ${network}/pve.iso proxmox.iso || goto failed
 boot || goto failed
 
 # The stock Debian live system, whole in memory (fetch=): it does not look at the local disks for itself.
@@ -54,13 +62,13 @@ echo Loading Proxmox VE {{ provisioning_proxmox_release }} (1.8 GB, one or two m
 imgfree
 kernel ${catalog}/vmlinuz ${params} ${mode} initrd=initrd.img || goto failed
 initrd ${catalog}/initrd.img || goto failed
-initrd ${catalog}/pve.iso proxmox.iso || goto failed
+initrd ${catalog}/pve.iso proxmox.iso || initrd ${catalog}/pve.iso proxmox.iso || goto failed
 boot || goto failed
 
 :failed
 imgfree
 echo It could not be loaded (is Garage up?). Nothing was changed.
-prompt Press a key for the menu
+prompt --timeout 30000 Press a key for the menu ||
 goto menu
 
 :restart

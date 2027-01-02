@@ -17,5 +17,26 @@ StandardOutput=tty
 StandardError=tty
 TTYPath=/dev/tty8
 UNIT
+{% if provisioning_sandbox_card %}
+# The test machine only: root over SSH with the named key, no password, in this memory-only system.
+if grep -qix '{{ provisioning_sandbox_card }}' /sys/class/net/*/address; then
+  mkdir -p -m 0700 /root/.ssh /etc/ssh/sshd_config.d
+  echo '{{ provisioning_sandbox_key }}' > /root/.ssh/authorized_keys
+  chmod 0600 /root/.ssh/authorized_keys
+  printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin prohibit-password\nAllowUsers root\n' > /etc/ssh/sshd_config.d/10-sandbox.conf
+  cat > /etc/systemd/system/doku-sandbox-ssh.service <<'UNIT'
+[Unit]
+Description=SSH for the test machine
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+Environment=DEBIAN_FRONTEND=noninteractive
+ExecStart=/bin/sh -c 'apt-get -q update && apt-get -q -y --no-install-recommends install openssh-server kexec-tools'
+UNIT
+  systemctl daemon-reload
+  systemctl start --no-block doku-sandbox-ssh.service
+fi
+{% endif %}
 systemctl daemon-reload
 systemctl start --no-block doku-discovery.service

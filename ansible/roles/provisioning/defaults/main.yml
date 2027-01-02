@@ -39,3 +39,8 @@ provisioning_observations: /var/lib/provisioning-observations
 # VM's certificate, made here and never copied away; the answer service releases one authorized answer once.
 provisioning_answer_port: 8083
 provisioning_answer_tls: /etc/provisioning-answer
+
+# One test machine, for the time of its tests (operator, 2027-01-01): its card address, from a private file, never Git.
+# Its open authorization then starts without a key press, and its discovery system accepts the key below over SSH. Empty: neither exists.
+provisioning_sandbox_card: ""
+provisioning_sandbox_key: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../../keys/mgmt-control-01.pub') }}"

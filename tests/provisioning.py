@@ -41,12 +41,13 @@ ROLE = ROOT / "ansible/roles/provisioning"
 DEFAULTS = yaml.safe_load((ROLE / "defaults/main.yml").read_text())
 PIN = ":".join(["AB"] * 32)
 VARS = {**DEFAULTS, "provisioning_address": "192.0.2.57", "provisioning_s3_access_key_id": "synthetic-id",
-        "provisioning_s3_secret_access_key": "synthetic-secret", "provisioning_answer_fingerprint": PIN}
+        "provisioning_s3_secret_access_key": "synthetic-secret", "provisioning_answer_fingerprint": PIN,
+        "provisioning_sandbox_key": "ssh-ed25519 AAAAsynthetic lead"}
 
 
-def render(name):
+def render(name, **more):
     env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)
-    return env.from_string((ROLE / "templates" / name).read_text()).render(**VARS)
+    return env.from_string((ROLE / "templates" / name).read_text()).render(**{**VARS, **more})
 
 
 def code(text):
@@ -62,6 +63,7 @@ def test_menu():
     sections = dict(re.findall(r"^:(\w+)\n(.*?)(?=^:|\Z)", menu, re.M | re.S))
     assert [s for s, body in sections.items() if "proxmox-start-auto-installer" in body] == ["authorized"]
     assert menu.count("proxmox-start-auto-installer") == 1 and "answer" not in menu.lower()
+    assert "initramfs_options=size=" in re.search(r"^set params (.*)$", menu, re.M)[1], "the image fits in memory"
     assert "${network}/pve.iso proxmox.iso" in sections["authorized"] and "${catalog}" not in sections["authorized"]
     assert f"/catalog/proxmox-ve-http/{'ab' * 8}/9.3-1" in menu, "the release pinned to this VM's certificate"
     assert "clear authorized\nchain --autofree http://192.0.2.57/authorized/${netX/mac:hexraw}.ipxe || clear authorized" in menu
@@ -79,6 +81,23 @@ def test_menu():
     first = code(render("autoexec.ipxe.j2"))
     assert first.startswith("#!ipxe\ndhcp || goto failed\nchain") and first.rstrip().endswith("exit 1")
     assert "chain --replace --autofree http://192.0.2.57/boot.ipxe || goto failed" in first, "Leave returns to the firmware, not to the error"
+
+
+def test_sandbox():
+    card = "00:00:5e:00:53:07"
+    assert DEFAULTS["provisioning_sandbox_card"] == "", "no test machine unless a private file names one"
+    for name in ("boot.ipxe.j2", "discovery-hook.sh.j2"):
+        assert not re.search(r"choose --timeout|openssh|authorized_keys|iseq", code(render(name))), name
+    menu = code(render("boot.ipxe.j2", provisioning_sandbox_card=card))
+    other, person = menu.split(":person\n")
+    assert f"iseq ${{netX/mac}} {card} || goto person\n" in other, "only that card"
+    assert "isset ${authorized} && set first authorized || set first discovery\nchoose --timeout 15000 --default ${first}" in other
+    assert "choose --timeout" not in person and person.lstrip().startswith("choose --default discovery")
+    hook = render("discovery-hook.sh.j2", provisioning_sandbox_card=card)
+    subprocess.run(["sh", "-n"], input=hook, text=True, check=True)
+    guarded = hook[hook.index(f"if grep -qix '{card}' /sys/class/net/*/address; then"):hook.index("\nfi\n")]
+    assert "ssh-ed25519 AAAAsynthetic lead" in guarded and "PasswordAuthentication no" in guarded and "openssh-server" in guarded
+    assert "ssh" not in hook.replace(guarded, "").lower().replace("# the test machine only: root over ssh", "")
 
 
 def test_server():
@@ -406,7 +425,7 @@ def test_make_targets():
 
 
 if __name__ == "__main__":
-    for test in (test_menu, test_server, test_discovery, test_publish, test_answer_service, test_workstation, test_make_targets):
+    for test in (test_menu, test_sandbox, test_server, test_discovery, test_publish, test_answer_service, test_workstation, test_make_targets):
         test()
         print(f"ok {test.__name__}")
     print("provisioning: all checks passed")
