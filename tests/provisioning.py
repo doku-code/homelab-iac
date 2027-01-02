@@ -599,11 +599,11 @@ def test_clear():
         try:
             clear.fetch("192.0.2.57", pin, b"{}", connection=link)
             raise AssertionError("fetched")
-        except clear.Refused:
+        except clear.NotCleared:
             pass
     assert Link(b"another certificate").sent == [], "nothing is sent to a server with another certificate"
     wrong = Link(b"another certificate")
-    with contextlib.suppress(clear.Refused):
+    with contextlib.suppress(clear.NotCleared):
         clear.fetch("192.0.2.57", pin, b"{}", connection=wrong)
     assert wrong.sent == []
     compile((ROLE / "files/clear.py").read_text(), "clear.py", "exec")

@@ -16,7 +16,7 @@ and makes the bundle the provisioning VM's answer service opens (provisioning-an
   plan's release, its digest, the answer's SHA-256, a short validity, and the plan's disks to clear
   (deployment_input.cleared: each excluded disk the input marks, by its pin and size, each found exactly once in the
   observation). The live system fetches that list from the answer service just before it starts the installer, over
-  HTTPS pinned to the same certificate as the answer, under the same authorization (provisioning-clear.py).
+  HTTPS pinned to the same certificate as the answer, under the same authorization (clear.py).
 The answer is validated by the pinned assistant (validate-answer) before it leaves."""
 import base64
 import datetime

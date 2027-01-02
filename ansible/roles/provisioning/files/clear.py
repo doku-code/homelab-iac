@@ -29,7 +29,7 @@ MAX_CLEAR = 16
 LIMIT = 1 << 16
 
 
-class Refused(Exception):
+class NotCleared(Exception):
     """A check failed before anything was written."""
 
 
@@ -61,31 +61,31 @@ def fetch(server, fingerprint, body, connection=http.client.HTTPSConnection):
         link.connect()
         seen = hashlib.sha256(link.sock.getpeercert(binary_form=True)).hexdigest()
         if seen != fingerprint.replace(":", "").lower():
-            raise Refused("the provisioning server's certificate is not the pinned one")
+            raise NotCleared("the provisioning server's certificate is not the pinned one")
         link.request("POST", "/clear", body=body, headers={"Content-Type": "application/json"})
         response = link.getresponse()
         data = response.read(LIMIT + 1)
         if response.status != 200 or len(data) > LIMIT:
-            raise Refused("the provisioning server gave no list of disks to clear (is the authorization still open?)")
+            raise NotCleared("the provisioning server gave no list of disks to clear (is the authorization still open?)")
         return data
     except (OSError, http.client.HTTPException) as error:
-        raise Refused(f"the provisioning server could not be asked for the disks to clear ({error.__class__.__name__})") from None
+        raise NotCleared(f"the provisioning server could not be asked for the disks to clear ({error.__class__.__name__})") from None
     finally:
         link.close()
 
 
 def listed(data):
-    """The entries of the service's answer, each checked for its form, or Refused."""
+    """The entries of the service's answer, each checked for its form, or NotCleared."""
     try:
         document = json.loads(data)
     except ValueError:
-        raise Refused("the list of disks to clear is not JSON") from None
+        raise NotCleared("the list of disks to clear is not JSON") from None
     entries = document.get("clear") if isinstance(document, dict) else None
     if not (isinstance(entries, list) and len(entries) <= MAX_CLEAR and all(
             isinstance(e, dict) and set(e) == {"property", "value", "size_bytes"} and e["property"] in PROPERTIES
             and isinstance(e["value"], str) and VALUE.fullmatch(e["value"])
             and type(e["size_bytes"]) is int and e["size_bytes"] > 0 for e in entries)):
-        raise Refused("the list of disks to clear is not of its form")
+        raise NotCleared("the list of disks to clear is not of its form")
     return entries
 
 
@@ -94,14 +94,14 @@ def tree(run):
     done = run(["lsblk", "--json", "--bytes", "--output", "NAME,PATH,TYPE,SIZE,RM,TRAN,MOUNTPOINTS"],
                capture_output=True, text=True, timeout=60)
     if done.returncode != 0:
-        raise Refused("lsblk failed")
+        raise NotCleared("lsblk failed")
     return json.loads(done.stdout)["blockdevices"]
 
 
 def properties(path, run):
     done = run(["udevadm", "info", "--query=property", f"--name={path}"], capture_output=True, text=True, timeout=60)
     if done.returncode != 0:
-        raise Refused(f"udevadm could not read {path}")
+        raise NotCleared(f"udevadm could not read {path}")
     return dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
 
 
@@ -125,7 +125,7 @@ def in_use(disk, swaps):
 
 
 def chosen(entries, run, swaps):
-    """The whole disks the entries name, each exactly once, all checked; Refused before any write otherwise."""
+    """The whole disks the entries name, each exactly once, all checked; NotCleared before any write otherwise."""
     disks = [d for d in tree(run) if d.get("type") == "disk"]
     found = {d["path"]: properties(d["path"], run) for d in disks}
     picked = []
@@ -133,17 +133,17 @@ def chosen(entries, run, swaps):
         shown = f"{entry['property']}={entry['value']}"
         same = [d for d in disks if found[d["path"]].get(entry["property"]) == entry["value"]]
         if len(same) != 1:
-            raise Refused(f"{shown}: {len(same)} disks carry it, exactly one must")
+            raise NotCleared(f"{shown}: {len(same)} disks carry it, exactly one must")
         (disk,) = same
         if int(disk.get("size") or 0) != entry["size_bytes"]:
-            raise Refused(f"{shown}: {disk['path']} is {disk.get('size')} bytes, the plan's disk {entry['size_bytes']}")
+            raise NotCleared(f"{shown}: {disk['path']} is {disk.get('size')} bytes, the plan's disk {entry['size_bytes']}")
         if disk.get("rm") not in (False, 0, "0") or disk.get("tran") == "usb" or found[disk["path"]].get("ID_BUS") == "usb":
-            raise Refused(f"{shown}: {disk['path']} is removable or on USB")
+            raise NotCleared(f"{shown}: {disk['path']} is removable or on USB")
         reason = in_use(disk, swaps)
         if reason:
-            raise Refused(f"{shown}: {reason}")
+            raise NotCleared(f"{shown}: {reason}")
         if any(disk is other for other, _ in picked):
-            raise Refused(f"{shown}: {disk['path']} is named twice")
+            raise NotCleared(f"{shown}: {disk['path']} is named twice")
         picked.append((disk, shown))
     return picked
 
@@ -181,7 +181,7 @@ def main(argv, fetch=fetch, run=subprocess.run, swaps=active_swaps, sysfs=Path("
             say("The authorization lists no disk to clear: the other disks stay as they are.")
             return 0
         picked = chosen(entries, run, swaps())
-    except Refused as refusal:
+    except NotCleared as refusal:
         say(f"NOTHING CLEARED: {refusal}")
         return 1
     say(f"Clearing {len(picked)} disk(s) the operator's authorization lists (signatures and partition tables only).")
