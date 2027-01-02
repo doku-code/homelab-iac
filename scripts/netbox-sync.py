@@ -10,6 +10,7 @@
                                                       its objects changed in NetBox since; ADR-034)
   scripts/netbox-sync.py sync                         plan and apply in one run, unreviewed: the 15-minute timer only
   scripts/netbox-sync.py repurpose <device> --observation FILE [--output FILE]
+  scripts/netbox-sync.py machine [<device> --observation FILE] [--output FILE]
                                                       the plan that renames the device the machine's identity selects (its
                                                       entry's `renamed_from`), saved with its digest for `apply` (ADR-034)
   scripts/netbox-sync.py icons                        give each device role its picture in the topology diagram (plugin)
@@ -56,7 +57,8 @@ import yaml
 from doku_netbox import (Config, ConfigError, IntendedMachine, NetBox, NetBoxError, Operation, Plan, PlanError, Planner, Ref, apply_plan,
                          compute_plan, redact_text)
 from doku_netbox.allocation import allocation_check, planned_machines
-from doku_netbox.hardware import fill_device, fill_inventory_item, fill_primary_mac, load_observation
+from doku_netbox.hardware import (fill_device, fill_inventory_item, fill_primary_mac, load_observation, plan_device_fields,
+                                  reconcile_observation)
 from doku_netbox.hosts import plan_repurpose
 from doku_netbox.intended import machines_from_tofu_output
 from doku_netbox.observe import ObservationError, load_snapshot, observation, parse_disk, parse_nic  # noqa: F401 - parse_* are used by tests/netbox.py
@@ -469,6 +471,12 @@ def cmd_repurpose(seed, args):
     for op in plan.operations:
         if op.before.get("name") not in (old, name):
             die(f"device {name}: the observation selects the device {op.before.get('name')}, not {old}; nothing saved")
+    save_for_review(plan, f"device {name}", found.get("--output") or SNAPSHOTS / f"repurpose-{name}.json",
+                    "NetBox holds it already under this name and role, planned")
+
+
+def save_for_review(plan, what, output, nothing):
+    """Prints a lifecycle plan and saves it with its digest for `apply`; with a conflict, nothing is saved."""
     for line in plan.lines():
         print(line)
     for line in plan.review:
@@ -476,13 +484,34 @@ def cmd_repurpose(seed, args):
     if plan.conflicts:
         for conflict in plan.conflicts:
             print(f"conflict: {redact_text(conflict.line())}")
-        die(f"device {name}: {len(plan.conflicts)} conflict(s) need a person's decision; nothing saved")
+        die(f"{what}: {len(plan.conflicts)} conflict(s) need a person's decision; nothing saved")
     if not plan.operations:
-        print(f"device {name}: NetBox holds it already under this name and role, planned; nothing to apply")
+        print(f"{what}: {nothing}; nothing to apply")
         return
-    output = Path(found.get("--output") or SNAPSHOTS / f"repurpose-{name}.json")
-    write_private(output, plan.to_json())
-    print(f"\nplan saved: {shown(output)}\ndigest: {plan.digest()}")
+    write_private(Path(output), plan.to_json())
+    print(f"\nplan saved: {shown(Path(output))}\ndigest: {plan.digest()}")
+
+
+def cmd_machine(seed, args):
+    """What a machine's own hardware observation fills in on its NetBox device (ADR-034, #1296): the serial number, the
+    device fields, its parts; only what is empty, a difference is a conflict. Without a device: declares the fields and
+    moves each system UUID out of the local context. Reads NetBox only; the plan is saved for `apply`."""
+    name = args[0] if args and not args[0].startswith("-") else None
+    found = options(args[1 if name else 0:], ("--observation", "--output"))
+    api = NetBox(NETBOX_URL, sync_token())
+    if name is None:
+        plan = plan_device_fields(api, netbox_url=NETBOX_URL)
+    else:
+        if name not in {entry["name"] for entry in seed["devices"]}:
+            die(f"device {name}: not in inventory.yaml")
+        source = found.get("--observation") or die("machine <device> needs --observation FILE: its doku.hardware-observation/1")
+        try:
+            data = json.loads(Path(source).read_text())
+        except (OSError, ValueError) as error:
+            die(f"{source}: not a readable JSON observation ({type(error).__name__})")
+        plan = reconcile_observation(api, load_observation(data), device=name, netbox_url=NETBOX_URL).plan
+    save_for_review(plan, f"device {name}" if name else "device fields",
+                    found.get("--output") or SNAPSHOTS / f"machine-{name or 'fields'}.json", "NetBox holds all of it already")
 
 
 def apply_saved(plan, api, netbox_url, expect_digest=None, accept_conflicts=False):
@@ -1342,10 +1371,10 @@ def run(argv):
         return cmd_document(argv[1:])
     if argv and argv[0] == "doku-config":
         return cmd_doku_config(argv[1:])
-    if not argv or argv[0] not in ("discover", "discover-hardware", "discover-tailscale", "plan", "apply", "sync", "repurpose", "icons",
+    if not argv or argv[0] not in ("discover", "discover-hardware", "discover-tailscale", "plan", "apply", "sync", "repurpose", "machine", "icons",
                                    "prune", "identities", "check-plan"):
         die("usage: netbox-sync.py discover <source> | discover-hardware [device ...] | discover-tailscale | plan [--output FILE] | "
-            "apply --digest D [--plan FILE] | sync | repurpose <device> --observation FILE [--output FILE] | icons | prune | identities | check-plan <root> <plan> | export <directory> | "
+            "apply --digest D [--plan FILE] | sync | repurpose <device> --observation FILE [--output FILE] | machine [<device> --observation FILE] [--output FILE] | icons | prune | identities | check-plan <root> <plan> | export <directory> | "
             "document <page> | doku-config [--check]")
     seed = load_seed()
     if argv[0] == "discover":
@@ -1368,6 +1397,8 @@ def run(argv):
         cmd_apply(seed, argv[1:])
     elif argv[0] == "repurpose":
         cmd_repurpose(seed, argv[1:])
+    elif argv[0] == "machine":
+        cmd_machine(seed, argv[1:])
     else:
         if argv[1:]:
             die("usage: netbox-sync.py sync")

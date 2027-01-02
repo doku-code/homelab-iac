@@ -215,6 +215,8 @@ def make_guards():
     repurpose_recipe = re.search(r"^netbox-repurpose:.*?(?=^\S)", make, re.M | re.S).group(0)
     assert '$(NETBOX_SYNC) repurpose "$(NETBOX_DEVICE)" --observation "$(NETBOX_OBSERVATION)" --output "$(NETBOX_REPURPOSE_PLAN)"' in repurpose_recipe
     assert "apply" not in repurpose_recipe, "the repurpose saves its plan; netbox-apply writes it"
+    machine_recipe = re.search(r"^netbox-machine:.*?(?=^\S)", make, re.M | re.S).group(0)
+    assert "$(NETBOX_SYNC) machine" in machine_recipe and "apply" not in machine_recipe, "it saves its plan; netbox-apply writes it"
     for given in ([], ["NETBOX_DEVICE=pve-rack"], ["NETBOX_OBSERVATION=x.json"]):
         refused = subprocess.run(["make", "-C", str(ROOT), "netbox-repurpose", *given], capture_output=True, text=True)
         assert refused.returncode != 0 and "Name the renamed device" in refused.stderr, (given, refused.stderr)
@@ -1227,7 +1229,7 @@ def package():
     text = (ROOT / "requirements-doku.txt").read_text()
     (version,) = re.findall(r"^doku-netbox @ https://git\.doku-lab\.net/doku-automation/doku-netbox-sdk/releases/download/"
                             r"v([0-9.]+)/doku_netbox-\1-py3-none-any\.whl \\\n\s+--hash=sha256:[0-9a-f]{64}$", text, re.M)
-    assert version == "0.7.0" and importlib.metadata.version("doku-netbox") == version
+    assert version == "0.8.0" and importlib.metadata.version("doku-netbox") == version
     options = [line.split()[0] for line in text.splitlines() if line.startswith("--")]
     # The registry's index only while a registry pin needs it (tests/doku-packages.py); nothing else.
     assert options in ([], ["--index-url"]) and "doku-netbox" not in (ROOT / "requirements-controller.txt").read_text(), "no second source"
@@ -1811,6 +1813,31 @@ def repurpose():
                 not [d for d in api.objects["dcim/devices"] if d["name"] == "pve-infra"], "no second device"
             code, out = command(["repurpose", "pve-rack", "--observation", str(observation), "--output", str(output)])
             assert code == 0 and out[-1].endswith("nothing to apply"), out
+            # #1296: the UUID moves from the JSON to its field, its other keys kept; then the observation fills the rest.
+            # Each is a saved plan applied by its digest, no value printed, and a second run plans nothing.
+            uuid = seen["identity"]["system"]["uuid"]
+            rack["local_context_data"] = {"system_uuid": uuid, "install_profile": "rack-utility"}
+            # Another model than the recorded one is a conflict: nothing saved. The declared model is accepted.
+            output.unlink(missing_ok=True)
+            code, out = command(["machine", "pve-rack", "--observation", str(observation), "--output", str(output)])
+            assert code and any("device_type" in line for line in out) and not output.exists(), (code, out)
+            observation.write_text(json.dumps({**seen, "identity": {**seen["identity"], "system": {**seen["identity"]["system"], "product": "Mini S"}}}))
+            for argv in (["machine"], ["machine", "pve-rack", "--observation", str(observation)]):
+                output.unlink(missing_ok=True)
+                writes = len(api.writes)
+                code, out = command([*argv, "--output", str(output)])
+                assert code == 0 and len(api.writes) == writes and output.exists(), (argv, code, out)
+                assert not any(secret.lower() in "\n".join(out).lower() for secret in (uuid, rack["serial"])), "no identity is printed"
+                code, _ = command(["apply", "--plan", str(output), "--digest", out[-1].removeprefix("digest: ")])
+                assert code == 0, argv
+                code, out = command([*argv, "--output", str(output)])
+                assert code == 0 and out[-1].endswith("nothing to apply"), out
+            rack = api.get("dcim/devices", id=infra["id"])
+            assert rack["local_context_data"] == {"install_profile": "rack-utility"}
+            assert rack["custom_fields"]["system_uuid"].lower() == uuid.lower()
+            assert rack["custom_fields"]["hardware_fingerprint"].startswith("system:") and rack["name"] == "pve-rack"
+            for argv in (["machine", "pve-rack"], ["machine", "no-such-device", "--observation", str(observation)]):
+                assert command(argv)[0], argv
         finally:
             sync.os.environ.pop("NETBOX_SYNC_TOKEN", None)
             for name, value in saved.items():
