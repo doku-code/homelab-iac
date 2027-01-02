@@ -9,12 +9,18 @@ LAN: its identifiers select an authorization, they prove nothing.
   posted card addresses hold its plan's, the serial and UUID are the plan's when it has them, the product and the ISO
   release are the plan's. It is used, on disk, before the answer is sent, and the answer file is removed: a second
   request is refused. Every refusal is one text; the reason goes to the journal with the authorization's id only.
+- POST /clear (HTTPS): the authorization's disks to clear (#1237, comment 5667), for the live system that starts the
+  installer, on the answer's own rule (exactly one open authorization, not expired, names this machine); it leaves the
+  authorization open, so the installer's own request still decides the answer. Each disk by its pin and size, as the
+  plan the operator authorized lists it: the list comes from the authorization, never from the machine.
 - POST /installed/<id> (HTTPS): the installer's post-installation notice, kept once for that installation (used, the
   same machine), which closes it. No notice leaves it used, never open.
+- Every refused request that names an authorization is also kept on it (time and reason): the finish command stops on
+  one, since the answer may have gone to another machine (make provisioning-finish).
 - GET /authorized/<card>.ipxe (HTTP): the menu's fragment, which names the host only while an open authorization
   names that card.
 State: one JSON file per authorization, written whole, under one lock shared with the admin commands (open, list,
-revoke, notice), which run as this service's user (provisioning-authorization)."""
+revoke, notice, status), which run as this service's user (provisioning-authorization)."""
 import datetime
 import fcntl
 import hashlib
@@ -35,7 +41,11 @@ ID = re.compile(r"[0-9a-f]{32}")
 MAC = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}")
 FORMS = {"system_uuid": re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"),
          "system_serial": re.compile(r"[A-Za-z0-9._-]{1,64}")}
-KEYS = {"schema", "id", "device", "match", "iso", "plan_digest", "answer_sha256", "created", "expires"}
+KEYS = {"schema", "id", "device", "match", "iso", "plan_digest", "answer_sha256", "created", "expires", "clear"}
+PIN_KEYS = ("ID_SERIAL", "ID_SERIAL_SHORT", "ID_WWN")
+PIN_VALUE = re.compile(r"[A-Za-z0-9#+.:=@_-]{1,128}")
+MAX_CLEAR = 16
+KEEP_REFUSALS = 20
 NOTICE_CARDS = "network-interfaces"  # proxmox-post-hook's form (kebab-case)
 
 
@@ -104,6 +114,12 @@ class State:
     def forget_answer(self, record):
         self.answer_path(record).unlink(missing_ok=True)
 
+    def note(self, refusal, now):
+        """A refused request that named an authorization, kept on it (time and reason, the latest few)."""
+        if refusal.record is not None:
+            refusal.record["refused"] = (refusal.record.get("refused", []) + [{"at": stamp(now), "reason": refusal.reason}])[-KEEP_REFUSALS:]
+            self.save(refusal.record)
+
 
 def status(record, now):
     """open, expired, used, closed or revoked: an open one past its expiry is expired, never answered."""
@@ -139,14 +155,8 @@ def answer(directory, body, now):
     """(HTTP status, content type, body) for the installer's request; the authorization used before the answer leaves."""
     try:
         seen = identifiers(json.loads(body))
-        with State(directory) as state:
-            named = [r for r in state.records() if names(r, seen)]
-            open_ = [r for r in named if status(r, now) == "open"]
-            if len(open_) != 1:
-                latest = max(named, key=lambda r: r["created"]) if named else None
-                raise Refusal(f"{len(open_)} open authorizations name this machine"
-                              + (f"; the latest is {status(latest, now)}" if latest and not open_ else ""), latest)
-            (record,) = open_
+        with State(directory) as state, noted(state, now):
+            record = the_open_one(state, seen, now)
             if seen["product"] != "pve" or seen["release"] != (record["iso"]["release"], record["iso"]["isorelease"]):
                 raise Refusal("the installer is another product or release than the plan's", record)
             try:
@@ -164,6 +174,50 @@ def answer(directory, body, now):
         return refuse(refusal)
     log(f"answered: authorization {record['id'][:8]}… for {record['device']}, used")
     return 200, "application/toml", text
+
+
+class noted:
+    """Keeps a refusal that names an authorization on it, under the state's lock, and lets it go on."""
+
+    def __init__(self, state, now):
+        self.state, self.now = state, now
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, refusal, trace):
+        if isinstance(refusal, Refusal):
+            self.state.note(refusal, self.now)
+        return False
+
+
+def the_open_one(state, seen, now):
+    """The one open authorization that names this machine, or Refusal (naming the latest one that does, if any)."""
+    named = [r for r in state.records() if names(r, seen)]
+    open_ = [r for r in named if status(r, now) == "open"]
+    if len(open_) != 1:
+        latest = max(named, key=lambda r: r["created"]) if named else None
+        raise Refusal(f"{len(open_)} open authorizations name this machine"
+                      + (f"; the latest is {status(latest, now)}" if latest and not open_ else ""), latest)
+    return open_[0]
+
+
+def clear(directory, body, now):
+    """(HTTP status, content type, body): the disks to clear of the one open authorization that names this machine, for
+    the live system about to start the installer. The authorization stays open; the time is kept on it."""
+    try:
+        seen = identifiers(json.loads(body))
+        with State(directory) as state, noted(state, now):
+            record = the_open_one(state, seen, now)
+            record["clear_sent"] = stamp(now)
+            state.save(record)
+    except (ValueError, RecursionError):
+        return refuse(Refusal("the request is not JSON"))
+    except Refusal as refusal:
+        return refuse(refusal)
+    listed = record.get("clear", [])
+    log(f"disks to clear sent: authorization {record['id'][:8]}… for {record['device']}, {len(listed)} disk(s)")
+    return 200, "application/json", (json.dumps({"device": record["device"], "clear": listed}) + "\n").encode()
 
 
 def refuse(refusal):
@@ -193,7 +247,7 @@ def installed(directory, record_id, body, now):
     """(status, body): the post-installation notice of a used authorization, from the same machine, kept once."""
     try:
         seen = identifiers(json.loads(body), NOTICE_CARDS)
-        with State(directory) as state:
+        with State(directory) as state, noted(state, now):
             record = next((r for r in state.records() if r["id"] == record_id), None)
             if record is None:
                 raise Refusal(f"no authorization {record_id}")
@@ -234,6 +288,14 @@ def checked_bundle(bundle, now):
           and all(isinstance(v, str) and re.fullmatch(r"[0-9]+(\.[0-9]+)?", v) for v in iso.values()))
     if not ok:
         raise SystemExit("the authorization's fields are not of their form")
+    listed = record["clear"]
+    if not (isinstance(listed, list) and len(listed) <= MAX_CLEAR
+            and all(isinstance(e, dict) and set(e) == {"property", "value", "size_bytes"} and e["property"] in PIN_KEYS
+                    and isinstance(e["value"], str) and PIN_VALUE.fullmatch(e["value"])
+                    and type(e["size_bytes"]) is int and e["size_bytes"] > 0 for e in listed)
+            and len({(e["property"], e["value"]) for e in listed}) == len(listed)):
+        raise SystemExit(f"clear: at most {MAX_CLEAR} disks, each once, by its pin (ID_SERIAL, ID_SERIAL_SHORT or ID_WWN) "
+                         "and size")
     try:
         created, expires = parse(record["created"]), parse(record["expires"])
     except (TypeError, ValueError):
@@ -302,6 +364,26 @@ def admin_notice(directory, record_id):
             raise SystemExit(f"no notice for authorization {record_id}") from None
 
 
+def admin_status(directory, record_id, now):
+    """One authorization as the finish command reads it: its state (expired when open past its expiry), its times, the
+    refused requests that named it, whether the disks to clear were sent, and the installer's notice once closed."""
+    if not ID.fullmatch(record_id):
+        raise SystemExit("an authorization id: 32 hex digits")
+    with State(directory) as state:
+        record = next((r for r in state.records() if r["id"] == record_id), None)
+        if record is None:
+            raise SystemExit(f"no authorization {record_id}")
+        shown = {k: record[k] for k in ("id", "device", "plan_digest", "created", "expires", "used", "closed", "revoked",
+                                        "clear_sent", "refused") if k in record}
+        shown.update(state=status(record, now), clear=len(record.get("clear", [])))
+        if record["state"] == "closed":
+            try:
+                shown["notice"] = json.loads((state.root / "notices" / f"{record_id}.json").read_text())
+            except (OSError, ValueError):
+                shown["notice"] = None
+    return json.dumps(shown, sort_keys=True)
+
+
 def utcnow():
     return datetime.datetime.now(datetime.timezone.utc)
 
@@ -331,6 +413,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         notice, data = re.fullmatch(r"/installed/([0-9a-f]{32})", self.path), self.body()
         if self.path == "/answer":
             self.reply(*(answer(self.server.directory, data, utcnow()) if data else refuse(Refusal("no body of its size"))))
+        elif self.path == "/clear":
+            self.reply(*(clear(self.server.directory, data, utcnow()) if data else refuse(Refusal("no body of its size"))))
         elif notice:
             code, text = installed(self.server.directory, notice.group(1), data, utcnow()) if data else (403, REFUSED)
             self.reply(code, "text/plain", text)
@@ -354,7 +438,9 @@ def admin(command, rest):
         return admin_revoke(rest[0], rest[1], utcnow())
     if command == "notice" and len(rest) == 2:
         return admin_notice(rest[0], rest[1]).rstrip("\n")
-    raise SystemExit("serve <port> <directory> | admin open|list <directory> | admin revoke|notice <directory> <id>")
+    if command == "status" and len(rest) == 2:
+        return admin_status(rest[0], rest[1], utcnow())
+    raise SystemExit("serve <port> <directory> | admin open|list <directory> | admin revoke|notice|status <directory> <id>")
 
 
 def main(argv):
@@ -368,7 +454,7 @@ def main(argv):
         except Refusal as refusal:
             raise SystemExit(refusal.reason) from None
     else:
-        raise SystemExit("serve <port> <directory> | admin open|list <directory> | admin revoke|notice <directory> <id>")
+        raise SystemExit("serve <port> <directory> | admin open|list <directory> | admin revoke|notice|status <directory> <id>")
 
 
 if __name__ == "__main__":

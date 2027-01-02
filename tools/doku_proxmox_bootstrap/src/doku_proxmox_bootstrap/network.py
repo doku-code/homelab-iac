@@ -6,12 +6,17 @@ profile give now, and its digest is the one the operator authorized). It then ne
 - the machine's observation, at most max_age old, that agrees with the input: the same identity (identity.py), every
   disk once with its size and signatures, no other disk, the management card (tui.model.agreement);
 and makes the bundle the provisioning VM's answer service opens (provisioning-answer.py admin open):
-- the answer: the plan's, with two changes only, checked (network_answer): the root password's crypt is that of a
+- the answer: the plan's, with three changes only, checked (network_answer): the root password's crypt is that of a
   throw-away password made here and forgotten at once (no real credential crosses the network; the host's own is set
-  over SSH after the installation, checked with the notice's host keys), and the notice section
-  ([post-installation-webhook]: this authorization's address and the VM's certificate fingerprint);
+  over SSH after the installation, from its crypt, checked with the notice's host keys: make provisioning-finish), the
+  notice section ([post-installation-webhook]: this authorization's address and the VM's certificate fingerprint), and
+  a restart instead of a power-off when done (#1237, comment 5667: nobody has to be at the machine; the USB path keeps
+  its power-off, settings.yaml says why);
 - the authorization: what selects it (every card the plan binds, the serial and UUID when the plan has them), the
-  plan's release, its digest, the answer's SHA-256, a short validity.
+  plan's release, its digest, the answer's SHA-256, a short validity, and the plan's disks to clear
+  (deployment_input.cleared: each excluded disk the input marks, by its pin and size, each found exactly once in the
+  observation). The live system fetches that list from the answer service just before it starts the installer, over
+  HTTPS pinned to the same certificate as the answer, under the same authorization (clear.py).
 The answer is validated by the pinned assistant (validate-answer) before it leaves."""
 import base64
 import datetime
@@ -24,7 +29,7 @@ import tomllib
 import types
 from pathlib import Path
 
-from . import Refused, answer, iso, observation, stick
+from . import Refused, answer, deployment_input, iso, observation, stick
 from .tui import model
 
 SCHEMA = "doku.network-authorization/1"
@@ -66,6 +71,20 @@ def checked_observation(document, seen, now, max_age):
         raise Refused("the observation does not show the input's machine and disks: " + "; ".join(reasons))
 
 
+def clear_list(document, seen):
+    """The plan's disks to clear, each found exactly once in the observation by its pin, with the plan's size, not
+    removable; Refused otherwise (the observation was read at most max_age ago, and agrees with the input)."""
+    found = []
+    for entry in deployment_input.cleared(document):
+        same = [d for d in seen.get("storage") or [] if isinstance(d.get("udev"), dict)
+                and str(d["udev"].get(entry["property"], "")).casefold() == entry["value"].casefold()]
+        if len(same) != 1 or same[0].get("size_bytes") != entry["size_bytes"] or same[0].get("removable") is not False:
+            raise Refused(f"the disk to clear {entry['property']}={entry['value']} is not exactly one fixed disk of "
+                          f"{entry['size_bytes']} bytes in the observation ({len(same)} found): nothing is authorized")
+        found.append(entry)
+    return found
+
+
 def match_of(document):
     """What selects the authorization: every card the plan binds (the management card, and the wired cards of an
     identity by components), the serial and UUID when the identity has them. Identifiers select, never authenticate."""
@@ -86,18 +105,23 @@ def throwaway_hash(run=None):
 
 
 def network_answer(plan_text, password_hash, url, fingerprint):
-    """The plan's answer with its crypt replaced and the notice section added; checked to differ in nothing else."""
+    """The plan's answer with its crypt replaced, the notice section added and a restart when done; checked to differ in
+    nothing else."""
     text, replaced = re.subn(r'^root-password-hashed = "[^"\n]*"$', f"root-password-hashed = {answer.quoted(password_hash)}",
                              plan_text, flags=re.M)
     if replaced != 1:
         raise Refused("the plan's answer holds no single root-password crypt")
+    text, replaced = re.subn(r'^reboot-mode = "(power-off|reboot)"$', 'reboot-mode = "reboot"', text, flags=re.M)
+    if replaced != 1:
+        raise Refused("the plan's answer holds no single reboot mode")
     text = text.rstrip("\n") + f"\n\n[{WEBHOOK}]\nurl = {answer.quoted(url)}\ncert-fingerprint = {answer.quoted(fingerprint)}\n"
     before, after = tomllib.loads(plan_text), tomllib.loads(text)
     webhook = after.pop(WEBHOOK)
     for parsed in (before, after):
         parsed["global"].pop("root-password-hashed")
+        parsed["global"].pop("reboot-mode", None)
     if WEBHOOK in before or before != after or webhook != {"url": url, "cert-fingerprint": fingerprint}:
-        raise Refused("the network answer differs from the plan's in more than the crypt and the notice")
+        raise Refused("the network answer differs from the plan's in more than the crypt, the notice and the restart")
     return text
 
 
@@ -137,5 +161,5 @@ def authorization(document, verified, plan_text, seen, settings, now, *, server,
     record = {"schema": SCHEMA, "id": record_id, "device": document["host"]["hostname"], "match": match_of(document),
               "iso": {"release": release, "isorelease": isorelease}, "plan_digest": verified["digest"],
               "answer_sha256": hashlib.sha256(text.encode()).hexdigest(), "created": stamp(now),
-              "expires": stamp(now + valid)}
+              "expires": stamp(now + valid), "clear": clear_list(document, seen)}
     return {"authorization": record, "answer": text}

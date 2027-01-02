@@ -1,14 +1,14 @@
 #!/bin/sh
 # Managed by Ansible (role provisioning): the answer service's admin commands (#1237), as its own user and under its
 # lock; run by the workstation over SSH (make provisioning-authorize, provisioning-authorizations, provisioning-revoke,
-# proxmox-install-root-password). open reads the bundle on standard input.
+# proxmox-install-root-password, provisioning-finish). open reads the bundle on standard input.
 set -eu
 command="${1:-}"
 case "$command" in
   open|list) [ $# -eq 1 ] || exit 2 ;;
-  revoke|notice) [ $# -eq 2 ] && [ "${#2}" -eq 32 ] || exit 2
+  revoke|notice|status) [ $# -eq 2 ] && [ "${#2}" -eq 32 ] || exit 2
     case "$2" in *[!0-9a-f]*) exit 2 ;; esac ;;
-  *) echo "usage: provisioning-authorization open|list|revoke <id>|notice <id>" >&2; exit 2 ;;
+  *) echo "usage: provisioning-authorization open|list|revoke <id>|notice <id>|status <id>" >&2; exit 2 ;;
 esac
 shift
 exec systemd-run --quiet --wait --pipe --collect --service-type=exec \

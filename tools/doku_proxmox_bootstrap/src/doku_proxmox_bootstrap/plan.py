@@ -14,7 +14,7 @@ import json
 
 from . import Refused, __version__, contracts
 from . import identity as machine
-from .deployment_input import digest as input_digest, filters, pin
+from .deployment_input import cleared, digest as input_digest, filters, pin
 from .iso import STAGING, assistant_script
 
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
@@ -36,7 +36,7 @@ def bound(document):
     """What the authorization binds: the asset and the stable identities the installer and the gate check."""
     target, disks = document["target"], document["disks"]
     (card,) = [i for i in document["network"]["interfaces"] if i["management"]]
-    return {
+    made = {
         "netbox_device_id": document["source"]["netbox"]["device_id"],
         "asset_tag": target["asset_tag"],
         "system_identity": dict(sorted(target["identity"].items())),
@@ -44,6 +44,10 @@ def bound(document):
         "excluded_disks": [dict(zip(("property", "value"), pin(d))) for d in disks if d["role"] == "excluded"],
         "management_mac": card["mac"],
     }
+    # The disks to clear, bound by the digest (#1237): only when there are any, so every plan without one keeps its digest.
+    if cleared(document):
+        made["cleared_disks"] = cleared(document)
+    return made
 
 
 def digests(document, answer_text, first_boot, settings):
@@ -164,10 +168,19 @@ def text(document, plan, settings, profile):
                      + {True: ", removable", None: ", removable unknown"}.get(d["removable"], ""))
     if not excluded:
         lines.append("  none")
+    lines.append("Excluded disks cleared before the installer starts (their signatures and partition tables removed;"
+                 " network installation only)")
+    for entry in b.get("cleared_disks", []):
+        (d,) = [d for d in excluded if pin(d) == (entry["property"], entry["value"])]
+        lines.append(f"  {d['kind']} {d['model']}, {d['size_bytes']} bytes, {entry['property']}={entry['value']}: "
+                     f"signatures seen: {', '.join(s['kind'] for s in d['signatures']) or 'none'}; what it holds is lost")
+    if not b.get("cleared_disks"):
+        lines.append("  none: every excluded disk is left untouched")
     lines.append("Existing storage signatures")
     signed = [(d, s) for d in document["disks"] for s in d["signatures"]]
     for d, s in signed:
-        fate = "approved for destruction" if s["fingerprint"] in d["approved_for_destruction"] else "kept (excluded disk)"
+        fate = ("approved for destruction" if s["fingerprint"] in d["approved_for_destruction"] else
+                "cleared before the installation (excluded disk)" if d.get("clear") else "kept (excluded disk)")
         lines.append(f"  {d['role']} {pin(d)[1]}: {s['kind']} {s['fingerprint'][:16]}…, {fate}")
     if not signed:
         lines.append("  none")
@@ -197,7 +210,8 @@ def text(document, plan, settings, profile):
               ("  the two target disks are repartitioned as one ZFS mirror and Proxmox VE installed on it; the excluded"
                " disks are not selected;" if profile["disks"] == 2 else
                "  the target disk is repartitioned and Proxmox VE installed on it; the excluded disks are not selected;"),
-              "  the machine powers off when done" if profile["reboot_mode"] == "power-off" else "  the machine reboots when done",
+              ("  the machine powers off when done (from the network it restarts instead: make provisioning-finish)"
+               if profile["reboot_mode"] == "power-off" else "  the machine reboots when done"),
               f"  no cluster join (intended cluster: {t['intended_cluster'] or 'none'}; enrollment is a separate, authorized step)",
               "Known limitations",
               "  the installer checks only that the filters match: zero matches stop it, several would not; this plan",

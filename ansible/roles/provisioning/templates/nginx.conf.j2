@@ -11,7 +11,7 @@ server {
 
 
     location = /boot.ipxe { limit_except GET { deny all; } default_type text/plain; }
-    location ~ "^/discovery/(hook|collector\.py|send\.py)$" { limit_except GET { deny all; } default_type text/plain; }
+    location ~ "^/discovery/(hook|collector\.py|send\.py|clear\.py)$" { limit_except GET { deny all; } default_type text/plain; }
     # The one thing a machine may send: its hardware observation, 1 MiB at most, kept for a person (no reading back).
     location = /observations {
         limit_except POST { deny all; }
@@ -49,6 +49,11 @@ server {
     add_header Cache-Control "no-store";
 
     location = /answer {
+        limit_except POST { deny all; }
+        client_max_body_size 64k;
+        proxy_pass http://127.0.0.1:{{ provisioning_answer_port }};
+    }
+    location = /clear {
         limit_except POST { deny all; }
         client_max_body_size 64k;
         proxy_pass http://127.0.0.1:{{ provisioning_answer_port }};

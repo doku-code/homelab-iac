@@ -94,14 +94,15 @@ def run_install(script):
         for name in ("bin", "release", "apt"):
             (base / name).mkdir()
         stubs = {"wget": 'for last; do :; done; cp "$RELEASE/${last##*/}" .', "apt-get": "exit ${APT:-0}", "sed": "", "chvt": "", "sleep": "",
-                 "cpio": "cat >/dev/null; echo archive", "kexec": 'echo "$*" >> "$LOG"'}
+                 "cpio": "cat >/dev/null; echo archive", "kexec": 'echo "$*" >> "$LOG"',
+                 "python3": 'echo "clear $*" >> "$LOG"; exit ${CLEAR:-0}'}
         for name, body in stubs.items():
             (base / "bin" / name).write_text(f"#!/bin/sh\n{body}\n")
             (base / "bin" / name).chmod(0o755)
         files = {name: f"{name} content".encode() for name in ("vmlinuz", "initrd.img", "pve.iso")}
         sums = {name: f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in files.items()}
 
-        def attempt(change=(), listed=tuple(files), apt="0"):
+        def attempt(change=(), listed=tuple(files), apt="0", clear="0"):
             for name, data in {**files, **dict(change)}.items():
                 (base / "release" / name).write_bytes(data)
             (base / "release/SHA256SUMS").write_text("".join(sums[name] for name in listed))
@@ -109,14 +110,22 @@ def run_install(script):
             shutil.rmtree(base / "shm", ignore_errors=True)
             local = script.replace("/dev/shm/installer", str(base / "shm")).replace("/run/doku-discovery", str(base / "apt"))
             done = subprocess.run(["sh", "-c", local], capture_output=True, text=True, timeout=20, env={
-                "PATH": f"{base / 'bin'}:/usr/bin:/bin", "RELEASE": str(base / "release"), "LOG": str(base / "log"), "APT": apt})
+                "PATH": f"{base / 'bin'}:/usr/bin:/bin", "RELEASE": str(base / "release"), "LOG": str(base / "log"), "APT": apt,
+                "CLEAR": clear})
             return done, (base / "log").read_text()
 
         done, started = attempt()
-        assert started.startswith("-s -l vmlinuz --initrd=initrd.img") and started.endswith("-e\n"), (done, started)
+        steps = started.splitlines()
+        assert steps[0].startswith("-s -l vmlinuz --initrd=initrd.img") and steps[-1] == "-e", (done, started)
+        assert steps[1] == f"clear -I -B {base / 'apt'}/clear.py 192.0.2.57 {PIN}", "loaded, then cleared, then started"
         for case in ({"change": {"pve.iso": b"damaged"}}, {"listed": ("vmlinuz", "initrd.img")}, {"apt": "1"}):
             done, started = attempt(**case)
             assert done.returncode == 1 and started == "" and "NOT INSTALLED" in done.stdout, (case, done, started)
+        # A refused or interrupted clearing never starts the installer; only a stop after a write says so.
+        for clear, said in (("1", "Nothing was written to a disk"), ("2", "Nothing was written to a disk"),
+                            ("3", "stopped part way")):
+            done, started = attempt(clear=clear)
+            assert done.returncode == 1 and started.splitlines()[-1].startswith("clear ") and said in done.stdout, (clear, done)
 
 
 def test_install():
@@ -176,9 +185,11 @@ def test_server():
     assert re.search(files, "/discovery/hook") and not re.search(files, "/discovery/other")
     assert re.search(fragment, "/authorized/0000005e0053.ipxe") and not re.search(fragment, "/authorized/00:00.ipxe")
     assert re.search(notice, "/installed/" + "0" * 32) and not re.search(notice, "/installed/" + "0" * 31)
-    assert nginx.count("limit_except GET { deny all; }") == 4 and nginx.count("limit_except POST { deny all; }") == 3
+    assert re.search(files, "/discovery/clear.py") and not re.search(files, "/discovery/clear.pyc")
+    assert nginx.count("limit_except GET { deny all; }") == 4 and nginx.count("limit_except POST { deny all; }") == 4
     plain, tls = nginx.split("listen 443 ssl", 1)
     assert "/answer" not in plain and "/installed/" not in plain and "/authorized/" not in tls, "the answer over HTTPS only"
+    assert "location = /clear {" in tls and "/clear {" not in plain, "the disks to clear over HTTPS only, pinned like the answer"
     assert "access_log off;" in tls and "ssl_certificate_key /etc/provisioning-answer/key.pem;" in tls
     assert "client_max_body_size 1m;" in nginx
     for path, served in (("/catalog/proxmox-ve/9.3-1/pve.iso", True), ("/catalog/proxmox-ve/9.3-1/vmlinuz", True),
@@ -343,14 +354,17 @@ cert-fingerprint = "{pin}"
 """
 
 
-def bundle(now, record_id="1" * 32, minutes=60, text=None, **match):
+DISK_TO_CLEAR = {"property": "ID_SERIAL", "value": "SYN_SATA_1000_SYN-DISK-0002", "size_bytes": 1000204886016}
+
+
+def bundle(now, record_id="1" * 32, minutes=60, text=None, clear=(), **match):
     text = (text or ANSWER_TEXT).format(id=record_id, pin=PIN)
     stamp = lambda moment: moment.strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
     return {"answer": text, "authorization": {
         "schema": "doku.network-authorization/1", "id": record_id, "device": "syn-pve-01",
         "match": {"macs": [CARD, OTHER_CARD], **match}, "iso": {"release": "9.3", "isorelease": "1"},
         "plan_digest": "d" * 64, "answer_sha256": hashlib.sha256(text.encode()).hexdigest(),
-        "created": stamp(now), "expires": stamp(now + datetime.timedelta(minutes=minutes))}}
+        "created": stamp(now), "expires": stamp(now + datetime.timedelta(minutes=minutes)), "clear": list(clear)}}
 
 
 def request(macs=(CARD, OTHER_CARD, USB_CARD), serial="SYN-SYS-0001", release="9.3", nested=True):
@@ -432,6 +446,169 @@ def test_answer_service():
         assert secret not in logged.replace("opened " + "1" * 32, "").replace("opened " + "3" * 32, ""), secret
 
 
+def test_clear_and_status():
+    """The disks to clear, for the live system of the one open authorization that names the machine, leaving it open;
+    refused requests kept on the authorization they name; the status the finish command reads."""
+    svc, now = service(), datetime.datetime(2027, 1, 1, 12, 0, tzinfo=datetime.timezone.utc)
+    journal = io.StringIO()
+    with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(journal):
+        state = Path(tmp)
+        refused = (403, "text/plain", svc.REFUSED)
+        assert svc.clear(state, request(), now) == refused, "no authorization, no list"
+        svc.admin_open(state, bundle(now, clear=[DISK_TO_CLEAR]), now)
+        code_, kind, body = svc.clear(state, request(), now)
+        assert (code_, kind) == (200, "application/json") and json.loads(body) == {"device": "syn-pve-01", "clear": [DISK_TO_CLEAR]}
+        status = json.loads(svc.admin_status(state, "1" * 32, now))
+        assert status["state"] == "open" and status["clear"] == 1 and status["clear_sent"] and "refused" not in status
+        assert svc.clear(state, request(macs=(CARD, USB_CARD)), now) == refused, "another machine gets no list"
+        assert svc.clear(state, request(), now + datetime.timedelta(minutes=61)) == refused, "expired"
+        assert "refused" in json.loads(svc.admin_status(state, "1" * 32, now + datetime.timedelta(minutes=61))), \
+            "a refusal that names the authorization is kept on it"
+        # The installer's own request still decides the answer; after it, the list goes with the authorization.
+        assert svc.answer(state, request(), now)[0] == 200
+        assert svc.clear(state, request(), now) == refused, "used: no second clearing"
+        status = json.loads(svc.admin_status(state, "1" * 32, now))
+        assert status["state"] == "used" and [r["reason"] for r in status["refused"]][-1].startswith("0 open authorizations")
+        assert svc.installed(state, "1" * 32, notice(), now)[0] == 200
+        status = json.loads(svc.admin_status(state, "1" * 32, now))
+        assert status["state"] == "closed" and status["notice"]["ssh-public-host-keys"], "the notice with the status"
+        for record_id, reason in (("9" * 32, "no authorization"), ("x", "32 hex digits")):
+            try:
+                svc.admin_status(state, record_id, now)
+                raise AssertionError(reason)
+            except SystemExit as error:
+                assert reason in str(error), error
+        # Lists the service refuses to open: nothing that is not one disk by its pin and size, each once.
+        for clear in ([{**DISK_TO_CLEAR, "property": "DEVNAME"}], [{**DISK_TO_CLEAR, "value": "/dev/sdb"}],
+                      [{**DISK_TO_CLEAR, "size_bytes": True}], [{**DISK_TO_CLEAR, "extra": 1}], [DISK_TO_CLEAR, DISK_TO_CLEAR],
+                      [DISK_TO_CLEAR] * 17):
+            try:
+                svc.admin_open(state, bundle(now, "4" * 32, clear=clear), now)
+                raise AssertionError(clear)
+            except SystemExit as error:
+                assert "clear:" in str(error), error
+        old = bundle(now, "4" * 32)
+        del old["authorization"]["clear"]
+        try:
+            svc.admin_open(state, old, now)
+            raise AssertionError("a bundle without its list")
+        except SystemExit:
+            pass
+    for secret in (DISK_TO_CLEAR["value"], "SYN-SYS-0001", CARD):
+        assert secret not in journal.getvalue(), secret
+
+
+def clear_script():
+    spec = importlib.util.spec_from_file_location("clear", ROLE / "files/clear.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_clear():
+    """The live system's clearing, lsblk, udevadm and wipefs stubbed: only the listed disk, each checked before any
+    write; every refusal writes nothing; an unlisted disk is never opened for writing."""
+    clear = clear_script()
+    target = {"name": "nvme0n1", "path": "/dev/nvme0n1", "type": "disk", "size": 512110190592, "rm": False, "tran": "nvme",
+              "mountpoints": [None], "children": [{"name": "nvme0n1p1", "path": "/dev/nvme0n1p1", "type": "part", "mountpoints": [None]}]}
+    windows = {"name": "sda", "path": "/dev/sda", "type": "disk", "size": DISK_TO_CLEAR["size_bytes"], "rm": False, "tran": "sata",
+               "mountpoints": [None], "children": [
+                   {"name": "sda1", "path": "/dev/sda1", "type": "part", "mountpoints": [None]},
+                   {"name": "sda2", "path": "/dev/sda2", "type": "part", "mountpoints": [None]}]}
+    udev = {"/dev/nvme0n1": {"ID_SERIAL": "SYN_NVMe_512_SYN-DISK-0001", "ID_BUS": "nvme"},
+            "/dev/sda": {"ID_SERIAL": DISK_TO_CLEAR["value"], "ID_BUS": "ata"}}
+
+    def machine(disks, props, left=""):
+        writes = []
+
+        def run(argv, **kwargs):
+            if argv[0] == "lsblk":
+                return subprocess.CompletedProcess(argv, 0, json.dumps({"blockdevices": disks}), "")
+            if argv[0] == "udevadm":
+                name = argv[-1].split("=", 1)[1]
+                return subprocess.CompletedProcess(argv, 0, "".join(f"{k}={v}\n" for k, v in props.get(name, {}).items()), "")
+            if argv[:2] == ["wipefs", "--all"]:
+                writes.append(argv[-1])
+                return subprocess.CompletedProcess(argv, 0, "", "")
+            if argv[:2] == ["wipefs", "--no-act"]:
+                return subprocess.CompletedProcess(argv, 0, left, "")
+            raise AssertionError(argv)
+        return run, writes
+
+    def attempt(entries=(DISK_TO_CLEAR,), disks=(target, windows), props=udev, swaps=(), left="", answer=None):
+        run, writes = machine(json.loads(json.dumps(list(disks))), props, left)
+        data = answer if answer is not None else json.dumps({"device": "syn-pve-01", "clear": list(entries)}).encode()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code_ = clear.main(["192.0.2.57", PIN], fetch=lambda *a: data, run=run, swaps=lambda: set(swaps),
+                               sysfs=Path("/nonexistent"))
+        return code_, writes, out.getvalue()
+
+    code_, writes, out = attempt()
+    assert code_ == 0 and writes == ["/dev/sda1", "/dev/sda2", "/dev/sda"], (writes, out)
+    assert "/dev/nvme0n1" not in " ".join(writes), "the installed disk is never written"
+    assert attempt(entries=())[:2] == (0, []), "nothing listed: nothing written, the installer starts"
+    second = {**windows, "name": "sdb", "path": "/dev/sdb"}
+    mounted = {**windows, "children": [{**windows["children"][0], "mountpoints": ["/mnt"]}, windows["children"][1]]}
+    held = {**windows, "children": [{**windows["children"][0], "children": [{"name": "vg-lv", "path": "/dev/mapper/vg-lv",
+                                                                               "type": "lvm", "mountpoints": [None]}]}]}
+    for name, case in (
+            ("another serial", {"entries": ({**DISK_TO_CLEAR, "value": "SYN_SATA_1000_SYN-DISK-0009"},)}),
+            ("another size", {"entries": ({**DISK_TO_CLEAR, "size_bytes": DISK_TO_CLEAR["size_bytes"] - 512},)}),
+            ("two disks carry it", {"disks": (target, windows, second), "props": {**udev, "/dev/sdb": udev["/dev/sda"]}}),
+            ("removable", {"disks": (target, {**windows, "rm": True})}),
+            ("on USB", {"disks": (target, {**windows, "tran": "usb"})}),
+            ("mounted", {"disks": (target, mounted)}),
+            ("swap", {"swaps": ("/dev/sda2",)}),
+            ("held by LVM", {"disks": (target, held)}),
+            ("named twice", {"entries": (DISK_TO_CLEAR, {**DISK_TO_CLEAR, "property": "ID_SERIAL"})}),
+            ("a list by device name", {"entries": ({**DISK_TO_CLEAR, "property": "DEVNAME", "value": "/dev/sda"},)}),
+            ("not JSON", {"answer": b"{"}), ("not a list", {"answer": b'{"clear": {}}'})):
+        code_, writes, out = attempt(**case)
+        assert code_ == 1 and writes == [] and "NOTHING CLEARED" in out, (name, code_, writes, out)
+    code_, writes, out = attempt(left="gpt")
+    assert code_ == 3 and "still shows a signature" in out, "a signature left is a stop, never hidden"
+    # The pin is checked before the request leaves; a refused request or a wrong certificate writes nothing.
+    class Link:
+        def __init__(self, der, status=200, body=b'{"clear": []}'):
+            self.der, self.status_, self.body, self.sent = der, status, body, []
+
+        def __call__(self, *args, **kwargs):
+            link = self
+
+            class Connection:
+                sock = type("Sock", (), {"getpeercert": lambda self, binary_form: link.der})()
+
+                def connect(self):
+                    pass
+
+                def request(self, *a, **k):
+                    link.sent.append(a)
+
+                def getresponse(self):
+                    return type("Response", (), {"status": link.status_, "read": lambda self, n: link.body})()
+
+                def close(self):
+                    pass
+            return Connection()
+    certificate = b"synthetic certificate"
+    pin = ":".join(f"{b:02X}" for b in hashlib.sha256(certificate).digest())
+    good = Link(certificate)
+    assert clear.fetch("192.0.2.57", pin, b"{}", connection=good) == b'{"clear": []}' and good.sent[0][:2] == ("POST", "/clear")
+    for link in (Link(b"another certificate"), Link(certificate, status=403)):
+        try:
+            clear.fetch("192.0.2.57", pin, b"{}", connection=link)
+            raise AssertionError("fetched")
+        except clear.NotCleared:
+            pass
+    assert Link(b"another certificate").sent == [], "nothing is sent to a server with another certificate"
+    wrong = Link(b"another certificate")
+    with contextlib.suppress(clear.NotCleared):
+        clear.fetch("192.0.2.57", pin, b"{}", connection=wrong)
+    assert wrong.sent == []
+    compile((ROLE / "files/clear.py").read_text(), "clear.py", "exec")
+
+
 def test_workstation():
     """scripts/provisioning-network.py with ssh and the package's stage stubbed: the pin read on the VM, the bundle sent
     on standard input and removed whatever happens; the notice's host keys, for the input's host only."""
@@ -478,6 +655,168 @@ def test_workstation():
         "ansible.builtin.script", "ansible.builtin.reboot", "ansible.builtin.script"] and "when" in playbook["tasks"][3]
 
 
+def test_finish():
+    """make provisioning-finish against a simulated provisioning VM and new host: the steps in order, each refusal
+    before any write to the host or to the known_hosts file, the notice's keys only, no step twice on a second run,
+    at most one restart; the password only as its crypt, on standard input."""
+    spec = importlib.util.spec_from_file_location("provisioning_network", ROOT / "scripts/provisioning-network.py")
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISYNTHETIC"
+    password = "synthetic-root-password-0123"
+    document = {"target": {"name": "syn-pve-01", "identity": {"system_serial": "SYN-SYS-0001",
+                                                                "system_uuid": "00000000-0000-4000-8000-0000000000AB"}},
+                "host": {"hostname": "syn-pve-01", "domain": "example.test"}, "network": {"address": "192.0.2.61/24"},
+                "secrets": {"root_password": {"store": "phase", "path": "/hosts/syn-pve-01", "key": "SYN_ROOT_PASSWORD"}},
+                "disks": [{"role": "target", "udev": {"ID_SERIAL": "SYN_NVMe_512_SYN-DISK-0001"}},
+                          {"role": "excluded", "udev": {"ID_SERIAL": "SYN_SATA_1000_SYN-DISK-0002"}}]}
+
+    def posted(**change):
+        sent = json.loads(notice())
+        sent["dmi"]["system"]["uuid"] = "00000000-0000-4000-8000-0000000000ab"
+        sent["disks"] = [{"size": 512, "is-bootdisk": True, "udev-properties": {"ID_SERIAL": "SYN_NVMe_512_SYN-DISK-0001"}},
+                         {"size": 1000, "is-bootdisk": False, "udev-properties": {"ID_SERIAL": "SYN_SATA_1000_SYN-DISK-0002"}}]
+        sent["ssh-public-host-keys"] = {"ed25519": f"{key} root@syn"}
+        for path, value in change.items():
+            *parents, last = path.split(".")
+            node = sent
+            for part in parents:
+                node = node[part]
+            node[last] = value
+        return sent
+
+    class World:
+        """The provisioning VM's answer and the new host, as ssh would reach them."""
+
+        def __init__(self, status=None, **host):
+            self.status = status or {"state": "closed", "notice": posted()}
+            self.host = {"up": True, "boot_id": "boot-1", "first": False, "kept": True, "serial": "SYN-SYS-0001",
+                         "uuid": "00000000-0000-4000-8000-0000000000ab", "root": ["nvme0n1"], "efi": "nvme0n1",
+                         "cluster": "none", **host}
+            self.writes, self.calls = [], []
+
+        def facts(self):
+            h = self.host
+            return "".join([f"serial={h['serial']}\n", f"uuid={h['uuid']}\n", f"boot_id={h['boot_id']}\n",
+                            f"efi_disk={h['efi']}\n", *[f"root_disk={d}\n" for d in h["root"]],
+                            "disk nvme0n1 ID_SERIAL=SYN_NVMe_512_SYN-DISK-0001\n",
+                            "disk sda ID_SERIAL=SYN_SATA_1000_SYN-DISK-0002\n", f"cluster={h['cluster']}\n"])
+
+        def __call__(self, argv, input=None, **kwargs):
+            self.calls.append(argv)
+            done = lambda code_, out="": subprocess.CompletedProcess(argv, code_, out, "")  # noqa: E731
+            if argv[0] == "ssh-keygen":
+                known = Path(argv[argv.index("-f") + 1]).read_text().splitlines()
+                found = [line for line in known if line.split()[0] == argv[argv.index("-F") + 1]]
+                return done(0 if found else 1, "".join(f"{line}\n" for line in found))
+            assert argv[:len(script.SSH)] == script.SSH, argv
+            target, command = argv[argv.index("--") - 1], argv[argv.index("--") + 1:]
+            if target == "debian@192.0.2.57":
+                assert command == [*script.ADMIN, "status", "1" * 32], command
+                return done(0, json.dumps(self.status))
+            assert target == "root@192.0.2.61" and "GlobalKnownHostsFile=/dev/null" in argv, argv
+            pinned = Path(next(a for a in argv if a.startswith("UserKnownHostsFile=")).split("=", 1)[1])
+            assert pinned.read_text() == f"192.0.2.61 {key}\n", "the notice's host keys only"
+            if not self.host["up"]:
+                return done(255)
+            if command == ["true"]:
+                return done(0)
+            if command == ["sh", "-s", "--"]:
+                assert "installed-host-facts" in input or "lsblk -ndo PKNAME" in input
+                return done(0, self.facts())
+            if command == ["sh", "-s", "--", "set"]:
+                self.writes.append("boot order")
+                changed, self.host["first"] = not self.host["first"], True
+                return done(0, "changed\n" if changed else "already first\n")
+            if command == ["sh", "-s", "--", "check"]:
+                return done(0 if self.host["kept"] else 1)
+            if command == ["chpasswd", "-e"]:
+                assert input.startswith("root:$6$") and password not in input, "the crypt, never the password"
+                self.writes.append("password")
+                return done(0)
+            if command == ["systemctl", "reboot"]:
+                self.writes.append("restart")
+                self.host["boot_id"] += "-restarted"
+                return done(255)
+            raise AssertionError(command)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        script.WORK = base
+        (base / "syn-pve-01").mkdir()
+        (base / "syn-pve-01/deployment-input.json").write_text(json.dumps(document))
+        known = base / "known_hosts"
+
+        def attempt(world, known_text=None, environ=None, fresh=True):
+            if fresh:
+                (base / "syn-pve-01" / f"finish-{'1' * 32}.json").unlink(missing_ok=True)
+            if known_text is not None:
+                known.write_text(known_text)
+            observed, clock = [], [0.0]
+            sleep = lambda seconds: clock.__setitem__(0, clock[0] + seconds)  # noqa: E731
+            try:
+                line = script.finish("debian@192.0.2.57", "syn-pve-01", "1" * 32, known, minutes=5, run=world,
+                                     clock=lambda: clock[0], sleep=sleep, observe=lambda *a: observed.append(a),
+                                     environ={"SYN_ROOT_PASSWORD": password} if environ is None else environ)
+            except script.Stop as stop:
+                return f"failed: {stop}", observed
+            return line, observed
+
+        world = World()
+        line, observed = attempt(world, known_text="198.51.100.9 ssh-ed25519 AAAAother\n")
+        assert line.startswith("provisioning-finish: done: syn-pve-01 (syn-pve-01.example.test, 192.0.2.61)"), line
+        assert "make netbox-machine NETBOX_DEVICE=syn-pve-01" in line and len(observed) == 1
+        assert world.writes == ["password", "boot order", "restart"], world.writes
+        assert known.read_text() == f"198.51.100.9 ssh-ed25519 AAAAother\n192.0.2.61 {key}\n", "added once, others kept"
+        progress = base / "syn-pve-01" / f"finish-{'1' * 32}.json"
+        assert progress.stat().st_mode & 0o777 == 0o600
+        assert all(password not in " ".join(argv) for argv in world.calls), "the password in no argument"
+        # A second run, or one after an interruption: no step twice, no second restart.
+        again = World(first=True, boot_id="boot-1-restarted")
+        line, observed = attempt(again, fresh=False)
+        assert line.startswith("provisioning-finish: done") and again.writes == [] and observed == [], again.writes
+        assert known.read_text().count(key) == 1
+        for before, restarts in (("boot-1", ["restart"]), ("boot-0", [])):
+            progress.write_text(json.dumps({"password": True, "restart": before}))
+            interrupted = World(first=True, boot_id="boot-1")
+            line, _ = attempt(interrupted, fresh=False)
+            assert line.startswith("provisioning-finish: done") and interrupted.writes == restarts, (before, interrupted.writes)
+        # Every refusal stops before anything is written to the host or to the known_hosts file.
+        known.write_text("")
+        for reason, world, extra in (
+                ("is revoked", World({"state": "revoked"}), {}),
+                ("is expired: the machine never asked for its answer", World({"state": "expired"}), {}),
+                ("was refused", World({"state": "closed", "notice": posted(),
+                                       "refused": [{"at": "2027-01-02T10:00:00Z", "reason": "0 open authorizations"}]}), {}),
+                ("no finish notice came within 5 minutes", World({"state": "used"}), {}),
+                ("names another host", World({"state": "closed", "notice": posted(fqdn="other.example.test")}), {}),
+                ("system serial is not the plan's", World({"state": "closed", "notice": posted(**{"dmi.system.serial": "SYN-SYS-0002"})}), {}),
+                ("system UUID is not the plan's", World({"state": "closed", "notice": posted(**{"dmi.system.uuid": "00000000-0000-4000-8000-0000000000ac"})}), {}),
+                ("installed disk is not the plan's", World({"state": "closed", "notice": posted(disks=[
+                    {"is-bootdisk": True, "udev-properties": {"ID_SERIAL": "SYN_SATA_1000_SYN-DISK-0002"}}])}), {}),
+                ("did not answer SSH", World(up=False), {}),
+                ("host's system serial", World(serial="SYN-SYS-0002"), {}),
+                ("host's system UUID", World(uuid="00000000-0000-4000-8000-0000000000ac"), {}),
+                ("does not run from the plan's disk", World(root=["sda"], efi="sda"), {}),
+                ("does not run from the plan's disk", World(efi="sda"), {}),
+                ("in a cluster", World(cluster="member"), {}),
+                ("not in the environment", World(), {"environ": {}}),
+                ("holds another host key", World(), {"known_text": "192.0.2.61 ssh-ed25519 AAAAold\n"})):
+            line, observed = attempt(world, **extra)
+            assert line.startswith("failed: ") and reason in line, (reason, line)
+            assert world.writes == [] and observed == [], (reason, world.writes)
+            assert key not in known.read_text(), reason
+            known.write_text("")
+        # The firmware that drops the order is reported after the restart, the keys not yet added.
+        dropped = World(kept=False)
+        line, _ = attempt(dropped)
+        assert "installed-disk-first.sh check failed" in line and key not in known.read_text(), line
+    facts = (ROOT / "ansible/playbooks/files/installed-host-facts.sh").read_text()
+    subprocess.run(["sh", "-n"], input=facts, text=True, check=True)
+    assert "lsblk -ndo PKNAME" in code(facts) and "lsblk -no PKNAME" not in code(facts), "the disk of a partition with children"
+    assert not re.search(r"\b(wipefs|efibootmgr|chpasswd|reboot|mkfs)\b", code(facts)), "it reads only"
+
+
 def test_disk_first():
     """The installed disk goes first, the others keep their order; a firmware that drops it is reported, never hidden."""
     script = ROOT / "ansible/playbooks/files/installed-disk-first.sh"
@@ -517,10 +856,17 @@ def test_make_targets():
         env = {k: v for k, v in os.environ.items() if not k.startswith("PROVISIONING_")}
         done = reaper.run(["make", "--no-print-directory", "-C", str(ROOT), target], capture_output=True, text=True, env=env, timeout=120)
         assert done.returncode != 0 and variable in done.stderr, (target, done.stderr[-300:])
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PROVISIONING_", "PROXMOX_"))}
+    for given, missing in (({}, "PROXMOX_DEVICE"), ({"PROXMOX_DEVICE": "syn-pve-01"}, "PROVISIONING_AUTHORIZATION"),
+                           ({"PROXMOX_DEVICE": "syn-pve-01", "PROVISIONING_AUTHORIZATION": "1" * 32}, "PROVISIONING_KNOWN_HOSTS")):
+        done = reaper.run(["make", "--no-print-directory", "-C", str(ROOT), "provisioning-finish"], capture_output=True,
+                          text=True, env={**env, **given}, timeout=120)
+        assert done.returncode != 0 and missing in done.stderr, (given, done.stderr[-300:])
 
 
 if __name__ == "__main__":
-    for test in (test_menu, test_install, test_sandbox, test_server, test_discovery, test_publish, test_answer_service, test_workstation, test_disk_first, test_make_targets):
+    for test in (test_menu, test_install, test_sandbox, test_server, test_discovery, test_publish, test_answer_service,
+                 test_clear_and_status, test_clear, test_workstation, test_finish, test_disk_first, test_make_targets):
         test()
         print(f"ok {test.__name__}")
     print("provisioning: all checks passed")

@@ -230,12 +230,17 @@ def command_plan(args):
     print(f"written: {workdir / 'plan.json'}, {workdir / 'plan.txt'}")
 
 
-def authorized(args, engine=True):
+def authorized(args, engine=True, clears=False):
     """The iso, stick and envelope stages' gate: the saved plan is the one the inputs give now, unaltered, not expired,
-    and its digest is the one the operator authorized. engine: whether the stage needs the container engine."""
+    and its digest is the one the operator authorized. engine: whether the stage needs the container engine. clears:
+    whether the stage clears the plan's disks to clear (the network installation only, #1237); every other stage
+    refuses a plan that lists any, since it would install beside them as they are."""
     if not SHA256.fullmatch(args.authorized_digest or ""):
         raise Refused("--authorized-digest: the plan digest the operator authorized (64 hex digits)")
     settings, document = checked(args)
+    if deployment_input.cleared(document) and not clears:
+        raise Refused("the input lists disks to clear: only the network installation clears them (make "
+                      "provisioning-authorize); for this stage, remove `clear` from the input and plan again")
     text, first_boot, current, _ = rendered(settings, document)
     workdir = private_dir(args.workdir)
     saved = workdir / "plan.json"
@@ -279,7 +284,7 @@ def command_release(args, run=subprocess.run):
 
 
 def command_network_authorize(args, run=subprocess.run):
-    settings, document, text, _, verified, workdir, engine, env = authorized(args)
+    settings, document, text, _, verified, workdir, engine, env = authorized(args, clears=True)
     made = network.authorization(document, verified, text, deployment_input.load(args.observation), settings,
                                  plan.utcnow(), server=args.server, fingerprint=args.cert_fingerprint,
                                  valid=datetime.timedelta(minutes=args.valid_minutes))
@@ -291,6 +296,7 @@ def command_network_authorize(args, run=subprocess.run):
           f"{record['expires']}; selected by {len(record['match']['macs'])} card(s)"
           + "".join(f" and the {k.replace('system_', 'system ')}" for k in ("system_serial", "system_uuid")
                     if k in record["match"])
+          + f"; clears {len(record['clear'])} excluded disk(s) before the installer starts"
           + "; sensitive: send it, then remove it")
 
 
