@@ -15,7 +15,7 @@ dateCreated: '2027-01-01T00:00:00.000Z'
 
 # Network boot for Proxmox installations
 
-> **ID:** GUIDE-network-provisioning · **Type:** guide · **Status:** current · **Updated:** 2027-01-02 · **Source:** Homelab/homelab-iac · commit [10e5bb68f58f](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/10e5bb68f58f5015241e291611e03f7c211d36f0/docs/guides/network-provisioning.md) · `docs/guides/network-provisioning.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/network-provisioning.md)
+> **ID:** GUIDE-network-provisioning · **Type:** guide · **Status:** current · **Updated:** 2027-01-02 · **Source:** Homelab/homelab-iac · commit [eca325c0e72b](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/eca325c0e72b25d24d5d0130b20f77a09846b191/docs/guides/network-provisioning.md) · `docs/guides/network-provisioning.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/guides/network-provisioning.md)
 >
 > **Related:** [Install Proxmox VE by hand from the official ISO](/docs/guides/operator-manual-proxmox-install) · [Proxmox VE automated installation](/docs/guides/proxmox-ve-automated-installation) · [`pve-rack`: first physical installation](/docs/guides/operator-procedure-pve-rack) · [ThinkStation P340 Tiny with Intel AMT: operator procedure, phases A to M](/docs/guides/operator-procedure-p340-amt)
 
@@ -149,7 +149,7 @@ make provisioning-cards                                                         
 make provisioning-card PROVISIONING_CARD=<address> PROVISIONING_CARD_CLASS=installed|hold|forget
 ```
 
-None of them erases or starts an installation; `forget` makes a machine new again. Register the machines installed here
+None of them erases or starts an installation; `forget` makes a machine new again, one installed from here included. Register the machines installed here
 before #1304 as `installed`, or hold them, if they may start from the network.
 
 **A new machine waits.** Discovery reports, then shows "WAITING FOR APPROVAL" with the firmware's model and the last
