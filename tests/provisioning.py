@@ -168,9 +168,10 @@ def test_menu():
     sections = dict(re.findall(r"^:(\w+)\n(.*?)(?=^:|\Z)", menu, re.M | re.S))
     assert [s for s, body in sections.items() if "doku.install=1" in body] == ["authorized"]
     assert "set install doku.install=1 i915.modeset=0\n" in sections["authorized"], "the firmware's display reaches the installer"
-    assert menu.count("i915.modeset=0\n") == 1, "discovery keeps its own display"
+    # The waiting discovery system starts the installer itself once approved (#1304): the same need, and no doku.install.
+    assert "set install i915.modeset=0\n" in sections["discovery"], "the display survives the start of the installer"
     assert menu.count("doku.install") == 1 and "answer" not in menu.lower() and "proxmox-start-auto-installer" not in menu
-    assert sections["authorized"].rstrip().endswith("goto live") and "clear install" in sections["discovery"], "discovery never installs by itself"
+    assert sections["authorized"].rstrip().endswith("goto live") and "doku.install" not in sections["discovery"], "discovery never installs by itself"
     assert "initramfs_options=size=" in re.search(r"^set params (.*)$", menu, re.M)[1], "the image fits in memory"
     assert "${catalog}" not in sections["authorized"] and "pve.iso" not in sections["authorized"], "Linux fetches it, not the firmware"
     assert "clear authorized\nset class none\nset first none\nchain --autofree http://192.0.2.57/authorized/${netX/mac:hexraw}.ipxe || set class none" in menu

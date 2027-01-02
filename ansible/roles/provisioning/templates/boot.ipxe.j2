@@ -57,7 +57,8 @@ goto live
 # The stock Debian live system, whole in memory (fetch=): it does not look at the local disks for itself.
 :discovery
 echo Loading the discovery system (1.4 GB)
-clear install
+# Also here: once approved, this system starts the installer itself (#1304).
+set install i915.modeset=0
 :live
 imgfree
 kernel ${live}/vmlinuz boot=live components BOOTIF=01-${netX/mac:hexhyp} fetch=${live}/filesystem.squashfs hooks=http://{{ provisioning_address }}/discovery/hook noeject ${install} initrd=initrd.img || goto failed
