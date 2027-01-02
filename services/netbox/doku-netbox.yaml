@@ -869,6 +869,11 @@ addresses:
   iac: true
   reserved_for: pve-k3s-03
   description: Reserved for pve-k3s-03, Proxmox management (#1109; operator, 2027-01-01)
+- address: 192.168.0.27/24
+  status: reserved
+  dns_name: ''
+  iac: true
+  description: Reserved for pve-k3s-01, Intel AMT on its built-in network port (#1109; operator, 2027-01-02)
 - address: 192.168.0.90/24
   status: reserved
   dns_name: ''

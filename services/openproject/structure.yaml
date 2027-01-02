@@ -29,6 +29,7 @@ projects:
     renovate-config: {identifier: renovate-config, name: renovate-config, forgejo: doku-platform/renovate-config}
     dokulab-sandbox: {identifier: dokulab-sandbox, name: dokulab-sandbox, forgejo: doku-platform/dokulab-sandbox}
     doku-engineering: {identifier: doku-engineering, name: doku-engineering, forgejo: doku-platform/doku-engineering}
+    anvium: {identifier: anvium, name: Anvium, forgejo: doku-code/anvium}
   domains: {}
 
 # Every spelling of `program.repo` found in tasks/, mapped explicitly: to a repository key above, or to `parent`
