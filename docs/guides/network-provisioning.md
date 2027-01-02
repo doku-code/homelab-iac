@@ -87,7 +87,9 @@ Changing pfSense is the operator's decision, each time.
 - UEFI only, **Secure Boot off**, IPv4 network boot on, at least 10 GB of memory: the whole image is held in
   memory. "Initramfs unpacking failed: write error" means its space there is too small (`provisioning_installer_parameters`);
   16 GB was not enough on real hardware with Linux's default.
-- After the installation, put the disk before the network in the boot order.
+- After every installation the installed disk goes first in the boot order: `make proxmox-install-root-password` does it,
+  restarts the host once and checks it. Some firmware puts back its own order (the Beelink's does); the command then says
+  so, and the disk is put first by hand in the firmware's setup.
 - **A machine whose old disk must not start on this network:** the firmware starts the next boot entry when network boot
   fails, which can be that disk. Before connecting the cable, turn the disk's entry off in the firmware and restart once
   without the cable: the old system must not start. If it does, disconnect the disk for the first test. In the menu, do

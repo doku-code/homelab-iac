@@ -1434,6 +1434,9 @@ def seed_and_inventory():
     groups = {g["slug"] for g in seed["tunnel_groups"]}
     assert all(t["group"] in groups and t["members"]["role"] in roles and t["encapsulation"] == "wireguard" for t in seed["tunnels"])
     assert {"wireless.wirelesslan", "vpn.tunnel", "vpn.tunneltermination"} <= set(sync.SYNC_MODELS) and {"wireless", "vpn"} <= set(sync.READ_APPS)
+    assert {"dcim.location", "dcim.racktype", "dcim.moduletype", "dcim.modulebay", "dcim.module"} <= set(sync.SYNC_MODELS)
+    source = (ROOT / "scripts/netbox-sync.py").read_text()
+    assert '"NETBOX_SYNC_TOKEN", True, SYNC_MODELS, ["view", "add", "change"])' in source, "the sync account never deletes"
     assert not {e.get("name") for e in seed["retired"] if e["path"] == "dcim/devices"} & set(names), "a retired device is not also declared"
     for root in seed["iac_roots"]:
         assert root["role"] in roles and root["platform"] in platforms and (ROOT / "terraform/stacks" / root["root"]).is_dir()
