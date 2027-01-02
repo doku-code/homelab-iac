@@ -85,7 +85,7 @@ Changing pfSense is the operator's decision, each time.
 ## The machine
 
 - UEFI only, **Secure Boot off**, IPv4 network boot on, at least 10 GB of memory: the whole image is held in
-  memory. "Initramfs unpacking failed: write error" means its space there is too small (`initramfs_options` in the menu);
+  memory. "Initramfs unpacking failed: write error" means its space there is too small (`provisioning_installer_parameters`);
   16 GB was not enough on real hardware with Linux's default.
 - After the installation, put the disk before the network in the boot order.
 - **A machine whose old disk must not start on this network:** the firmware starts the next boot entry when network boot
@@ -193,8 +193,9 @@ did not start.
 | Down | Effect |
 |---|---|
 | The VM, or TFTP | network boot fails; the firmware goes to its next entry. Installed machines start from their disk |
-| TrueNAS or Garage | the menu still shows; loading the installer fails with a message and returns to the menu |
+| TrueNAS or Garage | the menu still shows; loading fails with a message and returns to the menu |
 | A download stops | the same: nothing starts half-loaded |
+| Any of these once Linux has started, or the Internet | an authorized installation stops with "NOT INSTALLED" and the reason; restart the machine |
 | A restart after an installation | the menu waits; it never installs again by itself |
 
 The VM holds no data and has no backup: it is rebuilt with the commands above. Nothing in production needs it.
