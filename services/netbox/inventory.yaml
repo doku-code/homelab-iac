@@ -447,7 +447,6 @@ retired:
   - {path: dcim/device-types, slug: azw-mini-s, reason: "Replaced by beelink-mini-s"}
   - {path: dcim/manufacturers, slug: unknown, reason: "No device type uses it"}
   - {path: dcim/manufacturers, slug: azw, reason: "The maker is recorded as Beelink"}
-  - {path: dcim/manufacturers, slug: asus, reason: "No device type uses it"}
   - {path: dcim/device-types, slug: unidentified-firewall-appliance, reason: "pfSense runs on a Lenovo ThinkCentre M75q Gen 2"}
   - {path: dcim/manufacturers, slug: unidentified, reason: "No device type uses it"}
   # Guests of the old environment that were replaced and then deleted from the old host on 2026-11-21 (operator's
@@ -486,8 +485,6 @@ retired:
   - {path: virtualization/virtual-machines, name: pgr-02, cluster: doku-lab, reason: "VM367, upgrade rehearsal, destroyed 2026-11-27"}
   - {path: virtualization/virtual-machines, name: pgr-03, cluster: doku-lab, reason: "VM368, upgrade rehearsal, destroyed 2026-11-27"}
   - {path: virtualization/virtual-machines, name: mgmt-control-01, cluster: doku-lab, reason: "VM100, the former operator workstation, replaced by agent-compute-01, deleted 2026-12-29"}
-  - {path: dcim/interfaces, name: nic2, reason: "pve-compute has two ports on its mainboard, not three"}
-  - {path: dcim/interface-templates, name: nic2, reason: "pve-compute has two ports on its mainboard, not three"}
 
 # OpenTofu roots whose VMs are inventoried from `tofu output -json ansible_inventory` (state on the workstation).
 # `unapplied: true` marks a root that is in the repository but has never been applied (no state file): the sync

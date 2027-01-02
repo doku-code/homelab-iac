@@ -911,9 +911,6 @@ retired:
 - path: dcim/manufacturers
   slug: azw
   reason: The maker is recorded as Beelink
-- path: dcim/manufacturers
-  slug: asus
-  reason: No device type uses it
 - path: dcim/device-types
   slug: unidentified-firewall-appliance
   reason: pfSense runs on a Lenovo ThinkCentre M75q Gen 2
@@ -1009,12 +1006,6 @@ retired:
   name: mgmt-control-01
   cluster: doku-lab
   reason: VM100, the former operator workstation, replaced by agent-compute-01, deleted 2026-12-29
-- path: dcim/interfaces
-  name: nic2
-  reason: pve-compute has two ports on its mainboard, not three
-- path: dcim/interface-templates
-  name: nic2
-  reason: pve-compute has two ports on its mainboard, not three
 services:
   k3s-server:
   - name: Kubernetes API

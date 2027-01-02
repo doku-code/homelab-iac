@@ -2030,6 +2030,42 @@ def fill_only():
                 setattr(sync, name, value)
 
 
+# A device's own parts: NetBox scopes them by device, a retired entry cannot (doku_netbox.plan.retired_query).
+DEVICE_PARTS = re.compile(r"dcim/(interfaces|front-ports|rear-ports|console-ports|console-server-ports|power-ports|power-outlets|"
+                          r"device-bays|module-bays|modules|inventory-items|[a-z-]+-templates)")
+
+
+def unsafe_retired(entries):
+    """The retired entries that could name another device's object: a device's part (its port, item, template, ...)
+    by its name alone. retired_query selects by name, slug or address (and a guest's cluster), never by device, so such
+    an entry matches that part on every device; a cable is named by both its ports, with their devices."""
+    from doku_netbox.plan import retired_query
+    unsafe = []
+    for entry in entries:
+        query = retired_query(entry)  # the package's own refusal of an entry that names nothing or more than one key
+        assert set(query) <= {"name", "slug", "address", "cluster", "between"}, (entry, query)
+        if DEVICE_PARTS.fullmatch(entry["path"]):
+            unsafe.append(f"{entry['path']} {query}")
+    return unsafe
+
+
+def retired_entries():
+    """#1299 change 2: no retired entry may name another device's object (the executed `nic2` did: every device's port
+    nic2). The guard refuses the synthetic cases and passes inventory.yaml."""
+    seed = yaml.safe_load((DIR / "inventory.yaml").read_text())
+    assert unsafe_retired(seed.get("retired", [])) == [], "a retired entry names a part of every device"
+    parts = [{"path": "dcim/interfaces", "name": "nic9", "reason": "synthetic"},
+             {"path": "dcim/interface-templates", "name": "nic9", "reason": "synthetic"},
+             {"path": "dcim/inventory-items", "name": "disk 3", "reason": "synthetic"},
+             {"path": "dcim/module-bays", "name": "slot 1", "reason": "synthetic"}]
+    assert len(unsafe_retired(parts)) == len(parts)
+    own = [{"path": "dcim/devices", "name": "syn-old-host", "reason": "synthetic"},
+           {"path": "dcim/cables", "between": [["syn-host", "nic0"], ["switch", "3"]], "reason": "synthetic"},
+           {"path": "virtualization/virtual-machines", "name": "syn-vm", "cluster": "doku-lab", "reason": "synthetic"},
+           {"path": "dcim/device-types", "slug": "syn-type", "reason": "synthetic"}]
+    assert unsafe_retired(own) == [], "a device, a cable by both ports, a guest in its cluster, a type: each its own record"
+
+
 def main():
     try:
         chart()
@@ -2052,6 +2088,7 @@ def main():
     discovery()
     package()
     doku_config()
+    retired_entries()
     child_environments()
     unapplied_roots()
     apply_journal()
