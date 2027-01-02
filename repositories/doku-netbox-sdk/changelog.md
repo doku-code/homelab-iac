@@ -8,10 +8,44 @@ editor: markdown
 
 # Changelog
 
-> **Source:** doku-automation/doku-netbox-sdk · commit [c699ccf88d63](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/commit/c699ccf88d63d4d77f73c932818eb28099939ed6/CHANGELOG.md) · `CHANGELOG.md` · [on v0.7.0](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.7.0/CHANGELOG.md)
+> **Source:** doku-automation/doku-netbox-sdk · commit [5a962fbab14b](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/commit/5a962fbab14b844abb2a389a1d701196961012f7/CHANGELOG.md) · `CHANGELOG.md` · [on v0.8.0](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.8.0/CHANGELOG.md)
 
 All notable changes to this package. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 and the package uses [Semantic Versioning](https://semver.org/).
+
+## \[Unreleased\]
+
+## \[0.8.0\] - 2027-01-02
+
+### Added
+- Device fields of the hardware identity (work package 1296, first step; approved by the operator on 2027-01-02):
+  `plan.DEVICE_FIELDS` and `plan.ensure_device_fields` declare the `dcim.device` custom fields `system_uuid`,
+  `firmware_version`, `firmware_date` (a date), `hardware_fingerprint` and `ssh_host_key` in the plan that first writes them.
+  Fill-only: written while empty; a different held value is a conflict, except the firmware, where a newer one (by its date)
+  is a review line; nothing held is written over.
+- `hardware_fingerprint`: a short digest of the identity evidence (`hardware.fingerprint_of`, `HardwareObservation.fingerprint`),
+  a hint, never proof. It names the identity form it was made from (`system:` serial and UUID; `cards-parts:` wired cards and
+  component serials, the rule of 1293), holds no time, temporary name, dynamic address or health value, and is not made from
+  an incomplete read (a review line says why): an anomaly stops it, except a maker's `placeholder`.
+- `ssh_host_key`: the SHA256 fingerprint of the installed system's ed25519 host key, written from a passed installation result
+  that fits its device only (`installation.write_ssh_host_key`), never from an observation: filled while empty, and another held
+  key replaced (a new installation has a new key; ADR-034 as amended), as an update line that says so, with no value.
+- `host fields` (`hardware.plan_device_fields`): declares the device fields and moves each system UUID out of
+  `local_context_data.system_uuid` into its field, one update per device that clears that one key and keeps the others.
+- `HardwareObservation.firmware_version` and `firmware_date` (as `YYYY-MM-DD`).
+
+### Changed
+- The system UUID is the device field `system_uuid`. It is read from the field and, during the move, from
+  `local_context_data.system_uuid` too; when they disagree nothing is bound, moved or filled by it (a conflict), and
+  `hardware.held_uuid` and `host resolve` refuse. It is written to the field only: `reconcile` moves a UUID held in the local
+  context in its one update of the device.
+- A passed installation result may now plan one update (the host key) where it planned none.
+- Printed plans show the hardware fingerprint and the SSH host key as fingerprints, as serials are (`redact.IDENTITY_FIELDS`).
+- The guard of a device identified by its cards and components covers the field `system_uuid` as well.
+
+### Compatibility
+- The plan format stays `doku-netbox-plan/3`. A NetBox token that writes these plans needs to add custom fields once (or
+  run `host fields` with one that may).
 
 ## \[0.7.0\] - 2027-01-01
 

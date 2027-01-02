@@ -8,7 +8,7 @@ editor: markdown
 
 # AGENTS.md
 
-> **Source:** doku-automation/doku-netbox-sdk · commit [c699ccf88d63](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/commit/c699ccf88d63d4d77f73c932818eb28099939ed6/AGENTS.md) · `AGENTS.md` · [on v0.7.0](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.7.0/AGENTS.md)
+> **Source:** doku-automation/doku-netbox-sdk · commit [5a962fbab14b](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/commit/5a962fbab14b844abb2a389a1d701196961012f7/AGENTS.md) · `AGENTS.md` · [on v0.8.0](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.8.0/AGENTS.md)
 
 Guidance for people and coding agents working on `doku-netbox`.
 
@@ -22,7 +22,8 @@ src/doku_netbox/
   observe.py     Proxmox observations as data: recording -> snapshot (no Proxmox client, no credentials); observed,
                  not observed, confirmed absent (`observation`)
   intended.py    intended machines from a list or a saved `tofu output`
-  plan.py        compute_plan: read-only reconciliation -> Plan; Planner (public: planner_factory, Planner.key)
+  plan.py        compute_plan: read-only reconciliation -> Plan; Planner (public: planner_factory, Planner.key); DEVICE_FIELDS, the device
+                 custom fields of the hardware identity (system_uuid, firmware, hardware_fingerprint, ssh_host_key)
   apply.py       apply_plan: preflight checks, then creates/updates from the plan only
   allocation.py  allocation check of a saved OpenTofu plan; next free VMID/address
   hardware.py    a hardware observation (`doku.hardware-observation/1`) bound to a device and reconciled as a plan; `fill_device`, `fill_primary_mac`, `fill_inventory_item`: the fill-only rule for single observed fields, public (conflicts in `Planner.conflicts`)
@@ -53,7 +54,7 @@ examples/        a documented configuration
    logged, put in an exception or in the plan file. Serial numbers and hardware addresses never appear in
    printed output: every exception class mixes in `redact.Redacted`; review lines are `redact.RedactedLines`;
    text for people (an operation's `label` and `display`, result lines, `repr`) goes through `redact.redact`;
-   text that is cut goes through `redact.clip` (redact first, then cut); identities (serial, system UUID, WWN) in a line for people are `redact.fingerprint`s
+   text that is cut goes through `redact.clip` (redact first, then cut); identities (serial, system UUID, WWN, hardware fingerprint, SSH host key) in a line for people are `redact.fingerprint`s
    (`redact.shown`), also in a `Conflict`. Only a plan's `body` and `lookup` and
    the snapshot of `discover` (never to a terminal without `--stdout`) hold a hardware address. TLS
    verification stays on.

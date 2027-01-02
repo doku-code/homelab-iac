@@ -8,7 +8,7 @@ editor: markdown
 
 # doku-netbox-sdk
 
-> **Source:** doku-automation/doku-netbox-sdk · commit [c699ccf88d63](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/commit/c699ccf88d63d4d77f73c932818eb28099939ed6/README.md) · `README.md` · [on v0.7.0](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.7.0/README.md)
+> **Source:** doku-automation/doku-netbox-sdk · commit [5a962fbab14b](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/commit/5a962fbab14b844abb2a389a1d701196961012f7/README.md) · `README.md` · [on v0.8.0](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.8.0/README.md)
 
 NetBox inventory, IPAM and reconciliation for DokuLab: plan-before-apply sync from Proxmox and declared
 infrastructure, never deletes. Python package `doku-netbox` (import `doku_netbox`, console script `doku-netbox`).
@@ -130,7 +130,7 @@ file with `apply --plan plan.json --digest <the digest `plan` printed>` (see [Us
 | Configuration file | `--config FILE`, else `DOKU_NETBOX_CONFIG` |
 | Extra CA bundle | `--ca-file`, else `netbox.ca_file` |
 
-The configuration is a YAML file; [`examples/config.yaml`](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.7.0/examples/config.yaml) documents every key. Nothing
+The configuration is a YAML file; [`examples/config.yaml`](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.8.0/examples/config.yaml) documents every key. Nothing
 about an installation is built in: the five tags (`iac`, `discovered`, `needs_review`, `container`, `gone`;
 their slug, name and colour are yours), the custom fields, the site, the
 Proxmox sources and their clusters, where the infrastructure code lives (`iac.description`,
@@ -173,7 +173,8 @@ doku-secrets run /netbox -- doku-netbox apply --plan plan.json --digest sha256:<
 | `lease show SLOT [--lease-id ID]` | one slot and its holder as JSON (name, vmid, address, state, lease_id, owner, expires); with `--lease-id`, exit 3 unless that lease holds it | read |
 | <code>host resolve NAME &#91;&#45;&#45;output FILE &#124; &#45;&#45;stdout&#93;</code> | what NetBox holds for a device: identity, type, role, site, platform, state, interfaces with hardware addresses, addresses, out-of-band address, installation profile, and what is missing; identities are shown as fingerprints, the full JSON only to a private file or `--stdout` | read |
 | `host reconcile --observation FILE [--device NAME] [--output plan.json]` | plans what a `doku.hardware-observation/1` adds to its device (see [Host lifecycle](#host-lifecycle)); exit 3 when conflicts are found; apply the file with `apply` | read |
-| `host installed --result FILE [--output plan.json]` | plans what a `doku.installation-result/1` does to its device (see [Host lifecycle](#host-lifecycle)): nothing when it passed (the device stays `staged`; review lines only), `staged` -> `failed` when it did not; exit 3 when the result does not fit the device; apply the file with `apply` | read |
+| `host fields [--output plan.json]` | plans the device fields NetBox lacks (`system_uuid`, `firmware_version`, `firmware_date`, `hardware_fingerprint`, `ssh_host_key`) and moves each system UUID still in `local_context_data.system_uuid` into its field (one update per device, the other keys kept); exit 3 when a device holds two different UUIDs; apply the file with `apply` | read |
+| `host installed --result FILE [--output plan.json]` | plans what a `doku.installation-result/1` does to its device (see [Host lifecycle](#host-lifecycle)): when it passed, the `ssh_host_key` filled while empty and no state change (the device stays `staged`), `staged` -> `failed` when it did not; exit 3 when the result does not fit the device; apply the file with `apply` | read |
 | `host classify NAME --observation FILE` | `new`, `same`, `replacement` or `repurposed` hardware for that device name | read |
 | `host repurpose NAME --role SLUG --observation FILE [--output plan.json]` | plans a new name, a new role and the state `planned` for the offline (or inventory) device that holds the observed identity | read |
 | `host reserve NAME --interface IF --address A/N [--oob-address A/N --oob-interface IF] [--no-primary] [--apply]` | shows the plan that reserves the addresses on the interface and sets the primary and out-of-band address; with `--apply` writes it and reads back; idempotent; exit 3 when refused | read; with `--apply` write (view, add, change) |
@@ -355,7 +356,7 @@ What `allocation-check` and `next-free` guarantee, and what they do not:
 ### Disposable leases
 
 A *slot* is a fixed name, VMID and address, configured under `leases.pools` (see
-[`examples/config.yaml`](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.7.0/examples/config.yaml)): which role, cluster, tag and custom fields are used is the
+[`examples/config.yaml`](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.8.0/examples/config.yaml)): which role, cluster, tag and custom fields are used is the
 configuration's, nothing is built in. `plan` creates the lease tag, the three custom fields and every slot's
 address as `reserved`, once; afterwards only the lease commands change them.
 
@@ -415,9 +416,22 @@ lease is optimistic:
 For a physical host that is installed and then inventoried, from 0.5.0. NetBox is the record; nothing here talks to the
 host, to DHCP or to DNS.
 
-- **Representation** (`hosts.REPRESENTATION`): NetBox has no field for the system UUID, the installation profile or the
-  installation parameters, so: the UUID is `local_context_data.system_uuid` of the device (filled by `reconcile`, the
-  other keys of the local context kept); the profile is the key `install_profile` and the parameters the object
+- **Device fields** (`plan.DEVICE_FIELDS`, declared by the plan that first writes them, or all at once by `host fields`): custom
+  fields of `dcim.device`, filled only (written while empty; a different held value is a conflict, never written):
+  `system_uuid` (text, a UUID), `firmware_version` and `firmware_date` (a date) from the observation's firmware (a newer firmware,
+  by its date, is a review line instead of a conflict, and is not written over the held one), `hardware_fingerprint` (from the
+  observation) and `ssh_host_key` (the SHA256 fingerprint of the ed25519 host key, from a passed installation result only, which
+  also replaces another held key: a new installation has a new one).
+  The **hardware fingerprint** is a hint for a person, never proof of identity: `system:` or `cards-parts:` (the identity form it
+  was made from: the serial number and system UUID, or, for a machine without them, every wired card's permanent address and the
+  component serials) and 12 hex digits of the SHA-256 of those normalized values; no time, port or disk name, IP address or health
+  value is in it, and an incomplete read (a serial or UUID not read, a section missing, an anomaly other than a maker's `placeholder`)
+  makes none (a review line says why).
+- **Representation** (`hosts.REPRESENTATION`): NetBox has no native field for the system UUID, the installation profile or the
+  installation parameters, so: the UUID is the device field `system_uuid` (filled by `reconcile`). During the move it is read
+  from `local_context_data.system_uuid` too; when the two disagree, nothing is bound, moved or filled by it and `host resolve`
+  refuses. It is written to the field only: the reconcile of the device or `host fields` moves it there in one update that clears
+  that one key and keeps every other key of the local context. The profile is the key `install_profile` and the parameters the object
   `install` of the rendered configuration context. Gateway, DNS servers and domain are read from the existing `network`
   key, `install` overriding it (`install` also holds `ntp_servers`, `timezone`, `keyboard`, `cluster` (the *intended*
   cluster) and `secret_refs`). The out-of-band address is the native `oob_ip`; the state is the device `status`;
@@ -432,8 +446,9 @@ host, to DHCP or to DNS.
   the device's is a review line, so that the failure can still be recorded. The management address and hardware address checks run for passed results only, and the hardware
   address may be on any interface of the device. A review line says when the device changed in NetBox after the result was verified, and when
   NetBox holds neither the serial number nor the system UUID (only the id and the asset tag tie the result to the device). When it fits, a passed result plans no
-  change (an installation does not declare equipment operational: post-installation configuration and the final validation come first, and
-  the move to `active` stays an explicit `host state`); the plan carries review lines only. A failed result plans the move to `failed`, with a
+  state change (an installation does not declare equipment operational: post-installation configuration and the final validation come first, and
+  the move to `active` stays an explicit `host state`); it writes the device field `ssh_host_key` from the result's one ed25519 host key:
+  filled while empty, and another held key replaced (a system installed again has a new one), as an update line that says so. A failed result plans the move to `failed`, with a
   guard on the device so that a device that changed since is not moved.
 - **Fill-only for single fields** (`hardware.fill_device`, `fill_primary_mac`, `fill_inventory_item`): the rule `reconcile_observation` applies, for a
   caller that holds a `Planner` and observed one field (a device's serial number and system UUID, a port's primary hardware address, the fields of
@@ -471,7 +486,7 @@ host, to DHCP or to DNS.
   and serial, and the device's serial and system UUID), so `apply` refuses it when NetBox changed meanwhile.
   A part whose serial another device's part holds (a module moved between hosts) is a conflict naming both, never a second
   record; nothing is changed on the other device.
-  It fills what is empty (serial, UUID, interfaces, hardware addresses, parts as inventory items).
+  It fills what is empty (serial, the device fields, interfaces, hardware addresses, parts as inventory items).
   What differs is a `Conflict` (kind, object, field, held, observed) in `plan.conflicts`, printed and stored in the
   plan file, never written. A firmware version that changed is an *observed change*, planned and
   listed in the review lines, not a conflict. Parts are named as the sync already names them (`CPU`, `Memory N`, the
@@ -508,7 +523,7 @@ host, to DHCP or to DNS.
   and `SecretReference`), and what is emitted is validated against it. It holds the identity: write it to a file.
 
 Everything is written through `apply_plan`, so it is idempotent and a partial apply is resumed without duplicates.
-Identities (serial, UUID, WWN, asset tag) are shown as `#` and eight hex digits (`redact.fingerprint`), hardware
+Identities (serial, UUID, WWN, asset tag, hardware fingerprint, SSH host key) are shown as `#` and eight hex digits (`redact.fingerprint`), hardware
 addresses shortened, in every line for people. The plan file format is `doku-netbox-plan/3` (conflicts, and a `digest`); plan files of
 `/2` and earlier must be made again.
 
@@ -636,6 +651,7 @@ Features by version ([CHANGELOG.md](/repositories/doku-netbox-sdk/changelog)):
   `leases.acquire` and `release`; a configuration with an incomplete list entry is refused with exit 2.
 - 0.6.0: the fill-only functions for single observed fields (`hardware.fill_device`, `fill_primary_mac`, `fill_inventory_item`), `Planner.conflicts`.
 - 0.7.0: a machine without a usable system serial or UUID is identified by its wired cards and component serials (`bind_device`, `classify_hardware`, `reconcile`, `repurpose`).
+- 0.8.0: device fields for the system UUID, the firmware, a hardware fingerprint and the SSH host key (`plan.DEVICE_FIELDS`), filled by `host reconcile` and `host installed`; `host fields` moves the system UUID out of the local context.
 - 0.5.0: the host lifecycle (`host` commands, `hosts` and `hardware` modules, structured conflicts in the plan file, which is now format `doku-netbox-plan/3`, with a digest; `apply` refuses a plan file with conflicts unless `--accept-conflicts`).
 
 The install block above pins the release published when this was written (0.2.1, with its hashes); a feature
@@ -673,7 +689,7 @@ there and stays as it is.
 
 ## Licence
 
-MIT, see [LICENSE](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.7.0/LICENSE).
+MIT, see [LICENSE](https://git.doku-lab.net/doku-automation/doku-netbox-sdk/src/tag/v0.8.0/LICENSE).
 
 ## Documentation of this release
 

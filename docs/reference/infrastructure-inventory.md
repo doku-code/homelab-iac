@@ -16,7 +16,7 @@ dateCreated: '2026-11-21T00:00:00.000Z'
 
 # Infrastructure inventory
 
-> **ID:** DOC-infrastructure-inventory · **Type:** reference · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [a2f38e7c8062](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/a2f38e7c806257b7c80aa0c50569af66a0e91a3f/docs/reference/infrastructure-inventory.md) · `docs/reference/infrastructure-inventory.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/infrastructure-inventory.md)
+> **ID:** DOC-infrastructure-inventory · **Type:** reference · **Status:** current · **Updated:** 2027-01-01 · **Source:** Homelab/homelab-iac · commit [3b7dc74de0a4](https://git.doku-lab.net/Homelab/homelab-iac/src/commit/3b7dc74de0a481ea73abc44abef07ed8f5b1c5ec/docs/reference/infrastructure-inventory.md) · `docs/reference/infrastructure-inventory.md` · [on main](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/docs/reference/infrastructure-inventory.md)
 >
 > **Related:** [Platform architecture](/docs/architecture/platform) · [M013 — NetBox inventory and IPAM](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/milestones/M013-netbox-inventory-and-ipam.md) · [TASK-030 — NetBox as the full inventory: real hardware, ports, cables, guests and diagram plugins](https://git.doku-lab.net/Homelab/homelab-iac/src/branch/main/tasks/TASK-030-netbox-as-the-full-inventory-real-hardware-ports-cables-gues.md) · [ADR-016: NetBox is the inventory and IPAM source of truth, populated from Git and read-only discovery](/docs/decisions/adr-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f)
 
@@ -75,6 +75,12 @@ example pve-rack, the former pve-infra), and the lifecycle's repurpose renames t
 
 Until then the reconciliation plans nothing for the renamed entry and says why. `renamed_from` stays on the entry:
 an entry of the old name, or a device of each name in NetBox, is refused, so the old device is never created again.
+
+What a machine reports about itself goes into its device the same way: `make netbox-machine NETBOX_DEVICE=<name>
+NETBOX_OBSERVATION=<file>` plans its serial number, system UUID, firmware version and date, hardware fingerprint and parts,
+then `make netbox-apply` is given that plan and its digest. Only empty fields are filled; a different value already held,
+or another model than the recorded one, is a conflict and nothing is saved. Without a device, the command declares these
+device fields and moves each system UUID out of the configuration context into its field.
 
 <!-- netbox:generated:start -->
 ## Devices
