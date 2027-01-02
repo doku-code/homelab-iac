@@ -145,7 +145,7 @@ make provisioning-cards                                                         
 make provisioning-card PROVISIONING_CARD=<address> PROVISIONING_CARD_CLASS=installed|hold|forget
 ```
 
-None of them erases or starts an installation; `forget` makes a machine new again. Register the machines installed here
+None of them erases or starts an installation; `forget` makes a machine new again, one installed from here included. Register the machines installed here
 before #1304 as `installed`, or hold them, if they may start from the network.
 
 **A new machine waits.** Discovery reports, then shows "WAITING FOR APPROVAL" with the firmware's model and the last

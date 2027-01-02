@@ -54,6 +54,7 @@ PIN_VALUE = re.compile(r"[A-Za-z0-9#+.:=@_-]{1,128}")
 MAX_CLEAR = 16
 KEEP_REFUSALS = 20
 CARD_CLASSES = ("installed", "hold")  # the registry's; "authorized" and "new" are never stored
+FORGOTTEN = "forgotten"  # the registry's too: a card whose past authorizations no longer count, until the next one
 KEEP_WAITING = 50
 WAITING_FOR = datetime.timedelta(days=1)  # a machine that stopped asking longer ago is forgotten
 MODEL = re.compile(r"[A-Za-z0-9 ._()/+-]{1,64}")
@@ -258,7 +259,8 @@ def classify(state, mac, now):
     - authorized: exactly one open authorization names the card (the host's name with it); two or more are a doubt;
     - installed: the registry says so, or the latest authorization that names the card closed with its notice: the menu
       leaves to the machine's own disk;
-    - new: nothing here names the card: the read-only discovery starts, and the machine waits for its approval.
+    - new: nothing here names the card, or a person forgot it since: the read-only discovery starts, and the machine
+      waits for its approval.
     None, and the menu starts nothing, on a doubt: the state cannot be read, two open authorizations name the card, the
     latest one was used and its installation never sent its notice (what its disk holds is not known), the registry says another
     thing."""
@@ -266,14 +268,14 @@ def classify(state, mac, now):
     named = [r for r in records if mac in r["match"]["macs"]]
     open_ = [r for r in named if status(r, now) == "open"]
     registered = state.read_json("cards.json", {}).get(mac)
-    if len(open_) > 1 or registered not in (None, *CARD_CLASSES):
+    if len(open_) > 1 or registered not in (None, FORGOTTEN, *CARD_CLASSES):
         return None, None
     host = open_[0]["device"] if open_ else None
     if registered == "hold":
         return "hold", host
     if host:
         return "authorized", host
-    latest = max(named, key=lambda r: r["created"])["state"] if named else None
+    latest = max(named, key=lambda r: r["created"])["state"] if named and registered != FORGOTTEN else None
     if latest == "used":
         return None, None
     if registered == "installed" or latest == "closed":
@@ -408,8 +410,12 @@ def admin_open(directory, bundle, now):
             if other["device"] == record["device"] or set(other["match"]["macs"]) & set(record["match"]["macs"]):
                 raise SystemExit(f"authorization {other['id']} for {other['device']} is open for the same machine: "
                                  "revoke it first")
+        cards = state.read_json("cards.json", {})
         write_whole(state.answer_path(record), text.encode())
         state.save({**record, "state": "open"})
+        forgotten = {mac for mac in record["match"]["macs"] if cards.get(mac) == FORGOTTEN}
+        if forgotten:  # from here on, this authorization says what the card is
+            state.write_json("cards.json", {mac: kind for mac, kind in cards.items() if mac not in forgotten})
     return f"opened {record['id']} for {record['device']} until {record['expires']} (plan {record['plan_digest'][:16]})"
 
 
@@ -488,6 +494,9 @@ def admin_card(directory, mac, kind):
         cards = state.read_json("cards.json", {})
         if kind == "forget":
             cards.pop(mac, None)
+            named = [r for r in state.records() if mac in r["match"]["macs"]]
+            if named and max(named, key=lambda r: r["created"])["state"] in ("used", "closed"):
+                cards[mac] = FORGOTTEN  # installed from here before: that no longer counts; an open one still decides
         else:
             cards[mac] = kind
         state.write_json("cards.json", cards)

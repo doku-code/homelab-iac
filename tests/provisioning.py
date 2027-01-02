@@ -1048,6 +1048,18 @@ def test_classes():
         assert svc.menu(state, card, later) == b"#!ipxe\nset class authorized\nset authorized syn-pve-01\n", "a reinstallation"
         svc.answer(state, request(), later)
         assert svc.menu(state, card, later) == b"#!ipxe\n", "the latest used, no notice: a doubt again"
+        # Forgotten after an installation from here: new again, until the next authorization decides.
+        assert svc.installed(state, "3" * 32, notice(), later)[0] == 200
+        assert svc.menu(state, card, later) == b"#!ipxe\nset class installed\n"
+        svc.admin_card(state, CARD, "forget")
+        assert svc.menu(state, card, later) == b"#!ipxe\nset class new\n"
+        assert svc.menu(state, OTHER_CARD.replace(":", ""), later) == b"#!ipxe\nset class installed\n", "that card only"
+        again = later + datetime.timedelta(minutes=5)
+        svc.admin_open(state, bundle(again, "4" * 32), again)
+        assert CARD not in json.loads((state / "cards.json").read_text())
+        assert svc.menu(state, card, again) == b"#!ipxe\nset class authorized\nset authorized syn-pve-01\n"
+        svc.answer(state, request(), again)
+        assert svc.menu(state, card, again) == b"#!ipxe\n", "used, no notice: a doubt, no longer forgotten"
         svc.admin_card(state, CARD, "hold")
         svc.installed(state, "3" * 32, notice(), later)
         assert json.loads((state / "cards.json").read_text())[CARD] == "hold", "a held card stays held"
