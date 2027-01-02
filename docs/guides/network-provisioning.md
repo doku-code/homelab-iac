@@ -1,7 +1,7 @@
 ---
 id: GUIDE-network-provisioning
 title: "Install a physical host over the network (Proxmox VE)"
-summary: "The network boot service (TFTP and HTTP, no DHCP): deployment, publishing a Proxmox VE release, the DHCP entry of one machine, the authorized network installation (one answer released once, the approved disks to clear, the finish without anyone at the machine), what happens when a part is down, and the safe first boot of a machine with an old disk."
+summary: "The network boot service (TFTP and HTTP, no DHCP): deployment, publishing a Proxmox VE release, the DHCP entry of one machine, what the menu starts by itself (a new machine waits for approval), the authorized network installation (one answer released once, the approved disks to clear, the finish without anyone at the machine), what happens when a part is down, and the safe first boot of a machine with an old disk."
 type: guide
 status: current
 importance: 5
@@ -9,17 +9,19 @@ created: 2027-01-01
 updated: 2027-01-02
 tags: [guide, proxmox, bare-metal, pxe]
 related: [GUIDE-operator-manual-proxmox-install, GUIDE-proxmox-ve-automated-installation, GUIDE-operator-procedure-pve-rack, GUIDE-operator-procedure-p340-amt]
-source_paths: [terraform/stacks/provisioning, ansible/roles/provisioning, scripts/provisioning-status.py, scripts/provisioning-publish.sh, scripts/provisioning-network.py, ansible/roles/provisioning/files/clear.py, ansible/playbooks/files/installed-host-facts.sh, tools/doku_proxmox_bootstrap/src/doku_proxmox_bootstrap/network.py]
+source_paths: [terraform/stacks/provisioning, ansible/roles/provisioning, scripts/provisioning-status.py, scripts/provisioning-publish.sh, scripts/provisioning-network.py, ansible/roles/provisioning/files/clear.py, ansible/roles/provisioning/files/wait.py, ansible/playbooks/files/installed-host-facts.sh, tools/doku_proxmox_bootstrap/src/doku_proxmox_bootstrap/network.py]
 topics: [physical host, installation, bare metal, pxe, ipxe, discovery, root password, pfsense, dhcp]
 ---
 
 # Network boot for Proxmox installations
 
 A machine's UEFI firmware asks DHCP for an address, loads iPXE over TFTP, and iPXE shows a menu with the official
-Proxmox VE installer. **No entry starts alone.** One entry installs without asking, and only for one machine at a time:
-"Install Proxmox VE as authorized" appears while the operator's authorization names the card the machine booted from
-([the network installation](#the-authorized-network-installation)); without one, nothing in the menu erases anything by
-itself.
+Proxmox VE installer. What starts after the menu's 15-second countdown is what the VM's answer service says of the card
+the machine booted from ([what starts by itself](#what-starts-by-itself)): a new machine's read-only discovery, which then
+waits for approval; an authorized machine's installation; an installed machine's own disk; for a held machine, or on any
+doubt, nothing. One entry installs without asking, and only for one machine at a time: "Install Proxmox VE as
+authorized" appears while the operator's authorization names that card ([the network
+installation](#the-authorized-network-installation)); without one, nothing in the menu erases anything.
 
 ```text
 firmware -> DHCP (pfSense: address, next server, file) -> TFTP snponly.efi, autoexec.ipxe
@@ -97,7 +99,8 @@ Changing pfSense is the operator's decision, each time.
 - **A machine whose old disk must not start on this network:** the firmware starts the next boot entry when network boot
   fails, which can be that disk. Before connecting the cable, turn the disk's entry off in the firmware and restart once
   without the cable: the old system must not start. If it does, disconnect the disk for the first test. In the menu, do
-  not choose **Leave**.
+  not choose **Leave**. A new card's countdown starts discovery, never Leave; a known machine whose old disk must not
+  start is held (`make provisioning-card PROVISIONING_CARD=<address> PROVISIONING_CARD_CLASS=hold`): nothing starts by itself.
 
 ## How an authorized installation loads
 
@@ -120,10 +123,50 @@ the installer with a black screen, stopped before it asked for its answer. An au
 a stop means that no disk was touched: turn the machine off and start again. The VM sends its files evenly
 (`provisioning_send_rate`), because the built-in port of the Lenovo Tiny machines loses part of what arrives in bursts.
 
+## What starts by itself
+
+The menu fetches its card's class from the answer service (`GET /authorized/<card>.ipxe`, the same fragment that names
+an authorized host; #1304). The class comes from the authorizations and the card registry on the VM, never from the
+machine, and never from Git:
+
+| Class | When | After 15 seconds |
+|---|---|---|
+| `new` | nothing on the VM names the card | discovery, which reports, then waits for approval |
+| `authorized` | exactly one open authorization names it | "Install Proxmox VE as authorized" (erases its planned disk) |
+| `installed` | registered so, or its latest authorization closed with the installer's notice (the cards are then registered by themselves) | Leave: the firmware starts its own disk |
+| `hold` | registered so: known, its old disk must not start (a retired machine) | nothing; with an open authorization, its entry is shown and waits for a person |
+| none | no answer, the state unreadable, two open authorizations, its latest authorization used and no notice came (what its disk holds is not known), an unknown registry value | nothing |
+
+A key stops the countdown; back in the menu (a key, Esc, a failed load), nothing starts by itself again until the machine
+restarts. The registry (the VM only, `cards.json` in the answer service's directory):
+
+```sh
+make provisioning-cards                                                                   # read-only
+make provisioning-card PROVISIONING_CARD=<address> PROVISIONING_CARD_CLASS=installed|hold|forget
+```
+
+None of them erases or starts an installation; `forget` makes a machine new again. Register the machines installed here
+before #1304 as `installed`, or hold them, if they may start from the network.
+
+**A new machine waits.** Discovery reports, then shows "WAITING FOR APPROVAL" with the firmware's model and the last
+four characters of its serial, and asks the answer service every 30 seconds whether an authorization is open for it
+(`wait.py`, `POST /waiting`: HTTPS pinned to the answer's certificate, the answer's rule; it notes nothing on an
+authorization). Once one is open, the same live system runs the same installation as the authorized entry (below): no
+restart, no key. Another certificate or a refused question stops the waiting ("NOT WAITING"); a network failure is asked
+again. The service keeps each waiting machine's model and times only, by a digest of its cards, for a day:
+
+```sh
+make provisioning-waiting                # model, waiting since, last asked; no serial, no card
+```
+
+One notice per waiting model goes to the alert channel (`ProvisioningMachineWaiting`, a warning: the model only, from the
+metric `provisioning_machine_waiting_last_seen_timestamp_seconds`, written each minute by `provisioning-waiting-metrics.timer`
+and read by the VM's Alloy agent); it resolves when the machine stops asking, and repeats after four days at most.
+
 ## A test machine
 
-While a machine is only for tests, it can run without a person at each step. Put its network card's address in a private file
-and configure the VM with it:
+A machine only for tests can be reached over SSH in its discovery system. Put its network card's address in a private
+file and configure the VM with it:
 
 ```sh
 # .local/provisioning-sandbox.yml:  provisioning_sandbox_card: "<address>"
@@ -131,16 +174,16 @@ scripts/secrets.py run /provisioning -- make provisioning-configure PROVISIONING
   PROVISIONING_ANSIBLE_ARGS='-e @.local/provisioning-sandbox.yml'
 ```
 
-For that machine only, an open authorization starts after 15 seconds, otherwise discovery does, and the discovery system
-accepts the workstation's SSH key as root. Everything else holds: an installation needs its authorization, once. It needs
-the network first in the firmware's boot order, so after an installation it comes back to discovery: start the installed
-system by putting the disk first. Configure again without the file when the tests end.
+For that machine only, the discovery system accepts the workstation's SSH key as root. That is all the setting does: the
+menu treats it like every machine ([what starts by itself](#what-starts-by-itself)), and an installation needs its
+authorization, once. After an installation its card is `installed`: to see discovery again, `make provisioning-card
+PROVISIONING_CARD=<address> PROVISIONING_CARD_CLASS=forget`. Configure again without the file when the tests end.
 
 ## Hardware discovery
 
 The menu's first entry loads the stock Debian live system whole into memory (tested with 6 GB), runs the project's collector
 and sends the observation to the VM. It writes to no disk. The screen shows `DISCOVERY SENT` and a digest
-(Alt+F8 brings it back).
+(Alt+F8 brings it back), then waits for approval ([a new machine waits](#what-starts-by-itself)).
 
 ```sh
 make provisioning-live-release        # once per Debian release, before publishing
@@ -188,8 +231,9 @@ scripts/secrets.py run <the input's secret path> -- make provisioning-authorize 
 
 It is refused unless the plan is the one the current input and profile give (the gate of `proxmox-install-iso`), the
 observation agrees with the input (identity, every disk with its size and signatures, no other disk, the management
-card), and the profile is one ext4 disk. It prints the authorization's id. Start the machine from the network, choose
-"Install Proxmox VE as authorized" (never the default, no timeout). The installer posts its system information; the
+card), and the profile is one ext4 disk. It prints the authorization's id. A machine that waits in discovery starts the
+installation by itself within 30 seconds; a machine started from the network now gets "Install Proxmox VE as authorized"
+after the countdown (a key stops it; a held machine waits for a person). The installer posts its system information; the
 service answers only while exactly one authorization is open, not expired, and names that machine (every card the plan
 binds, its serial and UUID when the plan has them, the plan's release), and marks it used before the answer leaves: a
 second request, a restart or another machine gets the same refusal; every refused request that names an authorization is
@@ -250,7 +294,8 @@ did not start.
 | TrueNAS or Garage | the menu still shows; loading fails with a message and returns to the menu |
 | A download stops | the same: nothing starts half-loaded |
 | Any of these once Linux has started, or the Internet | an authorized installation stops with "NOT INSTALLED" and the reason; restart the machine |
-| A restart after an installation | the menu waits; it never installs again by itself (a firmware with the network first in its order stops there: choose **Leave**, or put the disk first) |
+| The answer service (the menu's fragment) | the menu shows, and nothing starts by itself; a waiting machine keeps asking |
+| A restart after an installation | its card is `installed`: the menu leaves to its disk after the countdown; it never installs again without a new authorization. Without the notice the installation is a doubt: the menu waits for a person |
 | The VM during the finish | `provisioning-finish` stops with the reason; run it again once the VM is back |
 
 The VM holds no data and has no backup: it is rebuilt with the commands above. Nothing in production needs it.

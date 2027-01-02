@@ -1285,6 +1285,7 @@ PROVISIONING_SERVER = debian@$$($(TOFU) -chdir=$(PROVISIONING_DIR) output -json 
 
 .PHONY: provisioning-check provisioning-plan provisioning-apply provisioning-hostkeys provisioning-configure provisioning-live-release provisioning-publish provisioning-status provisioning-observations \
 	provisioning-http-release provisioning-authorize provisioning-authorizations provisioning-revoke provisioning-finish \
+	provisioning-waiting provisioning-cards provisioning-card \
 	proxmox-install-root-password
 
 provisioning-check:
@@ -1376,6 +1377,22 @@ provisioning-authorizations:
 provisioning-revoke:
 	@test -n "$(PROVISIONING_AUTHORIZATION)" || { echo "Set PROVISIONING_AUTHORIZATION=<the authorization id>" >&2; exit 1; }
 	$(VENV)/bin/python scripts/provisioning-network.py revoke --server "$(PROVISIONING_SERVER)" --authorization "$(PROVISIONING_AUTHORIZATION)"
+
+# Read-only (#1304): the machines in discovery that wait for their approval (model, since when), and the card registry
+# the menu reads (installed: leaves to its own disk by itself; hold: nothing starts by itself).
+provisioning-waiting:
+	$(VENV)/bin/python scripts/provisioning-network.py waiting --server "$(PROVISIONING_SERVER)"
+
+provisioning-cards:
+	$(VENV)/bin/python scripts/provisioning-network.py cards --server "$(PROVISIONING_SERVER)"
+
+# One card in the registry on the VM, never in Git: installed (a machine installed here before #1304), hold (known, its
+# old disk must not start: a retired machine) or forget (a new machine again: discovery starts by itself, then waits).
+# None of them erases or starts an installation: only an authorization does.
+provisioning-card:
+	@test -n "$(PROVISIONING_CARD)" || { echo "Set PROVISIONING_CARD=<the card's address>" >&2; exit 1; }
+	@test -n "$(PROVISIONING_CARD_CLASS)" || { echo "Set PROVISIONING_CARD_CLASS=installed|hold|forget" >&2; exit 1; }
+	$(VENV)/bin/python scripts/provisioning-network.py card --server "$(PROVISIONING_SERVER)" --card "$(PROVISIONING_CARD)" --class "$(PROVISIONING_CARD_CLASS)"
 
 # Right after provisioning-authorize, with the same device and authorization (#1237): waits for the installer's notice
 # (PROVISIONING_FINISH_MINUTES, default 60), compares it with the approved input, reaches the new host with the notice's

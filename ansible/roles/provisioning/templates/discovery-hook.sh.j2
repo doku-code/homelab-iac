@@ -1,8 +1,10 @@
 #!/bin/sh
 # Managed by Ansible (role provisioning): live-config runs this as root in the live system, in memory (parameter hooks=).
 # It leaves a unit that starts once the system is up, so the hardware is settled and the result has a screen of its own (the eighth), which no login clears.
+# Discovery reports the machine, then waits for the operator's approval (wait.py, #1304); once it is open, it runs the
+# same installation as the menu's authorized entry (install.sh below), without a restart.
 mkdir -p /run/doku-discovery
-for name in collector.py send.py clear.py; do
+for name in collector.py send.py clear.py wait.py; do
   wget -q -O "/run/doku-discovery/$name" "http://{{ provisioning_address }}/discovery/$name" || echo "DISCOVERY FAILED: $name"
 done
 cat > /etc/systemd/system/doku-discovery.service <<'UNIT'
@@ -12,7 +14,7 @@ After=multi-user.target getty.target network-online.target systemd-udev-settle.s
 Wants=network-online.target
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 -I -B /run/doku-discovery/send.py {{ provisioning_address }} /run/doku-discovery/collector.py
+ExecStart=/bin/sh /run/doku-discovery/discover.sh
 StandardOutput=tty
 StandardError=tty
 TTYPath=/dev/tty8
@@ -27,7 +29,7 @@ if grep -qix '{{ provisioning_sandbox_card }}' /sys/class/net/*/address; then
   cat > /etc/systemd/system/doku-sandbox-ssh.service <<'UNIT'
 [Unit]
 Description=SSH for the test machine
-Before=doku-install.service
+Before=doku-install.service doku-discovery.service
 After=network-online.target
 Wants=network-online.target
 [Service]
@@ -41,14 +43,12 @@ UNIT
   systemctl start --no-block doku-sandbox-ssh.service
 fi
 {% endif %}
-# The authorized installation (the menu's doku.install): this system fetches, checks and starts the official installer, and
-# decides nothing: the installer asks for its answer, which the service releases once. The one write is clear.py's, once
-# the installer is loaded: the excluded disks the operator's authorization lists (fetched over HTTPS pinned like the
-# answer), their signatures and partition tables only, each checked first (#1237); none when it lists none.
-unit=doku-discovery
-if grep -qw doku.install=1 /proc/cmdline; then
-  unit=doku-install
-  cat > /run/doku-discovery/install.sh <<'INSTALL'
+# The authorized installation (the menu's doku.install, or discovery once its approval is open): this system fetches, checks
+# and starts the official installer, and decides nothing: the installer asks for its answer, which the service releases
+# once. The one write is clear.py's, once the installer is loaded: the excluded disks the operator's authorization lists
+# (fetched over HTTPS pinned like the answer), their signatures and partition tables only, each checked first (#1237);
+# none when it lists none.
+cat > /run/doku-discovery/install.sh <<'INSTALL'
 #!/bin/sh
 say() { printf '\n  %s\n' "$*"; }
 fail() { say "NOT INSTALLED: $*. Nothing was written to a disk. Restart this machine to try again."; exit 1; }
@@ -81,6 +81,16 @@ sleep 2
 kexec -e
 fail "the installer did not start"
 INSTALL
+# Discovery: report, wait for the approval, then the installation above. A failed report or a stopped wait ends here.
+cat > /run/doku-discovery/discover.sh <<'DISCOVER'
+#!/bin/sh
+python3 -I -B /run/doku-discovery/send.py {{ provisioning_address }} /run/doku-discovery/collector.py || exit 1
+python3 -I -B /run/doku-discovery/wait.py {{ provisioning_address }} {{ provisioning_answer_fingerprint }} || exit 1
+exec /bin/sh /run/doku-discovery/install.sh
+DISCOVER
+unit=doku-discovery
+if grep -qw doku.install=1 /proc/cmdline; then
+  unit=doku-install
   sed -e 's/^Description=.*/Description=DokuLab authorized installation/' -e 's/^Type=oneshot/Type=exec/' -e 's#^ExecStart=.*#ExecStart=/bin/sh /run/doku-discovery/install.sh#' \
     /etc/systemd/system/doku-discovery.service > /etc/systemd/system/doku-install.service
 fi

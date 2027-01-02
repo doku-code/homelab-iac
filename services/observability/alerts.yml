@@ -1595,3 +1595,14 @@ groups:
         for: 5m
         labels: {severity: warning}
         annotations: {summary: "kiosk-check on {{ $labels.instance }} has not finished a pass for {{ $value | humanizeDuration }}: no recovery, display hours or health metrics (systemctl status kiosk-check.timer)"}
+  - name: provisioning
+    rules:
+      # A machine in discovery waits for the operator's approval (#1304): the answer service keeps, per model, when one
+      # last asked (every 30 seconds; the metric is written every minute, forgotten after a day). It resolves when the
+      # machine stops asking: authorized and installing, turned off, or restarted into something else. No serial, no
+      # card address: the model is the one label (the machine's own screen shows the last characters of its serial).
+      - alert: ProvisioningMachineWaiting
+        expr: 'time() - max by (model) (provisioning_machine_waiting_last_seen_timestamp_seconds) < 300'
+        for: 1m
+        labels: {severity: warning}
+        annotations: {summary: "A new machine ({{ $labels.model }}) waits for its approval on the network menu: make provisioning-waiting, then its plan and make provisioning-authorize"}
