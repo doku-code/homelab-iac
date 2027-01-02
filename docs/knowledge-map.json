@@ -8402,6 +8402,8 @@
         "Publish a Proxmox VE release",
         "DHCP: one machine at a time",
         "The machine",
+        "A test machine",
+        ".local/provisioning-sandbox.yml:  provisioning_sandbox_card: \"<address>\"",
         "Hardware discovery",
         "The authorized network installation",
         "When a part is down",
