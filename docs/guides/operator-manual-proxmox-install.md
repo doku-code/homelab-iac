@@ -149,7 +149,7 @@ is `https://<ADDRESS>:8006`, user `root`, realm PAM.
 
 - [ ] The machine's name, and its fingerprint (the `SHA256:...` text).
 - [ ] P340: ME firmware version and the exact **Manageability Type** text, if you read them
-      ([phase B](operator-procedure-p340-amt.md)).
+      ([the P340's page](operator-procedure-p340-amt.md#good-to-know)).
 
 The lead then compares the fingerprint, limits root's SSH login to keys, reads the hardware over SSH and prepares the
 NetBox update for review. Nothing joins the cluster. AMT comes later and is not needed.
