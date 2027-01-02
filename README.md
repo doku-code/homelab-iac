@@ -8,6 +8,8 @@ What it manages today, each concern with one owner ([platform architecture](docs
 - **Proxmox cluster `doku-lab`** (four nodes): guests are OpenTofu roots under [`terraform/stacks/`](terraform/stacks/)
   (`bpg/proxmox`); a few older roots still run Terraform until they are migrated
   ([ADR-003](docs/decisions/ADR-003-opentofu-for-new-infrastructure.md)).
+- **Physical hosts** are installed over the network with the official Proxmox VE installer, after a read-only discovery
+  and one approval per machine ([procedure](docs/guides/network-provisioning.md)).
 - **Ansible** ([`ansible/`](ansible/)) configures the guests: operating system, users, SSH, runners, prerequisites.
 - **k3s and Argo CD** run the applications ([`services/argocd/apps/`](services/argocd/apps/)); what must survive
   the cluster's outage runs on its own guest outside it
@@ -20,8 +22,9 @@ What it manages today, each concern with one owner ([platform architecture](docs
   ([ADR-016](docs/decisions/ADR-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f.md),
   [ADR-017](docs/decisions/ADR-017-authentik-is-the-single-sign-on-of-the-platform-declared-in.md)).
 
-Infrastructure is applied only from the operator's workstation, through Make targets that each need their own
-approval variable; CI never holds infrastructure credentials.
+Infrastructure is applied from the operator's workstation, through Make targets that each need their own approval
+variable. Validation CI holds no infrastructure credential; the separate deployment runner can apply one disposable
+test root, after an approval.
 
 ## Start here
 

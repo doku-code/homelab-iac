@@ -10,8 +10,8 @@ assumptions — the single authoritative source) and
 Decisions: `docs/decisions/`. **The backlog is OpenProject** (ADR-030; "Backlog" below). **Current work,
 infrastructure that exists, where the state lives and what comes next: [handoff](docs/handoff.md)** — read it at
 session start.
-Priority: build working infrastructure incrementally; remote state, backup and DR design, and advanced
-secret management are deliberately postponed (see the handoff).
+Priority: build working infrastructure incrementally; a shared OpenTofu state, off-site backups and Ceph are
+deliberately postponed (see the handoff).
 
 ## Layer ownership
 
@@ -19,10 +19,12 @@ One owner per concern; never let two tools write the same object.
 
 - **OpenTofu** (`bpg/proxmox`): infrastructure resources. New roots only; legacy
   `terraform/stacks/*` keep Terraform until migrated (ADR-003).
+- **Physical hosts** (ADR-036, ADR-037): network boot, read-only discovery, a plan the operator approves once, the
+  official Proxmox VE installer. Code: `tools/doku_proxmox_bootstrap`; how: [network provisioning](docs/guides/network-provisioning.md).
 - **Ansible**: OS configuration, packages, users, SSH, runners, deployment prerequisites.
 - **k3s + Argo CD**: application topology from the start (ADR-011); Docker Compose only for bootstrap
   services and documented exceptions. Persistent data on NVMe-backed storage outside k3s via CSI; TrueNAS
-  is the backup destination, never live PVC storage (ADR-012).
+  is the backup destination, never live PVC storage (ADR-012); it also serves Garage's objects (ADR-023) and still runs Forgejo.
 - **Outside k3s** (ADR-020): what is needed to repair the cluster or must survive its outage runs on its own
   Proxmox guest (OpenTofu root + Ansible role), one service per guest. Every name has one front door: Traefik
   in k3s for applications in k3s, the edge proxy pair (`ansible/vars/edge.yml`) for backends outside it; a
@@ -115,8 +117,8 @@ Everything else in OpenProject (status, assignment, description, any other comme
 
 - Never commit secrets, tokens, private keys, `.env` files with values, state files, plans,
   private tfvars, recovery material or credential caches. Inspect the staged diff before committing.
-- Nine legacy roots under `terraform/stacks/` hold live state as **untracked local files** beside
-  the code: never move, rename, delete or re-init those directories.
+- The legacy roots under `terraform/stacks/` describe guests that are gone; their states are archived on the workstation,
+  inactive ([handoff](docs/handoff.md)): never re-init those roots, never move or delete the archive.
 - Cluster `doku-lab`: `pve-management` .10, `pve-core` .11, `pve-lab` .16
   ([inventory](docs/investigations/new-proxmox-cluster-inventory.md)) and `pve-compute` .14: four votes, quorum three,
   until `pve-k3s-01` joins. `pve-infra` (.12) left it on 2026-12-30 (#1115), off until reinstalled as `pve-rack`: same machine and NetBox
@@ -133,7 +135,7 @@ Everything else in OpenProject (status, assignment, description, any other comme
 - Existing services keep running until their replacement is validated with a rollback path.
   Adopt or replace explicitly; never delete something because it is legacy.
 - Never recreate existing VMs/containers without a verified migration plan, delete persistent
-  volumes or data, change IPs/DNS records/networking, touch pfSense or critical network services,
+  volumes or data, change IPs/DNS records/networking, change pfSense (reading it is allowed) or critical network services,
   rotate secrets unnecessarily, remove cluster nodes, or migrate Forgejo, DNS or authentication
   early. Backup verification and a rollback plan come before any destructive operation.
 - Keep read-only discovery separate from mutation; prefer testing against newly created resources,
@@ -203,7 +205,7 @@ This project uses the agent harness (v0.1.0). Keep context small: read what the 
 
 1. Identify the user's actual request. For a specific change, do that change; do not work through the backlog.
 2. `harness status` (injected automatically in Claude Code) gives the active milestone, open tasks and verification commands.
-3. When the request touches something you do not know, find it with `harness context search -q "<terms>" [--path <file>] [--type decision]` (ranked lines with summary, warnings and why) or `harness context for-task <TASK-ID> --depth simple|standard|complex`; open only what the task needs with `harness context get <ID>`. Do not read the whole `docs/` tree or every task.
+3. When the request touches something you do not know, find it with `harness context search -q "<terms>" [--path <file>] [--type decision]` (ranked lines with summary, warnings and why) or `harness context for-task <TASK-ID> --depth simple|standard|complex`; open only what the task needs with `harness context get <ID>`. Search with two to four nouns (`physical host installation`), not with a question: question words are scored too. Do not read the whole `docs/` tree or every task.
 4. Retrieve more only when blocked. Do not reread documents already in context.
 5. Before researching an external API, SDK or CLI online, check `docs/reference/external/` and record what you learn there (`harness new api-reference|library-reference|cli-reference`).
 

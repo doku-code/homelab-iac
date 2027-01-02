@@ -1,6 +1,6 @@
 ---
 id: GUIDE-proxmox-hosts
-title: Proxmox hosts
+title: "Proxmox hosts: where a new guest goes"
 summary: Which storage a new guest uses on each node of doku-lab, the disks behind them, and the headless boot setting of pve-core
 type: guide
 status: current
@@ -8,7 +8,7 @@ importance: 3
 created: 2026-12-06
 updated: 2026-12-31
 tags: [guide, proxmox, storage, opentofu]
-topics: [proxmox, storage, local-lvm, lab-vms, core-vms, lvmthin, grub, pve-core, pve-compute]
+topics: [placement, new vm, host, proxmox, storage, local-lvm, lab-vms, core-vms, lvmthin, grub, pve-core, pve-compute]
 source_paths: [terraform/stacks/k3s/variables.tf, terraform/stacks/postgresql/variables.tf, terraform/stacks/dns/variables.tf, terraform/stacks/edge/variables.tf, terraform/stacks/deploy-runner/variables.tf, terraform/stacks/ci-runner/variables.tf, terraform/stacks/phase/variables.tf, terraform/stacks/vaultwarden/variables.tf, terraform/stacks/storage/variables.tf, services/observability/alerts.yml]
 related: [INV-new-proxmox-cluster-inventory, GUIDE-handoff, REF-bpg-proxmox-0-112-shared-nfs-storage-and-download-file, ADR-012, GUIDE-adding-a-service]
 ---
@@ -17,7 +17,7 @@ related: [INV-new-proxmox-cluster-inventory, GUIDE-handoff, REF-bpg-proxmox-0-11
 
 What an operator needs when placing a guest on a node of `doku-lab`. The hardware and its audit are in the
 [cluster inventory](../investigations/new-proxmox-cluster-inventory.md) (a snapshot of 2026-11-16 with four nodes;
-since 2026-11-24 the cluster has five: `pve-compute` .14 joined); NetBox owns the physical devices.
+four nodes again since 2026-12-30: `pve-compute` joined, `pve-infra` left); NetBox owns the physical devices.
 
 ## Which storage a new guest uses on each node
 

@@ -25,7 +25,8 @@ How to read it:
 - **AMT**: remote management firmware that answers on the network even when the operating system is down. **ME**: the small processor that runs it. **MEBx**: the ME setup screen, reached with a keyboard at the machine.
 - "The lead" is the coordinating agent session on `agent-compute-01`.
 
-**To install now, use [Install Proxmox VE by hand from the official ISO](operator-manual-proxmox-install.md)** (2027-01-01). Phases A and B below are still the checks to do
+**To install: [network provisioning](network-provisioning.md)**; USB is the fallback. This document is the reference for
+inspecting the machine and for AMT. Phases A and B below are still the checks to do
 first. Storage (operator, 2027-01-01): one NVMe for Proxmox, ext4, never a mirror; a second NVMe is optional and is fitted
 after the installation. Intel AMT (phases G to J) is not needed to install Proxmox and comes later.
 

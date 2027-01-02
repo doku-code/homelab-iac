@@ -47,9 +47,18 @@ on <https://argocd.doku-lab.net>.
 |---|---|---|
 | PostgreSQL 18 with Patroni | `pg-01`, `pg-02`, `pg-03`; clients use 192.168.0.60 | The applications' data must not depend on the cluster that runs them ([ADR-015](../decisions/ADR-015-postgresql-runs-on-three-patroni-vms-outside-k3s.md)) |
 | NFS volumes | `storage-01` | Same reason ([ADR-012](../decisions/ADR-012-external-nvme-storage-truenas-backups.md)) |
-| DNS for the LAN, AdGuard Home | `dns-01`, 192.168.0.20 | The cluster needs names to start |
+| DNS for the LAN, AdGuard Home | `dns-01`, `dns-02`; 192.168.0.20 | The cluster needs names to start |
 | Forgejo runners | pool `ci-runner-02` (public repositories, fork pull requests; no credentials, no host path), trusted `ci-runner-01` (private repositories; the publication label, off by default), `deploy-runner-01` (gated deployments); [guide](../guides/ci-runners.md) | Separated by trust ([ADR-014](../decisions/ADR-014-dedicated-forgejo-deployment-runner.md), [ADR-025](../decisions/ADR-025-ci-execution-architecture-one-validation-label-on-a-general.md)) |
 | Tailscale subnet routers | `ts-router-01`, `ts-router-02` | Remote access must outlive the cluster |
+| Phase, the secret store | `mgmt-secrets-01` | Needed to repair the cluster ([ADR-020](../decisions/ADR-020-recovery-critical-services-run-on-their-own-guests-outside-k.md)) |
+| Authentik, sign-on | `infra-identity-01` | Same; only its sign-in routes are on k3s |
+| Vaultwarden, passwords | `mgmt-vault-01` | Same |
+| VictoriaMetrics, Loki, Grafana | `infra-observability-01` | Must see the cluster's outage |
+| Edge proxies | `infra-edge-01`, `infra-edge-02`; 192.168.0.21 | Front door of every name outside k3s |
+| Network boot | `infra-provisioning-01` | Installs hosts ([ADR-036](../decisions/ADR-036-bare-metal-provisioning-uses-the-official-proxmox-network-in.md)) |
+| Garage (S3), Proxmox Backup Server | TrueNAS | Objects and backups |
+| Home Assistant | `home-assistant-01` | Its own operating system |
+| Jellyfin, Seerr, Radarr, Sonarr, Prowlarr | containers on `pve-core`, stopped | Parked ([guide](../guides/media-stack.md)) |
 | Forgejo, Nextcloud, Plex, qBittorrent | TrueNAS applications | Not part of the migration; reached through the edge proxy pair ([`edge.yml`](../../ansible/vars/edge.yml)) |
 
 Which name leads where: [network and names](network-map.md). How a service is deployed:

@@ -61,7 +61,7 @@ Status: **now** (available), **change** (available with the named change), **no*
 
 | Layer | Source | What it gives | Status |
 |---|---|---|---|
-| L2 | LLDP announced by the switch, heard on the five Proxmox hosts (`host-facts.py`), recorded in NetBox as cables tagged `observed` | host interface ↔ switch port: 6 cables (inventory of 2026-12-07) | **now** |
+| L2 | LLDP announced by the switch, heard on the Proxmox hosts (`host-facts.py`), recorded in NetBox as cables tagged `observed` | host interface ↔ switch port: 6 cables (inventory of 2026-12-07) | **now** |
 | L2 | NetBox cables entered by a person | pfSense `lan` ↔ port 1, access point ↔ port 3, TrueNAS `enp1s0` ↔ port 14 | **now** (declared) |
 | L2 | Switch SNMPv3, `ifTable` (`services/observability/snmp.yml`) | state, speed (wraps above 4 Gb/s: 32-bit `ifSpeed`), traffic, errors of 16 ports | **now**. The table has 33 `ifDescr` rows (read 2026-12-12; TASK-031 saw 33 rows too); 16 are collected; what the other 17 are is not recorded |
 | L2 | Switch LLDP-MIB (`lldpLocPortTable`, `lldpRemTable`, `lldpRemManAddrTable`, LLDP-V2), BRIDGE-MIB and Q-BRIDGE (forwarding and VLAN tables), LACP (`dot3adAggPortTable`) | the switch's own view of its neighbours, MAC per port, VLANs, aggregates | **no**: `authorizationError` for every table with the existing read user (read 2026-12-12). Whether the switch's interface can widen the user's view, or serves these MIBs at all, is unknown: a question for the operator to the switch, not an access taken here |

@@ -24,37 +24,37 @@ cluster is down.
 ```mermaid
 flowchart BT
   proxmox["Proxmox hosts"]
-  dns["dns-01"] --> proxmox
+  nas["TrueNAS<br/>Forgejo, Garage, backups"]
+  dns["DNS pair"] --> proxmox
+  edge["Edge proxy pair"] --> proxmox
   storage["storage-01, NFS"] --> proxmox
   pg["PostgreSQL, Patroni"] --> proxmox
-  k3s["k3s servers"] --> proxmox
-  k3s --> dns
-  ingress["Traefik, cert-manager"] --> k3s
+  core["Phase, Authentik, Vaultwarden, Grafana"] --> pg
+  core -. names .-> edge
+  forgejo["Forgejo"] --> nas
+  forgejo -. name .-> edge
+  k3s["k3s servers"] --> dns
+  k3s --> proxmox
   argo["Argo CD"] --> k3s
-  argo --> forgejo["Forgejo on TrueNAS"]
-  authentik["Authentik"] --> pg
-  authentik --> ingress
-  apps["NetBox, Phase, Wiki.js,<br/>Windmill, Vaultwarden"] --> pg
+  argo --> forgejo
+  apps["Applications on k3s"] --> k3s
+  apps --> pg
   apps --> storage
-  apps --> ingress
-  apps -. sign-in .-> authentik
-  monitoring["VictoriaMetrics, Loki, Grafana"] --> k3s
-  monitoring -. sign-in .-> authentik
-  forgejo --> ingress
+  apps -. sign-in .-> core
 ```
 
 - Every service keeps a local administrator: Authentik being down locks nobody out of the tools that repair it
   ([ADR-017](../decisions/ADR-017-authentik-is-the-single-sign-on-of-the-platform-declared-in.md)).
 - No OpenTofu root needs NetBox to plan or apply ([ADR-016](../decisions/ADR-016-netbox-is-the-inventory-and-ipam-source-of-truth-populated-f.md)).
-- Forgejo is reached through the ingress of the cluster it feeds: Argo CD keeps running what it already applied
+- Forgejo is reached through the edge pair, outside the cluster it feeds. Argo CD keeps running what it already applied
   when Forgejo is away, and the workstation holds a full clone.
 
 ## Start order after a full stop
 
-1. pfSense, the switch, the Proxmox hosts.
-2. `dns-01`, then `storage-01` and the three PostgreSQL members.
-3. The k3s servers; the shared address moves to whichever answers first.
-4. Argo CD and the services follow by themselves.
+1. pfSense, the switch, TrueNAS, the Proxmox hosts.
+2. The DNS pair and the edge pair, then `storage-01` and the three PostgreSQL members.
+3. Phase and Authentik, then the k3s servers.
+4. Argo CD and the applications follow by themselves.
 
 Taking one host down for maintenance: see [operations](operations.md).
 

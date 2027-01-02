@@ -20,8 +20,7 @@ Forgejo itself serves. This guide covers what #761 declares, following the opera
 backup, `oss-archive` included, no live migration) and #743 (80 GiB on `backup-pool`; 95 since #792).
 [Backup and recovery](../architecture/backup-and-recovery.md) places it among the other services.
 
-**State (2026-12-22): declared, not applied.** Nothing below exists on TrueNAS until the lead has read
-`make truenas-storage-plan` and applied the file. The restore exercise has not run.
+**State: applied; the copy runs since 2026-12-23.** The restore exercise has not run.
 
 ## What is copied
 
